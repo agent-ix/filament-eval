@@ -19,10 +19,7 @@ fn node_key(name: &str) -> NodeKey {
 #[test]
 fn checked_type_node_retains_each_record_form_and_sum_carriers() {
     let scalar_key = node_key("scalar");
-    let scalar = construct::checked_type_node_scalar(
-        scalar_key.clone(),
-        ScalarShape::Integer,
-    );
+    let scalar = construct::checked_type_node_scalar(scalar_key.clone(), ScalarShape::Integer);
     let CheckedTypeNode::Scalar { node, shape, .. } = scalar else {
         panic!("the scalar constructor retains its form")
     };
@@ -66,18 +63,16 @@ fn checked_type_node_retains_each_record_form_and_sum_carriers() {
     );
     let sum_key = node_key("sum");
     let sum = construct::checked_type_node_sum(sum_key.clone(), variants);
-    let CheckedTypeNode::Sum {
-        node,
-        variants,
-        ..
-    } = sum
-    else {
+    let CheckedTypeNode::Sum { node, variants, .. } = sum else {
         panic!("the sum constructor retains its form")
     };
     assert_eq!(node, sum_key);
     assert!(!variants.is_ordered());
     assert_eq!(
-        variants.iter().map(|variant| variant.name()).collect::<Vec<_>>(),
+        variants
+            .iter()
+            .map(|variant| variant.name())
+            .collect::<Vec<_>>(),
         ["Alpha", "Beta"]
     );
 }

@@ -50,18 +50,23 @@ impl ClockCollectionShape {
             map,
         }
     }
+    /// Whether collection positions have stable order.
     pub const fn ordered(self) -> bool {
         self.ordered
     }
+    /// Whether equal elements are deduplicated.
     pub const fn unique(self) -> bool {
         self.unique
     }
+    /// Minimum admitted collection length.
     pub const fn min(self) -> u64 {
         self.min
     }
+    /// Maximum admitted collection length, if bounded.
     pub const fn max(self) -> Option<u64> {
         self.max
     }
+    /// Whether a slot is selected by a map key.
     pub const fn is_map(self) -> bool {
         self.map
     }
@@ -104,27 +109,34 @@ impl CheckedClockField {
             presence_bit,
         }
     }
+    /// Effective object type that owns this clock place.
     pub fn owner(&self) -> &EffectiveId {
         &self.owner
     }
+    /// Declared field under which the clock place occurs.
     pub fn field(&self) -> &DeclarationKey {
         &self.field
     }
+    /// Checked path from the object to the clock place.
     pub fn path(&self) -> &[ClockPlaceStep] {
         &self.path
     }
+    /// Evaluator-facing clock place name.
     pub fn name(&self) -> &str {
         &self.name
     }
+    /// Whether the place's presence is represented by a state bit.
     pub const fn presence_bit(&self) -> bool {
         self.presence_bit
     }
+    /// Collection shapes on the path, outermost first.
     pub fn slots(&self) -> impl Iterator<Item = &ClockCollectionShape> {
         self.path.iter().filter_map(|step| match step {
             ClockPlaceStep::Slot(shape) => Some(shape),
             _ => None,
         })
     }
+    /// Static place count per object, or `None` when unbounded or overflowing.
     pub fn bound(&self) -> Option<u64> {
         self.path.iter().try_fold(1_u64, |count, step| match step {
             ClockPlaceStep::Field(_) | ClockPlaceStep::Union(_) => Some(count),
@@ -136,7 +148,9 @@ impl CheckedClockField {
 /// Slot referenced by a quantified clock read.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum ClockSlotRef {
+    /// A particular held slot index.
     Held(u64),
+    /// The template slot quantified over all held elements.
     Family,
 }
 
@@ -152,12 +166,15 @@ impl ClockElementBinding {
     pub(crate) fn new(name: String, path: Vec<String>, slot: ClockSlotRef) -> Self {
         Self { name, path, slot }
     }
+    /// Predicate parameter bound to the collection element.
     pub fn name(&self) -> &str {
         &self.name
     }
+    /// Collection path from the predicate receiver.
     pub fn path(&self) -> &[String] {
         &self.path
     }
+    /// Held or quantified slot selected by this binding.
     pub const fn slot(&self) -> ClockSlotRef {
         self.slot
     }
@@ -166,10 +183,15 @@ impl ClockElementBinding {
 /// Comparison applied to a clock value.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum ClockComparison {
+    /// Strictly less than the bound.
     Less,
+    /// Less than or equal to the bound.
     LessOrEqual,
+    /// Equal to the bound.
     Equal,
+    /// Greater than or equal to the bound.
     GreaterOrEqual,
+    /// Strictly greater than the bound.
     Greater,
 }
 impl ClockComparison {
@@ -218,24 +240,31 @@ impl CheckedClockConstraint {
             parameter,
         }
     }
+    /// Identity of the constrained clock place.
     pub const fn clock(&self) -> ClockId {
         self.clock
     }
+    /// Reference path from the receiver to the clock owner.
     pub fn via(&self) -> &[ClockPlaceStep] {
         &self.via
     }
+    /// Slot selectors for collection steps on the place path.
     pub fn slots(&self) -> &[ClockSlotRef] {
         &self.slots
     }
+    /// Quantified element binding, when the constraint reads one.
     pub fn binding(&self) -> Option<&ClockElementBinding> {
         self.binding.as_ref()
     }
+    /// Checked comparison operator.
     pub const fn op(&self) -> ClockComparison {
         self.op
     }
+    /// Exact clock bound.
     pub fn bound(&self) -> &Rational {
         &self.bound
     }
+    /// Clock parameter position read by this constraint, if any.
     pub const fn parameter(&self) -> Option<usize> {
         self.parameter
     }
@@ -267,18 +296,23 @@ impl CheckedTimedPredicate {
             slots,
         }
     }
+    /// Checked predicate parameters in evaluation-slot order.
     pub fn parameters(&self) -> &[(String, ValueType)] {
         &self.parameters
     }
+    /// Whether the predicate reads its receiver slot.
     pub const fn reads_self(&self) -> bool {
         self.reads_self
     }
+    /// Number of checked evaluation slots.
     pub const fn slots(&self) -> usize {
         self.slots
     }
+    /// Source-checked body, if this predicate came from source.
     pub fn body(&self) -> Option<&CheckedBody> {
         self.body.as_ref()
     }
+    /// Admitted package predicate and its slot bindings, if package-backed.
     pub fn package_expression(&self) -> Option<&super::state_graph::PackagePredicate> {
         self.package.as_ref()
     }
@@ -319,27 +353,35 @@ impl CheckedClockGuardPart {
             families,
         }
     }
+    /// Data predicate for this guard part, if present.
     pub fn data(&self) -> Option<&CheckedTimedPredicate> {
         self.data.as_ref()
     }
+    /// Required receiver clock-place presences and their values.
     pub fn presences(&self) -> &[(ClockId, bool)] {
         &self.presences
     }
+    /// Required element presences with their collection bindings.
     pub fn element_presences(&self) -> &[(ClockId, ClockElementBinding, bool)] {
         &self.element_presences
     }
+    /// Collection elements read by the predicate, in parameter order.
     pub fn elements(&self) -> &[ClockElementBinding] {
         &self.elements
     }
+    /// Quantified clock-slot binders in checked order.
     pub fn binders(&self) -> &[ClockElementBinding] {
         &self.binders
     }
+    /// Whether this part is enabled by an empty universal collection.
     pub const fn empty_collection_branch(&self) -> bool {
         self.empty_collection_branch
     }
+    /// Clock constraints in producer order.
     pub fn clocks(&self) -> &[CheckedClockConstraint] {
         &self.clocks
     }
+    /// Quantified families conjoined by this part.
     pub fn families(&self) -> &[CheckedClockFamily] {
         &self.families
     }
@@ -357,12 +399,15 @@ impl CheckedClockFamily {
     pub(crate) fn new(path: Vec<String>, each: bool, parts: Vec<CheckedClockGuardPart>) -> Self {
         Self { path, each, parts }
     }
+    /// Collection path ranged over by the quantifier.
     pub fn path(&self) -> &[String] {
         &self.path
     }
+    /// Whether every held element must enable one body part.
     pub const fn each(&self) -> bool {
         self.each
     }
+    /// Body template parts evaluated at each selected slot.
     pub fn parts(&self) -> &[CheckedClockGuardPart] {
         &self.parts
     }
@@ -391,15 +436,19 @@ impl CheckedClockParameterRange {
             receiver_only,
         }
     }
+    /// Operation whose clock parameter this range describes.
     pub fn operation(&self) -> &ClauseOperation {
         &self.operation
     }
+    /// Parameter position in the operation signature.
     pub const fn position(&self) -> usize {
         self.position
     }
+    /// Clock identities that may bind to the parameter.
     pub fn range(&self) -> &[ClockId] {
         &self.range
     }
+    /// Range members available only through the operation receiver.
     pub fn receiver_only(&self) -> &[ClockId] {
         &self.receiver_only
     }
@@ -425,12 +474,15 @@ impl CheckedClockGuard {
             parts,
         }
     }
+    /// Checked precondition name.
     pub fn clause(&self) -> &str {
         &self.clause
     }
+    /// Operation guarded by this precondition.
     pub fn operation(&self) -> &ClauseOperation {
         &self.operation
     }
+    /// Convex alternatives in checked order.
     pub fn parts(&self) -> &[CheckedClockGuardPart] {
         &self.parts
     }
@@ -462,18 +514,23 @@ impl CheckedClockSelection {
             presence_condition,
         }
     }
+    /// Collection path whose elements the reset selects.
     pub fn path(&self) -> &[String] {
         &self.path
     }
+    /// Predicate parameter bound to a selected element.
     pub fn name(&self) -> &str {
         &self.name
     }
+    /// Source-level binder name retained as evaluator data.
     pub fn binder(&self) -> &str {
         &self.binder
     }
+    /// Checked selection predicate, if one is required.
     pub fn predicate(&self) -> Option<&CheckedTimedPredicate> {
         self.predicate.as_ref()
     }
+    /// Whether selection depends only on the element's presence bit.
     pub const fn presence_condition(&self) -> bool {
         self.presence_condition
     }
@@ -505,18 +562,23 @@ impl CheckedClockReset {
             slots,
         }
     }
+    /// Clock identity reset by this record.
     pub const fn clock(&self) -> ClockId {
         self.clock
     }
+    /// Exact value written to the clock.
     pub fn value(&self) -> &Rational {
         &self.value
     }
+    /// Element selection for a collection reset, if present.
     pub fn selection(&self) -> Option<&CheckedClockSelection> {
         self.selection.as_ref()
     }
+    /// Operation clock parameter written by this reset, if any.
     pub const fn parameter(&self) -> Option<usize> {
         self.parameter
     }
+    /// Literal collection slots selected by this reset.
     pub fn slots(&self) -> &[u64] {
         &self.slots
     }
@@ -525,21 +587,35 @@ impl CheckedClockReset {
 /// A source-free written clock collection expression.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CheckedClockWritten {
+    /// Carry a field value, with its pre-state flag.
     Field {
+        /// Name of the carried collection field.
         field: String,
+        /// Whether the source reads the pre-state.
         pre: bool,
     },
+    /// Carry the currently bound collection element.
     Element(String),
+    /// Construct fresh values with these exact clock constants.
     Fresh(Vec<(ClockId, Rational)>),
+    /// Write literal occurrences in their checked order.
     Literal {
+        /// Collection kind of the literal.
         kind: filament_exact::CollectionKind,
+        /// Literal members in source order.
         occurrences: Vec<CheckedClockWritten>,
     },
+    /// Filter the source collection while preserving occurrence origins.
     Filter(Box<CheckedClockWritten>),
+    /// Flatten nested collection occurrences.
     Flatten(Box<CheckedClockWritten>),
+    /// Convert source occurrences to the target collection kind.
     Convert(Box<CheckedClockWritten>),
+    /// Map each source occurrence to a carried or fresh value.
     Map {
+        /// Source occurrences.
         source: Box<CheckedClockWritten>,
+        /// Written value for each source occurrence.
         body: Box<CheckedClockWritten>,
     },
 }
@@ -554,9 +630,11 @@ impl CheckedClockCollectionWrite {
     pub(crate) fn new(field: String, written: CheckedClockWritten) -> Self {
         Self { field, written }
     }
+    /// Receiver collection field being updated.
     pub fn field(&self) -> &str {
         &self.field
     }
+    /// Source-free expression describing the write.
     pub fn written(&self) -> &CheckedClockWritten {
         &self.written
     }
@@ -591,21 +669,27 @@ impl CheckedClockResets {
             requires,
         }
     }
+    /// Checked postcondition name.
     pub fn clause(&self) -> &str {
         &self.clause
     }
+    /// Operation whose postcondition this table describes.
     pub fn operation(&self) -> &ClauseOperation {
         &self.operation
     }
+    /// Clock resets in producer order.
     pub fn resets(&self) -> &[CheckedClockReset] {
         &self.resets
     }
+    /// Collection writes in producer order.
     pub fn writes(&self) -> &[CheckedClockCollectionWrite] {
         &self.writes
     }
+    /// Optional clock places cleared by the postcondition.
     pub fn drops(&self) -> &[ClockId] {
         &self.drops
     }
+    /// Required clock-place presences in the post-state.
     pub fn requires(&self) -> &[(ClockId, bool)] {
         &self.requires
     }
@@ -625,9 +709,11 @@ impl CheckedClockAlternative {
             predicate,
         }
     }
+    /// Receiver clock-place presences required by this alternative.
     pub fn presences(&self) -> &[(ClockId, bool)] {
         &self.presences
     }
+    /// Checked predicate evaluated for this alternative.
     pub fn predicate(&self) -> &CheckedTimedPredicate {
         &self.predicate
     }
@@ -662,21 +748,27 @@ impl CheckedTimeInvariant {
             from_bound,
         }
     }
+    /// Invariant name, or its checked generic package label.
     pub fn name(&self) -> &str {
         &self.name
     }
+    /// Object type over which the invariant is evaluated.
     pub fn context(&self) -> &EffectiveId {
         &self.context
     }
+    /// Predicate alternatives, in producer order.
     pub fn alternatives(&self) -> &[CheckedClockAlternative] {
         &self.alternatives
     }
+    /// Clock upper bounds in producer order.
     pub fn bounds(&self) -> &[CheckedClockConstraint] {
         &self.bounds
     }
+    /// Quantified collection bindings used by the bounds.
     pub fn binders(&self) -> &[ClockElementBinding] {
         &self.binders
     }
+    /// Whether this invariant came from a type-level maximum bound.
     pub const fn from_bound(&self) -> bool {
         self.from_bound
     }
@@ -687,14 +779,20 @@ impl CheckedTimeInvariant {
 pub enum CheckedUrgency {
     /// Urgency while a checked predicate holds for an object.
     When {
+        /// Declared urgency name.
         name: String,
+        /// Effective object type whose instances are checked.
         context: EffectiveId,
+        /// Predicate alternatives in producer order.
         alternatives: Vec<CheckedClockAlternative>,
     },
     /// Urgency while the named operation is enabled.
     Operation {
+        /// Declared urgency name.
         name: String,
+        /// Resolved operation declaration identity.
         operation: DeclarationKey,
+        /// Declared operation name.
         operation_name: String,
     },
 }
@@ -753,48 +851,61 @@ impl CheckedTimedModel {
             place_nodes,
         }
     }
+    /// Model alias or package identity.
     pub fn model(&self) -> &str {
         &self.model
     }
+    /// Checked identity of the model's state object.
     pub fn model_node(&self) -> &NodeKey {
         &self.model_node
     }
+    /// Whether the source selects this model identity.
     pub fn is_timed_by(&self, source: &CheckedTimeSourceRef) -> bool {
         self.model == source.model && self.model_node == source.model_node
     }
+    /// Clock places in canonical declaration-key order.
     pub fn clocks(&self) -> &[CheckedClockField] {
         &self.clocks
     }
+    /// Clock place table paired with stable zero-based identities.
     pub fn clock_fields(&self) -> impl Iterator<Item = (ClockId, &CheckedClockField)> {
         self.clocks
             .iter()
             .enumerate()
             .map(|(i, field)| (ClockId::new(i), field))
     }
+    /// Static clock dimension of an object type, if it is in the model.
     pub fn dimension(&self, owner: &EffectiveId) -> Option<u64> {
         self.dimensions
             .iter()
             .find(|(candidate, _)| candidate == owner)
             .and_then(|(_, dim)| *dim)
     }
+    /// Clock place named by an ID in this model.
     pub fn clock(&self, id: ClockId) -> Option<&CheckedClockField> {
         self.clocks.get(id.index())
     }
+    /// Clock-parameter ranges in checked operation order.
     pub fn clock_parameters(&self) -> &[CheckedClockParameterRange] {
         &self.clock_parameters
     }
+    /// Operation guards in checked clause order.
     pub fn guards(&self) -> &[CheckedClockGuard] {
         &self.guards
     }
+    /// Operation reset tables in checked clause order.
     pub fn resets(&self) -> &[CheckedClockResets] {
         &self.resets
     }
+    /// Time invariants in checked declaration order.
     pub fn invariants(&self) -> &[CheckedTimeInvariant] {
         &self.invariants
     }
+    /// Urgency declarations in checked declaration order.
     pub fn urgency(&self) -> &[CheckedUrgency] {
         &self.urgency
     }
+    /// Checked clock-place node identities paired with clocks by position.
     pub fn place_nodes(&self) -> &[NodeKey] {
         &self.place_nodes
     }

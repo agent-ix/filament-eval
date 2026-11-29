@@ -35,7 +35,7 @@ fn occurrence_read_view_preserves_keys_and_locations() {
         (second_key.clone(), second_location.clone()),
     ]);
 
-    let read: Vec<_> = occurrences.iter_role(&Role::new("expression")).collect();
+    let read: Vec<_> = occurrences.iter_role(Role::new("expression")).collect();
     assert_eq!(
         read,
         vec![

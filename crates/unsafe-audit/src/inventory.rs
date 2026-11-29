@@ -390,13 +390,10 @@ pub(crate) fn package_keys_match(left: &PackageKey, right: &PackageKey) -> bool 
 
 #[implements("NFR-016-AC-1", "NFR-016-AC-4", "NFR-016-AC-7")]
 fn normalize_path_source(source: &str, _version: &str) -> String {
-    let source = source
-        .strip_prefix("path:")
-        .or_else(|| source.strip_prefix("path+file://"))
-        .or_else(|| source.strip_prefix("file://"))
-        .unwrap_or(source)
-        .replace("%23", "#")
-        .replace("%20", " ");
+    let source = source.strip_prefix("path:").unwrap_or(source);
+    let source = source.strip_prefix("path+file://").unwrap_or(source);
+    let source = source.strip_prefix("file://").unwrap_or(source);
+    let source = source.replace("%23", "#").replace("%20", " ");
     let source = source.trim_start_matches("//");
     source.split('#').next().unwrap_or(&source).to_owned()
 }

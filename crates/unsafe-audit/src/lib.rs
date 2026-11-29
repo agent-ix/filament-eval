@@ -123,6 +123,18 @@ mod tests {
                 source: Some("git:https://github.com/agent-ix/filament-exact#55faa981".to_owned()),
             }
         ));
+        assert!(package_keys_match(
+            &PackageKey {
+                name: "filament-eval".to_owned(),
+                version: "0.1.6".to_owned(),
+                source: Some("path:file:///repo/crates/filament-eval%230.1.".to_owned(),),
+            },
+            &PackageKey {
+                name: "filament-eval".to_owned(),
+                version: "0.1.6".to_owned(),
+                source: Some("path:/repo/crates/filament-eval".to_owned(),),
+            }
+        ));
     }
 
     #[trace("TC-1131", "NFR-016-AC-1", "NFR-016-AC-7", "NFR-016-M-2")]

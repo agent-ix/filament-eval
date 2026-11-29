@@ -35,9 +35,9 @@ pub mod construct {
     use crate::model::domain_package::OperationEffect;
     use crate::model::expression::CheckedExpression;
     use crate::model::hyper::{
-        ArgumentRead, CheckedHyperClause, CheckedModelRelation, CheckedQuantifier,
-        CheckedStepPredicate, CopyGenerator, CopyGroup, HyperForm, ObjectParameter, QuantifierKind,
-        RelationExecution, StepRead,
+        ArgumentRead, AtomSlot, CheckedAtomCondition, CheckedHyperClause, CheckedModelRelation,
+        CheckedQuantifier, CheckedStepPredicate, CopyGenerator, CopyGroup, HyperForm,
+        HyperIdentity, ObjectParameter, QuantifierKind, RelationExecution, StepRead,
     };
     use crate::model::observation::{Observation, Observations};
     use crate::model::occurrence::OccurrenceMap;
@@ -54,11 +54,16 @@ pub mod construct {
         Weighting,
     };
     use crate::model::protocol::{
-        AccessClass, CausalEdge, CheckedAccess, CheckedAttempt, CheckedAwait, CheckedChannel,
-        CheckedControl, CheckedControlTree, CheckedDeadline, CheckedLoopProof, CheckedMemory,
-        CheckedParallel, CheckedParallelMemory, CheckedProtocol, CheckedProtocolFairness,
-        CheckedProtocolTarget, CheckedRecommendation, CheckedRole, CheckedScheduling,
-        CheckedTerminalMember, ControlKind, EdgeKind, Port, PortRef, ProtocolNodeId,
+        AccessClass, CaptureOwner, CaptureStage, CausalEdge, CheckedAccess, CheckedActivation,
+        CheckedAttempt, CheckedAwait, CheckedBinder, CheckedCapture, CheckedCase, CheckedChannel,
+        CheckedChoice, CheckedCommit, CheckedCompensation, CheckedControl, CheckedControlTree,
+        CheckedDeadline, CheckedLifetime, CheckedLoopProof, CheckedMemory, CheckedNodeBody,
+        CheckedObligations, CheckedOperationNodes, CheckedOwner, CheckedParallel,
+        CheckedParallelMemory, CheckedProtocol, CheckedProtocolFairness, CheckedProtocolTarget,
+        CheckedRecommendation, CheckedRecovery, CheckedRelated, CheckedRelationship, CheckedRepeat,
+        CheckedReplicatedRole, CheckedRequirement, CheckedRetry, CheckedRole, CheckedScheduling,
+        CheckedSlotBinder, CheckedSlotScopes, CheckedSlots, CheckedTerminalMember, CheckedVia,
+        ControlKind, EdgeKind, Port, PortRef, ProtocolNodeId,
     };
     use crate::model::refinement::{CheckedPopulationUse, CheckedRow, PopulationValue};
     use crate::model::state_clause::CheckedStateClause;
@@ -486,6 +491,228 @@ pub mod construct {
         CheckedParallelMemory::new(node, memory)
     }
 
+    /// Construct a checked protocol binder.
+    pub fn checked_binder(name: alloc::string::String, value_type: ValueType) -> CheckedBinder {
+        CheckedBinder::new(name, value_type)
+    }
+
+    /// Construct one checked capture initializer.
+    pub fn checked_capture(
+        name: alloc::string::String,
+        declared_type: ValueType,
+        stage: CaptureStage,
+        initializer: CheckedBody,
+        slot_names: alloc::vec::Vec<alloc::string::String>,
+        owner: CaptureOwner,
+    ) -> CheckedCapture {
+        CheckedCapture::new(name, declared_type, stage, initializer, slot_names, owner)
+    }
+
+    /// Construct the checked protocol obligations.
+    pub fn checked_obligations(
+        activation: CheckedActivation,
+        captures: alloc::vec::Vec<CheckedCapture>,
+        compensations: alloc::vec::Vec<CheckedCompensation>,
+    ) -> CheckedObligations {
+        CheckedObligations::new(activation, captures, compensations)
+    }
+
+    /// Construct an evaluator-readable protocol slot binder.
+    pub fn checked_slot_binder(
+        name: alloc::string::String,
+        value_type: ValueType,
+        node: Option<ProtocolNodeId>,
+        ranged: bool,
+    ) -> CheckedSlotBinder {
+        CheckedSlotBinder::new(name, value_type, node, ranged)
+    }
+
+    /// Construct protocol slot-scope projections.
+    pub fn checked_slot_scopes(
+        binders: alloc::vec::Vec<CheckedSlotBinder>,
+        readers: alloc::vec::Vec<(alloc::string::String, alloc::vec::Vec<ProtocolNodeId>)>,
+        entries: alloc::collections::BTreeMap<ProtocolNodeId, alloc::collections::BTreeSet<usize>>,
+        root_out: alloc::collections::BTreeSet<usize>,
+    ) -> CheckedSlotScopes {
+        CheckedSlotScopes::new(binders, readers, entries, root_out)
+    }
+
+    /// Construct a complete evaluator-readable protocol slot projection.
+    pub fn checked_slots(
+        bodies: alloc::vec::Vec<crate::model::protocol::CheckedNodeBody>,
+        choices: alloc::vec::Vec<crate::model::protocol::CheckedChoice>,
+        repeats: alloc::vec::Vec<crate::model::protocol::CheckedRepeat>,
+        replicated_roles: alloc::vec::Vec<CheckedReplicatedRole>,
+        related: alloc::vec::Vec<CheckedRelated>,
+        scopes: CheckedSlotScopes,
+    ) -> CheckedSlots {
+        CheckedSlots::new(bodies, choices, repeats, replicated_roles, related, scopes)
+    }
+
+    /// Construct a checked protocol body attached to a node.
+    pub fn checked_node_body(
+        node: ProtocolNodeId,
+        body: CheckedBody,
+        slot_names: alloc::vec::Vec<alloc::string::String>,
+    ) -> CheckedNodeBody {
+        CheckedNodeBody::new(node, body, slot_names)
+    }
+
+    /// Construct one checked choice case.
+    pub fn checked_case(name: alloc::string::String, guard: CheckedBody) -> CheckedCase {
+        CheckedCase::new(name, guard)
+    }
+
+    /// Construct a checked choice control.
+    pub fn checked_choice(
+        node: ProtocolNodeId,
+        owner: usize,
+        visible: alloc::vec::Vec<CheckedBody>,
+        cases: alloc::vec::Vec<CheckedCase>,
+    ) -> CheckedChoice {
+        CheckedChoice::new(node, owner, visible, cases)
+    }
+
+    /// Construct a checked repeat control.
+    #[allow(clippy::too_many_arguments)]
+    pub fn checked_repeat(
+        node: ProtocolNodeId,
+        owner: usize,
+        visible: alloc::vec::Vec<CheckedBody>,
+        maximum: Option<u64>,
+        post_test: bool,
+        decision_readable: alloc::collections::BTreeSet<usize>,
+        decisions_read_body: bool,
+        loop_proof: Option<CheckedLoopProof>,
+        guard: CheckedBody,
+    ) -> CheckedRepeat {
+        CheckedRepeat::new(
+            node,
+            owner,
+            visible,
+            maximum,
+            post_test,
+            decision_readable,
+            decisions_read_body,
+            loop_proof,
+            guard,
+        )
+    }
+
+    /// Construct a checked replicated role projection.
+    pub fn checked_replicated_role(
+        role: usize,
+        population: DeclarationKey,
+        max: u64,
+        lifetime: CheckedLifetime,
+    ) -> CheckedReplicatedRole {
+        CheckedReplicatedRole::new(role, population, max, lifetime)
+    }
+
+    /// Construct a checked relationship use projection.
+    pub fn checked_related(
+        node: ProtocolNodeId,
+        relationship: usize,
+        ends: [CheckedBody; 2],
+        canonical_index: Option<usize>,
+    ) -> CheckedRelated {
+        CheckedRelated::new(node, relationship, ends, canonical_index)
+    }
+
+    /// Construct a checked relationship member projection.
+    pub fn checked_relationship(
+        name: alloc::string::String,
+        key: DeclarationKey,
+        ends: [ValueType; 2],
+    ) -> CheckedRelationship {
+        CheckedRelationship::new(name, key, ends)
+    }
+
+    /// Construct a temporal requirement projection.
+    pub const fn checked_requirement(temporal: usize) -> CheckedRequirement {
+        CheckedRequirement::new(temporal)
+    }
+
+    /// Construct a protocol node owner projection.
+    pub const fn checked_owner(node: ProtocolNodeId, role: usize) -> CheckedOwner {
+        CheckedOwner::new(node, role)
+    }
+
+    /// Construct a protocol send/receive channel use projection.
+    pub fn checked_via(node: ProtocolNodeId, channel: alloc::string::String) -> CheckedVia {
+        CheckedVia::new(node, channel)
+    }
+
+    /// Construct compensation operation identity projection.
+    pub fn checked_operation_nodes(anchor: NodeKey, frame: NodeKey) -> CheckedOperationNodes {
+        CheckedOperationNodes::new(anchor, frame)
+    }
+
+    /// Construct a checked retry relation.
+    pub fn checked_retry(
+        earlier: CheckedBinder,
+        later: CheckedBinder,
+        relation: CheckedBody,
+        slot_names: alloc::vec::Vec<alloc::string::String>,
+    ) -> CheckedRetry {
+        CheckedRetry::new(earlier, later, relation, slot_names)
+    }
+
+    /// Construct a checked recovery predicate.
+    pub fn checked_recovery(
+        binder: CheckedBinder,
+        predicate: CheckedBody,
+        slot_names: alloc::vec::Vec<alloc::string::String>,
+    ) -> CheckedRecovery {
+        CheckedRecovery::new(binder, predicate, slot_names)
+    }
+
+    /// Construct a checked compensation template without its declaration span.
+    #[allow(clippy::too_many_arguments)]
+    pub fn checked_compensation(
+        name: alloc::string::String,
+        clock: alloc::string::String,
+        temporal_profile: Option<crate::model::temporal::TemporalProfile>,
+        effect: ProtocolNodeId,
+        role: usize,
+        operation: ClauseOperation,
+        frame_population: Option<PopulationDomain>,
+        forward: CheckedBinder,
+        registration_captures: alloc::vec::Vec<usize>,
+        trigger: CheckedBinder,
+        guard: CheckedBody,
+        guard_slot_names: alloc::vec::Vec<alloc::string::String>,
+        activation_captures: alloc::vec::Vec<usize>,
+        within: CheckedDeadline,
+        maximum_attempts: u64,
+        attempt_type: ValueType,
+        retry: CheckedRetry,
+        commit: CheckedCommit,
+        recover: CheckedRecovery,
+    ) -> CheckedCompensation {
+        CheckedCompensation::new(
+            name,
+            clock,
+            temporal_profile,
+            effect,
+            role,
+            operation,
+            frame_population,
+            forward,
+            registration_captures,
+            trigger,
+            guard,
+            guard_slot_names,
+            activation_captures,
+            within,
+            maximum_attempts,
+            attempt_type,
+            retry,
+            commit,
+            recover,
+        )
+    }
+
     /// Construct an evaluator-readable checked protocol.
     pub fn checked_protocol(
         name: alloc::string::String,
@@ -501,6 +728,15 @@ pub mod construct {
         memory: CheckedMemory,
         terminal: CheckedTerminalMember,
         scheduling: CheckedScheduling,
+        obligations: CheckedObligations,
+        slots: CheckedSlots,
+        compensation_operations: alloc::vec::Vec<CheckedOperationNodes>,
+        requirements: alloc::vec::Vec<CheckedRequirement>,
+        relationships: alloc::vec::Vec<CheckedRelationship>,
+        finish: Option<(ProtocolNodeId, alloc::string::String)>,
+        vias: alloc::vec::Vec<CheckedVia>,
+        owners: alloc::vec::Vec<CheckedOwner>,
+        node: Option<NodeKey>,
     ) -> CheckedProtocol {
         CheckedProtocol::new(
             name,
@@ -516,6 +752,15 @@ pub mod construct {
             memory,
             terminal,
             scheduling,
+            obligations,
+            slots,
+            compensation_operations,
+            requirements,
+            relationships,
+            finish,
+            vias,
+            owners,
+            node,
         )
     }
 
@@ -693,6 +938,35 @@ pub mod construct {
         CheckedStepPredicate::new(variables, reads, slots, condition, condition_slots)
     }
 
+    /// Construct one slot shared by checked hyperproperty atoms.
+    pub const fn atom_slot(trace: usize, parameter: usize) -> AtomSlot {
+        AtomSlot::new(trace, parameter)
+    }
+
+    /// Construct one checked hyperproperty atom condition.
+    pub fn checked_atom_condition(
+        body: CheckedBody,
+        slots: usize,
+        components: alloc::collections::BTreeMap<ExpressionLocation, usize>,
+    ) -> CheckedAtomCondition {
+        CheckedAtomCondition::new(body, slots, components)
+    }
+
+    /// Construct the source-free semantic identity of a hyperproperty.
+    pub fn hyper_identity(
+        aliases: alloc::vec::Vec<alloc::string::String>,
+        parameters: alloc::vec::Vec<ObjectParameter>,
+        prefix: alloc::vec::Vec<(
+            QuantifierKind,
+            alloc::string::String,
+            alloc::vec::Vec<filament_semantic_value::fairness::FairnessConstraint>,
+        )>,
+        align_skip: alloc::vec::Vec<crate::model::operation::OperationKey>,
+        body: alloc::vec::Vec<u8>,
+    ) -> HyperIdentity {
+        HyperIdentity::new(aliases, parameters, prefix, align_skip, body)
+    }
+
     /// Construct a source-free checked hyperproperty clause.
     #[allow(clippy::too_many_arguments)]
     pub fn checked_hyper_clause(
@@ -706,6 +980,12 @@ pub mod construct {
         copy_group: CopyGroup,
         mu_universal: alloc::vec::Vec<CheckedStepPredicate>,
         mu_existential: alloc::vec::Vec<CheckedStepPredicate>,
+        atom_slots: alloc::vec::Vec<AtomSlot>,
+        atoms: alloc::collections::BTreeMap<usize, CheckedAtomCondition>,
+        package_atoms: alloc::collections::BTreeMap<usize, (NodeKey, usize)>,
+        identity: HyperIdentity,
+        node: Option<NodeKey>,
+        occurrence: Option<filament_semantic_value::provenance::OccurrenceKey>,
         claim: crate::model::temporal::TemporalClaim,
     ) -> CheckedHyperClause {
         CheckedHyperClause::new(
@@ -719,6 +999,12 @@ pub mod construct {
             copy_group,
             mu_universal,
             mu_existential,
+            atom_slots,
+            atoms,
+            package_atoms,
+            identity,
+            node,
+            occurrence,
             claim,
         )
     }
@@ -739,8 +1025,12 @@ pub mod construct {
         body: CheckedBody,
         parameters: alloc::vec::Vec<(alloc::string::String, ValueType)>,
         claim: crate::model::temporal::TemporalClaim,
+        identity: Option<NodeKey>,
+        occurrence: Option<filament_semantic_value::provenance::OccurrenceKey>,
     ) -> CheckedModelRelation {
-        CheckedModelRelation::new(name, executions, aliases, body, parameters, claim)
+        CheckedModelRelation::new(
+            name, executions, aliases, body, parameters, claim, identity, occurrence,
+        )
     }
 
     /// A pending reference literal cannot have an empty identity.

@@ -2,7 +2,10 @@
 //! Source-free protocol projections read by evaluators (FR-400).
 
 use super::operation::ClauseOperation;
+use super::population::PopulationDomain;
 use crate::node::CheckedBody;
+use alloc::boxed::Box;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 use filament_exact::{EffectiveId, NodeKey, ValueType};
@@ -189,6 +192,553 @@ impl CheckedLoopProof {
     /// Termination ranking expression.
     pub fn variant(&self) -> &CheckedBody {
         &self.variant
+    }
+}
+
+/// Checked guard body of a control node.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckedNodeBody {
+    node: ProtocolNodeId,
+    body: CheckedBody,
+    slot_names: Vec<String>,
+}
+impl CheckedNodeBody {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(node: ProtocolNodeId, body: CheckedBody, slot_names: Vec<String>) -> Self {
+        Self {
+            node,
+            body,
+            slot_names,
+        }
+    }
+    /// Owning control node.
+    pub const fn node(&self) -> ProtocolNodeId {
+        self.node
+    }
+    /// Checked Boolean body.
+    pub fn body(&self) -> &CheckedBody {
+        &self.body
+    }
+    /// Names corresponding to body slots.
+    pub fn slot_names(&self) -> &[String] {
+        &self.slot_names
+    }
+}
+
+/// One case of a checked choice control.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckedCase {
+    name: String,
+    guard: CheckedBody,
+}
+impl CheckedCase {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(name: String, guard: CheckedBody) -> Self {
+        Self { name, guard }
+    }
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(name: String, guard: CheckedBody) -> Self {
+        Self { name, guard }
+    }
+    /// Case label.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    /// Checked case guard.
+    pub fn guard(&self) -> &CheckedBody {
+        &self.guard
+    }
+}
+
+/// Checked `choice` owner, visibility facts, and cases.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckedChoice {
+    node: ProtocolNodeId,
+    owner: usize,
+    visible: Vec<CheckedBody>,
+    cases: Vec<CheckedCase>,
+}
+impl CheckedChoice {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        node: ProtocolNodeId,
+        owner: usize,
+        visible: Vec<CheckedBody>,
+        cases: Vec<CheckedCase>,
+    ) -> Self {
+        Self {
+            node,
+            owner,
+            visible,
+            cases,
+        }
+    }
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        node: ProtocolNodeId,
+        owner: usize,
+        visible: Vec<CheckedBody>,
+        cases: Vec<CheckedCase>,
+    ) -> Self {
+        Self {
+            node,
+            owner,
+            visible,
+            cases,
+        }
+    }
+    /// Choice control identity.
+    pub const fn node(&self) -> ProtocolNodeId {
+        self.node
+    }
+    /// Owning role index.
+    pub const fn owner(&self) -> usize {
+        self.owner
+    }
+    /// Checked visible facts.
+    pub fn visible(&self) -> &[CheckedBody] {
+        &self.visible
+    }
+    /// Cases in source order.
+    pub fn cases(&self) -> &[CheckedCase] {
+        &self.cases
+    }
+}
+
+/// Checked repeat control and its evaluator-readable proof/guard values.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckedRepeat {
+    node: ProtocolNodeId,
+    owner: usize,
+    visible: Vec<CheckedBody>,
+    maximum: Option<u64>,
+    post_test: bool,
+    decision_readable: BTreeSet<usize>,
+    decisions_read_body: bool,
+    loop_proof: Option<CheckedLoopProof>,
+    guard: CheckedBody,
+}
+impl CheckedRepeat {
+    #[cfg(feature = "construct")]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
+        node: ProtocolNodeId,
+        owner: usize,
+        visible: Vec<CheckedBody>,
+        maximum: Option<u64>,
+        post_test: bool,
+        decision_readable: BTreeSet<usize>,
+        decisions_read_body: bool,
+        loop_proof: Option<CheckedLoopProof>,
+        guard: CheckedBody,
+    ) -> Self {
+        Self {
+            node,
+            owner,
+            visible,
+            maximum,
+            post_test,
+            decision_readable,
+            decisions_read_body,
+            loop_proof,
+            guard,
+        }
+    }
+    #[cfg(feature = "construct")]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
+        node: ProtocolNodeId,
+        owner: usize,
+        visible: Vec<CheckedBody>,
+        maximum: Option<u64>,
+        post_test: bool,
+        decision_readable: BTreeSet<usize>,
+        decisions_read_body: bool,
+        loop_proof: Option<CheckedLoopProof>,
+        guard: CheckedBody,
+    ) -> Self {
+        Self {
+            node,
+            owner,
+            visible,
+            maximum,
+            post_test,
+            decision_readable,
+            decisions_read_body,
+            loop_proof,
+            guard,
+        }
+    }
+    /// Repeat control identity.
+    pub const fn node(&self) -> ProtocolNodeId {
+        self.node
+    }
+    /// Owning role index.
+    pub const fn owner(&self) -> usize {
+        self.owner
+    }
+    /// Checked visible facts.
+    pub fn visible(&self) -> &[CheckedBody] {
+        &self.visible
+    }
+    /// Iteration maximum.
+    pub const fn maximum(&self) -> Option<u64> {
+        self.maximum
+    }
+    /// Whether the guard runs after the first body iteration.
+    pub const fn post_test(&self) -> bool {
+        self.post_test
+    }
+    /// Binder slots readable by the repeat decision.
+    pub fn decision_readable(&self) -> &BTreeSet<usize> {
+        &self.decision_readable
+    }
+    /// Whether visible/proof expressions read a body binder.
+    pub const fn decisions_read_body(&self) -> bool {
+        self.decisions_read_body
+    }
+    /// Checked invariant and ranking proof.
+    pub fn loop_proof(&self) -> Option<&CheckedLoopProof> {
+        self.loop_proof.as_ref()
+    }
+    /// Checked while guard.
+    pub fn guard(&self) -> &CheckedBody {
+        &self.guard
+    }
+}
+
+/// Evaluator-readable scope data for protocol control slots.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CheckedSlots {
+    bodies: Vec<CheckedNodeBody>,
+    choices: Vec<CheckedChoice>,
+    repeats: Vec<CheckedRepeat>,
+    replicated_roles: Vec<CheckedReplicatedRole>,
+    related: Vec<CheckedRelated>,
+    scopes: CheckedSlotScopes,
+}
+impl CheckedSlots {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        bodies: Vec<CheckedNodeBody>,
+        choices: Vec<CheckedChoice>,
+        repeats: Vec<CheckedRepeat>,
+        replicated_roles: Vec<CheckedReplicatedRole>,
+        related: Vec<CheckedRelated>,
+        scopes: CheckedSlotScopes,
+    ) -> Self {
+        Self {
+            bodies,
+            choices,
+            repeats,
+            replicated_roles,
+            related,
+            scopes,
+        }
+    }
+    /// Guard and event bodies in declaration order.
+    pub fn bodies(&self) -> &[CheckedNodeBody] {
+        &self.bodies
+    }
+    /// Choice controls in declaration order.
+    pub fn choices(&self) -> &[CheckedChoice] {
+        &self.choices
+    }
+    /// Repeat controls in declaration order.
+    pub fn repeats(&self) -> &[CheckedRepeat] {
+        &self.repeats
+    }
+    /// Replicated roles in declaration order.
+    pub fn replicated_roles(&self) -> &[CheckedReplicatedRole] {
+        &self.replicated_roles
+    }
+    /// Relationship uses in node and source order.
+    pub fn related(&self) -> &[CheckedRelated] {
+        &self.related
+    }
+    /// Binder scopes and readers.
+    pub fn scopes(&self) -> &CheckedSlotScopes {
+        &self.scopes
+    }
+}
+
+/// Binder readable by checked protocol slot expressions.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CheckedSlotBinder {
+    name: String,
+    value_type: ValueType,
+    node: Option<ProtocolNodeId>,
+    ranged: bool,
+}
+impl CheckedSlotBinder {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        name: String,
+        value_type: ValueType,
+        node: Option<ProtocolNodeId>,
+        ranged: bool,
+    ) -> Self {
+        Self {
+            name,
+            value_type,
+            node,
+            ranged,
+        }
+    }
+    /// Binder name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    /// Binder type.
+    pub fn value_type(&self) -> &ValueType {
+        &self.value_type
+    }
+    /// Declaring protocol node, when node-local.
+    pub const fn node(&self) -> Option<ProtocolNodeId> {
+        self.node
+    }
+    /// Whether the binder ranges over record values.
+    pub const fn ranged(&self) -> bool {
+        self.ranged
+    }
+}
+
+/// Evaluator-readable slot scope projection for a protocol.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CheckedSlotScopes {
+    binders: Vec<CheckedSlotBinder>,
+    readers: Vec<(String, Vec<ProtocolNodeId>)>,
+    entries: BTreeMap<ProtocolNodeId, BTreeSet<usize>>,
+    root_out: BTreeSet<usize>,
+}
+
+/// Lifetime for one checked replicated role.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CheckedLifetime {
+    Workflow,
+    Scope(Option<ProtocolNodeId>),
+    Until {
+        predicate: CheckedBody,
+        slot_names: Vec<String>,
+    },
+}
+
+/// Replicated role population and lifetime projection.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckedReplicatedRole {
+    role: usize,
+    population: crate::key::DeclarationKey,
+    max: u64,
+    lifetime: CheckedLifetime,
+}
+impl CheckedReplicatedRole {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        role: usize,
+        population: crate::key::DeclarationKey,
+        max: u64,
+        lifetime: CheckedLifetime,
+    ) -> Self {
+        Self {
+            role,
+            population,
+            max,
+            lifetime,
+        }
+    }
+    /// Index of the static role declaration.
+    pub const fn role(&self) -> usize {
+        self.role
+    }
+    /// Population declaration identity.
+    pub fn population(&self) -> &crate::key::DeclarationKey {
+        &self.population
+    }
+    /// Maximum live instances.
+    pub const fn max(&self) -> u64 {
+        self.max
+    }
+    /// Instance lifetime.
+    pub fn lifetime(&self) -> &CheckedLifetime {
+        &self.lifetime
+    }
+}
+
+/// Checked relation use by one protocol event.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckedRelated {
+    node: ProtocolNodeId,
+    relationship: usize,
+    ends: [CheckedBody; 2],
+    canonical_index: Option<usize>,
+}
+impl CheckedRelated {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        node: ProtocolNodeId,
+        relationship: usize,
+        ends: [CheckedBody; 2],
+        canonical_index: Option<usize>,
+    ) -> Self {
+        Self {
+            node,
+            relationship,
+            ends,
+            canonical_index,
+        }
+    }
+    /// Event node identity.
+    pub const fn node(&self) -> ProtocolNodeId {
+        self.node
+    }
+    /// Checked relationship member index.
+    pub const fn relationship(&self) -> usize {
+        self.relationship
+    }
+    /// Checked end expressions.
+    pub const fn ends(&self) -> &[CheckedBody; 2] {
+        &self.ends
+    }
+    /// Canonical emitted record index.
+    pub const fn canonical_index(&self) -> Option<usize> {
+        self.canonical_index
+    }
+}
+impl CheckedSlotScopes {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        binders: Vec<CheckedSlotBinder>,
+        readers: Vec<(String, Vec<ProtocolNodeId>)>,
+        entries: BTreeMap<ProtocolNodeId, BTreeSet<usize>>,
+        root_out: BTreeSet<usize>,
+    ) -> Self {
+        Self {
+            binders,
+            readers,
+            entries,
+            root_out,
+        }
+    }
+    /// Protocol slot binders in local-slot order.
+    pub fn binders(&self) -> &[CheckedSlotBinder] {
+        &self.binders
+    }
+    /// Nodes reading each binder, in declaration order.
+    pub fn readers(&self) -> &[(String, Vec<ProtocolNodeId>)] {
+        &self.readers
+    }
+    /// Binder indices readable at each control's entry.
+    pub fn entries(&self) -> &BTreeMap<ProtocolNodeId, BTreeSet<usize>> {
+        &self.entries
+    }
+    /// Binder indices readable after the run root.
+    pub fn root_out(&self) -> &BTreeSet<usize> {
+        &self.root_out
+    }
+}
+
+/// A checked relationship member, without its source span.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckedRelationship {
+    name: String,
+    key: crate::key::DeclarationKey,
+    ends: [ValueType; 2],
+}
+impl CheckedRelationship {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(name: String, key: crate::key::DeclarationKey, ends: [ValueType; 2]) -> Self {
+        Self { name, key, ends }
+    }
+    /// Protocol-local name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    /// Resolved model declaration key.
+    pub fn key(&self) -> &crate::key::DeclarationKey {
+        &self.key
+    }
+    /// Relationship end types in source order.
+    pub const fn ends(&self) -> &[ValueType; 2] {
+        &self.ends
+    }
+}
+
+/// Checked requirement reference to a temporal clause.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CheckedRequirement {
+    temporal: usize,
+}
+impl CheckedRequirement {
+    #[cfg(feature = "construct")]
+    pub(crate) const fn new(temporal: usize) -> Self {
+        Self { temporal }
+    }
+    /// Index among the unit's temporal clauses.
+    pub const fn temporal(&self) -> usize {
+        self.temporal
+    }
+}
+
+/// Node and owning role identity for a protocol control.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CheckedOwner {
+    node: ProtocolNodeId,
+    role: usize,
+}
+impl CheckedOwner {
+    #[cfg(feature = "construct")]
+    pub(crate) const fn new(node: ProtocolNodeId, role: usize) -> Self {
+        Self { node, role }
+    }
+    /// Owned control node.
+    pub const fn node(&self) -> ProtocolNodeId {
+        self.node
+    }
+    /// Owning role index.
+    pub const fn role(&self) -> usize {
+        self.role
+    }
+}
+
+/// Channel selected by a checked send or receive node.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CheckedVia {
+    node: ProtocolNodeId,
+    channel: String,
+}
+impl CheckedVia {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(node: ProtocolNodeId, channel: String) -> Self {
+        Self { node, channel }
+    }
+    /// Send or receive node.
+    pub const fn node(&self) -> ProtocolNodeId {
+        self.node
+    }
+    /// Channel name.
+    pub fn channel(&self) -> &str {
+        &self.channel
+    }
+}
+
+/// Shared operation anchor and frame identities for compensation.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CheckedOperationNodes {
+    anchor: NodeKey,
+    frame: NodeKey,
+}
+impl CheckedOperationNodes {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(anchor: NodeKey, frame: NodeKey) -> Self {
+        Self { anchor, frame }
+    }
+    /// Operation anchor node.
+    pub fn anchor(&self) -> &NodeKey {
+        &self.anchor
+    }
+    /// Operation frame node.
+    pub fn frame(&self) -> &NodeKey {
+        &self.frame
     }
 }
 
@@ -543,6 +1093,15 @@ pub struct CheckedProtocol {
     memory: CheckedMemory,
     terminal: CheckedTerminalMember,
     scheduling: CheckedScheduling,
+    obligations: CheckedObligations,
+    slots: CheckedSlots,
+    compensation_operations: Vec<CheckedOperationNodes>,
+    requirements: Vec<CheckedRequirement>,
+    relationships: Vec<CheckedRelationship>,
+    finish: Option<(ProtocolNodeId, String)>,
+    vias: Vec<CheckedVia>,
+    owners: Vec<CheckedOwner>,
+    node: Option<NodeKey>,
 }
 impl CheckedProtocol {
     #[cfg(feature = "construct")]
@@ -560,6 +1119,15 @@ impl CheckedProtocol {
         memory: CheckedMemory,
         terminal: CheckedTerminalMember,
         scheduling: CheckedScheduling,
+        obligations: CheckedObligations,
+        slots: CheckedSlots,
+        compensation_operations: Vec<CheckedOperationNodes>,
+        requirements: Vec<CheckedRequirement>,
+        relationships: Vec<CheckedRelationship>,
+        finish: Option<(ProtocolNodeId, String)>,
+        vias: Vec<CheckedVia>,
+        owners: Vec<CheckedOwner>,
+        node: Option<NodeKey>,
     ) -> Self {
         Self {
             name,
@@ -575,6 +1143,15 @@ impl CheckedProtocol {
             memory,
             terminal,
             scheduling,
+            obligations,
+            slots,
+            compensation_operations,
+            requirements,
+            relationships,
+            finish,
+            vias,
+            owners,
+            node,
         }
     }
     /// Protocol name.
@@ -628,6 +1205,415 @@ impl CheckedProtocol {
     /// Scheduling premise.
     pub const fn scheduling(&self) -> CheckedScheduling {
         self.scheduling
+    }
+    /// Protocol activation, captures and compensation templates.
+    pub fn obligations(&self) -> &CheckedObligations {
+        &self.obligations
+    }
+    /// Checked binder scopes and readers.
+    pub fn slots(&self) -> &CheckedSlots {
+        &self.slots
+    }
+    /// Compensation operation identities, aligned with compensation templates.
+    pub fn compensation_operations(&self) -> &[CheckedOperationNodes] {
+        &self.compensation_operations
+    }
+    /// Temporal clause requirements in source order.
+    pub fn requirements(&self) -> &[CheckedRequirement] {
+        &self.requirements
+    }
+    /// Relationship members in source order.
+    pub fn relationships(&self) -> &[CheckedRelationship] {
+        &self.relationships
+    }
+    /// Finish node and name.
+    pub fn finish(&self) -> Option<(ProtocolNodeId, &str)> {
+        self.finish
+            .as_ref()
+            .map(|(node, name)| (*node, name.as_str()))
+    }
+    /// Channel use by send and receive nodes.
+    pub fn vias(&self) -> &[CheckedVia] {
+        &self.vias
+    }
+    /// Owner role for each control node.
+    pub fn owners(&self) -> &[CheckedOwner] {
+        &self.owners
+    }
+    /// Protocol clause identity, when it emitted a node.
+    pub fn node(&self) -> Option<&NodeKey> {
+        self.node.as_ref()
+    }
+}
+
+/// Capture execution stage.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[allow(missing_docs)]
+pub enum CaptureStage {
+    Protocol,
+    Registration,
+    Activation,
+}
+
+/// Owner of a captured value.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[allow(missing_docs)]
+pub enum CaptureOwner {
+    Protocol,
+    Compensation(usize),
+}
+
+/// One source-free protocol capture initializer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckedCapture {
+    name: String,
+    declared_type: ValueType,
+    stage: CaptureStage,
+    initializer: CheckedBody,
+    slot_names: Vec<String>,
+    owner: CaptureOwner,
+}
+impl CheckedCapture {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        name: String,
+        declared_type: ValueType,
+        stage: CaptureStage,
+        initializer: CheckedBody,
+        slot_names: Vec<String>,
+        owner: CaptureOwner,
+    ) -> Self {
+        Self {
+            name,
+            declared_type,
+            stage,
+            initializer,
+            slot_names,
+            owner,
+        }
+    }
+    /// Capture name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    /// Declared type.
+    pub fn declared_type(&self) -> &ValueType {
+        &self.declared_type
+    }
+    /// Evaluation stage.
+    pub const fn stage(&self) -> CaptureStage {
+        self.stage
+    }
+    /// Checked initializer expression.
+    pub fn initializer(&self) -> &CheckedBody {
+        &self.initializer
+    }
+    /// Slot names in index order.
+    pub fn slot_names(&self) -> &[String] {
+        &self.slot_names
+    }
+    /// Capture owner.
+    pub const fn owner(&self) -> CaptureOwner {
+        self.owner
+    }
+}
+
+/// Checked protocol activation expression and binders.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[allow(missing_docs)]
+pub enum CheckedActivation {
+    #[default]
+    Origin,
+    OnEach {
+        binder: String,
+        record_type: Box<ValueType>,
+        guard: Option<CheckedBody>,
+        guard_slot_names: Vec<String>,
+    },
+}
+
+/// A binder paired with its admitted type.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CheckedBinder {
+    name: String,
+    value_type: ValueType,
+}
+impl CheckedBinder {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(name: String, value_type: ValueType) -> Self {
+        Self { name, value_type }
+    }
+    /// Binder name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    /// Admitted value type.
+    pub fn value_type(&self) -> &ValueType {
+        &self.value_type
+    }
+}
+
+/// Checked retry binders and relation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckedRetry {
+    earlier: CheckedBinder,
+    later: CheckedBinder,
+    relation: CheckedBody,
+    slot_names: Vec<String>,
+}
+impl CheckedRetry {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        earlier: CheckedBinder,
+        later: CheckedBinder,
+        relation: CheckedBody,
+        slot_names: Vec<String>,
+    ) -> Self {
+        Self {
+            earlier,
+            later,
+            relation,
+            slot_names,
+        }
+    }
+    /// Earlier-attempt binder.
+    pub fn earlier(&self) -> &CheckedBinder {
+        &self.earlier
+    }
+    /// Later-attempt binder.
+    pub fn later(&self) -> &CheckedBinder {
+        &self.later
+    }
+    /// Retry relation body.
+    pub fn relation(&self) -> &CheckedBody {
+        &self.relation
+    }
+    /// Relation slot names.
+    pub fn slot_names(&self) -> &[String] {
+        &self.slot_names
+    }
+}
+
+/// Checked recovery binder and predicate.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckedRecovery {
+    binder: CheckedBinder,
+    predicate: CheckedBody,
+    slot_names: Vec<String>,
+}
+impl CheckedRecovery {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        binder: CheckedBinder,
+        predicate: CheckedBody,
+        slot_names: Vec<String>,
+    ) -> Self {
+        Self {
+            binder,
+            predicate,
+            slot_names,
+        }
+    }
+    /// Recovery binder.
+    pub fn binder(&self) -> &CheckedBinder {
+        &self.binder
+    }
+    /// Recovery predicate.
+    pub fn predicate(&self) -> &CheckedBody {
+        &self.predicate
+    }
+    /// Predicate slot names.
+    pub fn slot_names(&self) -> &[String] {
+        &self.slot_names
+    }
+}
+
+/// Commit boundary of one compensation template.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[allow(missing_docs)]
+pub enum CheckedCommit {
+    Never,
+    Node(ProtocolNodeId),
+}
+
+/// Source-free compensation template values read by protocol evaluation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckedCompensation {
+    name: String,
+    clock: String,
+    temporal_profile: Option<super::temporal::TemporalProfile>,
+    effect: ProtocolNodeId,
+    role: usize,
+    operation: ClauseOperation,
+    frame_population: Option<PopulationDomain>,
+    forward: CheckedBinder,
+    registration_captures: Vec<usize>,
+    trigger: CheckedBinder,
+    guard: CheckedBody,
+    guard_slot_names: Vec<String>,
+    activation_captures: Vec<usize>,
+    within: CheckedDeadline,
+    maximum_attempts: u64,
+    attempt_type: ValueType,
+    retry: CheckedRetry,
+    commit: CheckedCommit,
+    recover: CheckedRecovery,
+}
+impl CheckedCompensation {
+    #[cfg(feature = "construct")]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
+        name: String,
+        clock: String,
+        temporal_profile: Option<super::temporal::TemporalProfile>,
+        effect: ProtocolNodeId,
+        role: usize,
+        operation: ClauseOperation,
+        frame_population: Option<PopulationDomain>,
+        forward: CheckedBinder,
+        registration_captures: Vec<usize>,
+        trigger: CheckedBinder,
+        guard: CheckedBody,
+        guard_slot_names: Vec<String>,
+        activation_captures: Vec<usize>,
+        within: CheckedDeadline,
+        maximum_attempts: u64,
+        attempt_type: ValueType,
+        retry: CheckedRetry,
+        commit: CheckedCommit,
+        recover: CheckedRecovery,
+    ) -> Self {
+        Self {
+            name,
+            clock,
+            temporal_profile,
+            effect,
+            role,
+            operation,
+            frame_population,
+            forward,
+            registration_captures,
+            trigger,
+            guard,
+            guard_slot_names,
+            activation_captures,
+            within,
+            maximum_attempts,
+            attempt_type,
+            retry,
+            commit,
+            recover,
+        }
+    }
+    /// Template name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    /// Clock role.
+    pub fn clock(&self) -> &str {
+        &self.clock
+    }
+    /// Selected temporal profile.
+    pub const fn temporal_profile(&self) -> Option<super::temporal::TemporalProfile> {
+        self.temporal_profile
+    }
+    /// Registered effect node.
+    pub const fn effect(&self) -> ProtocolNodeId {
+        self.effect
+    }
+    /// Owning role index.
+    pub const fn role(&self) -> usize {
+        self.role
+    }
+    /// Resolved operation.
+    pub fn operation(&self) -> &ClauseOperation {
+        &self.operation
+    }
+    /// Operation frame population.
+    pub fn frame_population(&self) -> Option<&PopulationDomain> {
+        self.frame_population.as_ref()
+    }
+    /// Forward binder.
+    pub fn forward(&self) -> &CheckedBinder {
+        &self.forward
+    }
+    /// Registration capture indices.
+    pub fn registration_captures(&self) -> &[usize] {
+        &self.registration_captures
+    }
+    /// Trigger binder.
+    pub fn trigger(&self) -> &CheckedBinder {
+        &self.trigger
+    }
+    /// Activation guard.
+    pub fn guard(&self) -> &CheckedBody {
+        &self.guard
+    }
+    /// Guard slot names.
+    pub fn guard_slot_names(&self) -> &[String] {
+        &self.guard_slot_names
+    }
+    /// Activation capture indices.
+    pub fn activation_captures(&self) -> &[usize] {
+        &self.activation_captures
+    }
+    /// Retry/compensation deadline.
+    pub const fn within(&self) -> CheckedDeadline {
+        self.within
+    }
+    /// Maximum attempt count.
+    pub const fn maximum_attempts(&self) -> u64 {
+        self.maximum_attempts
+    }
+    /// Attempt type.
+    pub fn attempt_type(&self) -> &ValueType {
+        &self.attempt_type
+    }
+    /// Retry relation.
+    pub fn retry(&self) -> &CheckedRetry {
+        &self.retry
+    }
+    /// Commit boundary.
+    pub const fn commit(&self) -> CheckedCommit {
+        self.commit
+    }
+    /// Recovery predicate.
+    pub fn recover(&self) -> &CheckedRecovery {
+        &self.recover
+    }
+}
+
+/// Evaluator-readable obligations belonging to a checked protocol.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CheckedObligations {
+    activation: CheckedActivation,
+    captures: Vec<CheckedCapture>,
+    compensations: Vec<CheckedCompensation>,
+}
+impl CheckedObligations {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        activation: CheckedActivation,
+        captures: Vec<CheckedCapture>,
+        compensations: Vec<CheckedCompensation>,
+    ) -> Self {
+        Self {
+            activation,
+            captures,
+            compensations,
+        }
+    }
+    /// Protocol activation.
+    pub fn activation(&self) -> &CheckedActivation {
+        &self.activation
+    }
+    /// Captures in stage and source order.
+    pub fn captures(&self) -> &[CheckedCapture] {
+        &self.captures
+    }
+    /// Compensation templates in declaration order.
+    pub fn compensations(&self) -> &[CheckedCompensation] {
+        &self.compensations
     }
 }
 

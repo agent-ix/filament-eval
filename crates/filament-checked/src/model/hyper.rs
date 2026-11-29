@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Source-free checked hyperproperty values read by evaluators (FR-400).
 
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
+use filament_exact::NodeKey;
 use filament_exact::{EffectiveId, ValueType};
 use filament_semantic_value::fairness::FairnessConstraint;
+use filament_semantic_value::location::ExpressionLocation;
+use filament_semantic_value::provenance::OccurrenceKey;
 
 use super::operation::OperationKey;
 use super::temporal::{TemporalClaim, TemporalProfile};
@@ -254,6 +258,109 @@ impl CopyGroup {
     }
 }
 
+/// One slot shared by every atom of a checked hyperproperty.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AtomSlot {
+    trace: usize,
+    parameter: usize,
+}
+impl AtomSlot {
+    #[cfg(feature = "construct")]
+    pub(crate) const fn new(trace: usize, parameter: usize) -> Self {
+        Self { trace, parameter }
+    }
+    /// Trace variable position in quantifier order.
+    pub const fn trace(self) -> usize {
+        self.trace
+    }
+    /// Object parameter position.
+    pub const fn parameter(self) -> usize {
+        self.parameter
+    }
+}
+
+/// A checked holds-atom body and its component routing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckedAtomCondition {
+    body: crate::node::CheckedBody,
+    slots: usize,
+    components: BTreeMap<ExpressionLocation, usize>,
+}
+impl CheckedAtomCondition {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        body: crate::node::CheckedBody,
+        slots: usize,
+        components: BTreeMap<ExpressionLocation, usize>,
+    ) -> Self {
+        Self {
+            body,
+            slots,
+            components,
+        }
+    }
+    /// Checked Boolean condition.
+    pub fn body(&self) -> &crate::node::CheckedBody {
+        &self.body
+    }
+    /// Evaluation slot count.
+    pub const fn slots(&self) -> usize {
+        self.slots
+    }
+    /// Trace component selected for each checked model read.
+    pub fn components(&self) -> &BTreeMap<ExpressionLocation, usize> {
+        &self.components
+    }
+}
+
+/// Normal-form identity members of a checked hyperproperty.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HyperIdentity {
+    aliases: Vec<String>,
+    parameters: Vec<ObjectParameter>,
+    prefix: Vec<(QuantifierKind, String, Vec<FairnessConstraint>)>,
+    align_skip: Vec<OperationKey>,
+    body: Vec<u8>,
+}
+impl HyperIdentity {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        aliases: Vec<String>,
+        parameters: Vec<ObjectParameter>,
+        prefix: Vec<(QuantifierKind, String, Vec<FairnessConstraint>)>,
+        align_skip: Vec<OperationKey>,
+        body: Vec<u8>,
+    ) -> Self {
+        Self {
+            aliases,
+            parameters,
+            prefix,
+            align_skip,
+            body,
+        }
+    }
+    /// Model aliases in written order.
+    pub fn aliases(&self) -> &[String] {
+        &self.aliases
+    }
+    /// Object parameters.
+    pub fn parameters(&self) -> &[ObjectParameter] {
+        &self.parameters
+    }
+    /// Quantifier prefix with alias and fairness bindings.
+    pub fn prefix(&self) -> &[(QuantifierKind, String, Vec<FairnessConstraint>)] {
+        &self.prefix
+    }
+    /// Aligned operations skipped by the clause.
+    pub fn align_skip(&self) -> &[OperationKey] {
+        &self.align_skip
+    }
+    /// Normal-form body bytes.
+    pub fn body(&self) -> &[u8] {
+        &self.body
+    }
+}
+
 /// The classified evaluator form of a hyperproperty.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[allow(missing_docs)]
@@ -292,6 +399,12 @@ pub struct CheckedHyperClause {
     formula: super::temporal::CheckedFormula,
     form: Option<HyperForm>,
     copy_group: CopyGroup,
+    atom_slots: Vec<AtomSlot>,
+    atoms: BTreeMap<usize, CheckedAtomCondition>,
+    package_atoms: BTreeMap<usize, (NodeKey, usize)>,
+    identity: HyperIdentity,
+    node: Option<NodeKey>,
+    occurrence: Option<OccurrenceKey>,
     mu_universal: Vec<CheckedStepPredicate>,
     mu_existential: Vec<CheckedStepPredicate>,
     claim: TemporalClaim,
@@ -309,6 +422,12 @@ impl CheckedHyperClause {
         formula: super::temporal::CheckedFormula,
         form: Option<HyperForm>,
         copy_group: CopyGroup,
+        atom_slots: Vec<AtomSlot>,
+        atoms: BTreeMap<usize, CheckedAtomCondition>,
+        package_atoms: BTreeMap<usize, (NodeKey, usize)>,
+        identity: HyperIdentity,
+        node: Option<NodeKey>,
+        occurrence: Option<OccurrenceKey>,
         mu_universal: Vec<CheckedStepPredicate>,
         mu_existential: Vec<CheckedStepPredicate>,
         claim: TemporalClaim,
@@ -322,6 +441,12 @@ impl CheckedHyperClause {
             formula,
             form,
             copy_group,
+            atom_slots,
+            atoms,
+            package_atoms,
+            identity,
+            node,
+            occurrence,
             mu_universal,
             mu_existential,
             claim,
@@ -367,6 +492,30 @@ impl CheckedHyperClause {
     pub fn mu_existential(&self) -> &[CheckedStepPredicate] {
         &self.mu_existential
     }
+    /// Shared atom slots.
+    pub fn atom_slots(&self) -> &[AtomSlot] {
+        &self.atom_slots
+    }
+    /// Checked holds-atom condition by formula node index.
+    pub fn condition(&self, atom: FormulaNodeId) -> Option<&CheckedAtomCondition> {
+        self.atoms.get(&atom.index())
+    }
+    /// Package atom identities and slot counts.
+    pub fn package_atoms(&self) -> &BTreeMap<usize, (NodeKey, usize)> {
+        &self.package_atoms
+    }
+    /// Hyperproperty semantic identity members.
+    pub fn identity(&self) -> &HyperIdentity {
+        &self.identity
+    }
+    /// Assembled hyperproperty node identity.
+    pub fn node(&self) -> Option<&NodeKey> {
+        self.node.as_ref()
+    }
+    /// Claim occurrence identity.
+    pub fn occurrence(&self) -> Option<&OccurrenceKey> {
+        self.occurrence.as_ref()
+    }
     /// Admitted claim metadata.
     pub fn claim(&self) -> &TemporalClaim {
         &self.claim
@@ -404,6 +553,8 @@ pub struct CheckedModelRelation {
     typed_body: CheckedBody,
     parameters: Vec<(String, ValueType)>,
     claim: TemporalClaim,
+    identity: Option<NodeKey>,
+    occurrence: Option<OccurrenceKey>,
 }
 
 impl CheckedModelRelation {
@@ -415,6 +566,8 @@ impl CheckedModelRelation {
         typed_body: CheckedBody,
         parameters: Vec<(String, ValueType)>,
         claim: TemporalClaim,
+        identity: Option<NodeKey>,
+        occurrence: Option<OccurrenceKey>,
     ) -> Self {
         Self {
             name,
@@ -423,6 +576,8 @@ impl CheckedModelRelation {
             typed_body,
             parameters,
             claim,
+            identity,
+            occurrence,
         }
     }
     /// Relation name.
@@ -448,5 +603,13 @@ impl CheckedModelRelation {
     /// Claim metadata.
     pub fn claim(&self) -> &TemporalClaim {
         &self.claim
+    }
+    /// Assembled step-relation node identity.
+    pub fn identity(&self) -> Option<&NodeKey> {
+        self.identity.as_ref()
+    }
+    /// Claim occurrence identity.
+    pub fn occurrence(&self) -> Option<&OccurrenceKey> {
+        self.occurrence.as_ref()
     }
 }

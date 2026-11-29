@@ -26,13 +26,12 @@ fn location(index: usize) -> ExpressionLocation {
 #[trace("FR-400-AC-8")]
 #[test]
 fn occurrence_read_view_preserves_keys_and_locations() {
-    let node = node("body");
     let first_key = OccurrenceKey::new(
-        node.clone(),
+        node("z-body"),
         Origin::new(Role::new("expression"), 0),
     );
     let second_key = OccurrenceKey::new(
-        node,
+        node("a-body"),
         Origin::new(Role::new("expression"), 1),
     );
     let first_location = location(0);

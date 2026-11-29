@@ -10,5 +10,6 @@ pub mod operation;
 pub mod population;
 pub mod state_clause;
 pub mod temporal;
+pub mod terminal;
 pub mod type_invariant;
 pub mod type_node;

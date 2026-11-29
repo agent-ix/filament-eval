@@ -42,6 +42,7 @@ pub mod construct {
     };
     use crate::model::population::{CheckedPopulationBound, PopulationDomain};
     use crate::model::state_clause::CheckedStateClause;
+    use crate::model::terminal::{CheckedTerminal, CheckedTerminalPredicate, TerminalDeclaration};
     use crate::model::temporal::{
         CheckedFormula, FormulaNode, FormulaNodeId, ModelTimeBinding, TemporalClaim, TimeSourceKind,
     };
@@ -248,6 +249,26 @@ pub mod construct {
             has_result,
             bounds,
         )
+    }
+
+    /// Construct one admitted terminal predicate without checker-side source metadata.
+    pub fn checked_terminal_predicate(
+        parameters: alloc::vec::Vec<(alloc::string::String, ValueType)>,
+        body: CheckedBody,
+        slots: usize,
+    ) -> CheckedTerminalPredicate {
+        CheckedTerminalPredicate::new(parameters, body, slots)
+    }
+
+    /// Construct one admitted terminal declaration without checker-side source metadata.
+    pub fn checked_terminal(
+        model: alloc::string::String,
+        package: alloc::string::String,
+        name: Option<alloc::string::String>,
+        declaration: TerminalDeclaration,
+        occurrence: Option<filament_semantic_value::provenance::OccurrenceKey>,
+    ) -> CheckedTerminal {
+        CheckedTerminal::new(model, package, name, declaration, occurrence)
     }
 
     /// Construct a temporal-satisfaction claim without its checker-side punctual span.

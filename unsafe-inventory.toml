@@ -1,0 +1,2 @@
+# Third-party unsafe crates used by the locked filament-eval closure.
+# Each entry records the crate's unsafe-code purpose and why the evaluator accepts it.

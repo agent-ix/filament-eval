@@ -146,6 +146,49 @@ fn checked_terminal_records_are_readable_but_not_forgeable() {
     );
 }
 
+/// FR-400-AC-4 exposes state-graph predicate records for reading while keeping
+/// checked-record construction behind the checker feature.
+#[cfg(feature = "construct")]
+#[trace("FR-400-AC-4")]
+#[test]
+fn state_graph_predicate_records_are_readable_but_not_forgeable() {
+    assert_compiles_from_external_crate(
+        "FR-400-AC-4-state-graph-records-visible",
+        "use filament_checked::model::state_graph::{CheckedPredicateBody, CheckedStatePredicate, OverParameter, PackagePredicate, StateGraphForm};\nfn hold(body: &CheckedPredicateBody, predicate: &CheckedStatePredicate, over: &OverParameter, package: &PackagePredicate, form: &StateGraphForm) { let _ = (body, predicate, over, package, form); }\nfn main() {}\n",
+    );
+
+    for (name, source) in [
+        (
+            "CheckedPredicateBody",
+            "use filament_checked::model::state_graph::CheckedPredicateBody;\nfn forge() -> CheckedPredicateBody { CheckedPredicateBody { parameters: vec![], body: todo!(), slots: 0 } }\nfn main() {}\n",
+        ),
+        (
+            "PackagePredicate",
+            "use filament_checked::model::state_graph::PackagePredicate;\nfn forge() -> PackagePredicate { PackagePredicate { node: todo!(), slots: 0, binders: vec![], state_clause_owner: None, type_declaration_owner: None } }\nfn main() {}\n",
+        ),
+        (
+            "CheckedStatePredicate",
+            "use filament_checked::model::state_graph::CheckedStatePredicate;\nfn forge() -> CheckedStatePredicate { CheckedStatePredicate { kind: todo!() } }\nfn main() {}\n",
+        ),
+        (
+            "StateGraphForm",
+            "use filament_checked::model::state_graph::StateGraphForm;\nfn forge() -> StateGraphForm { StateGraphForm { kind: todo!() } }\nfn main() {}\n",
+        ),
+        (
+            "OverParameter",
+            "use filament_checked::model::state_graph::OverParameter;\nfn forge() -> OverParameter { OverParameter { name: String::new(), object: todo!() } }\nfn main() {}\n",
+        ),
+    ] {
+        assert_unavailable_from_external_crate(
+            "FR-400-AC-4-state-graph-private-fields",
+            source,
+            name,
+            "E0451",
+            "private",
+        );
+    }
+}
+
 #[cfg(feature = "construct")]
 #[trace("FR-400-AC-7")]
 #[test]

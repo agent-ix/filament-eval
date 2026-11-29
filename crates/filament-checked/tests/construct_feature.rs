@@ -5,6 +5,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
+// The public-surface probes locate the built rlib beside this integration test.
+use filament_checked as _;
+
 use ix_trace_rs::trace;
 
 #[cfg(not(feature = "construct"))]
@@ -33,14 +36,6 @@ fn default_features_leave_checked_constructors_disabled() {
 )]
 #[test]
 fn checker_owned_derivation_api_is_not_public_from_filament_checked() {
-    // Calling this external Clone implementation makes Cargo emit the rlib
-    // that the rustc compile-fail probes inspect beside the test executable.
-    let declaration = filament_checked::key::DeclarationKey {
-        package: String::new(),
-        node: String::new(),
-    };
-    let _ = std::hint::black_box(declaration.clone());
-
     let absent_types = [
         (
             "FR-400-AC-18",

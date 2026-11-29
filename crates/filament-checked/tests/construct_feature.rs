@@ -222,13 +222,22 @@ fn compile_from_external_crate(criterion: &str, source: &str) -> std::process::O
         .expect("read Cargo deps directory")
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .find(|path| {
+        .filter(|path| {
             path.file_name()
                 .and_then(|name| name.to_str())
                 .is_some_and(|name| {
                     name.starts_with("libfilament_checked-") && name.ends_with(".rlib")
                 })
         })
+        .filter_map(|path| {
+            path.metadata()
+                .ok()?
+                .modified()
+                .ok()
+                .map(|modified| (modified, path))
+        })
+        .max_by_key(|(modified, _)| *modified)
+        .map(|(_, path)| path)
         .expect("Cargo built filament-checked as an rlib");
 
     let probe_files = CompileFailProbeFiles::new(criterion);

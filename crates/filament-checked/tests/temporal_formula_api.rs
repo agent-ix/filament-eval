@@ -11,7 +11,7 @@ fn formula_read_preserves_arena_order_and_root_id() {
     let leaf = FormulaNodeId::from_arena_index(0);
     let negated = FormulaNodeId::from_arena_index(1);
     let root = FormulaNodeId::from_arena_index(2);
-    let formula = construct::checked_formula(
+    let formula: CheckedFormula = construct::checked_formula(
         vec![
             FormulaNode::Constant(true),
             FormulaNode::Not(leaf),

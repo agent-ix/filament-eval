@@ -134,13 +134,29 @@ fn checked_body_reader_preserves_local_frame_requirements() {
     use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 
     let location = ExpressionLocation::root(ExpressionOwner::Expression);
-    let node = construct::node(NodeKind::Local(2), ValueType::Boolean, location);
-    let body = construct::checked_body(vec![node]).expect("one node is a root");
+    let local = construct::node(NodeKind::Local(2), ValueType::Integer, location.clone());
+    let root = construct::node(
+        NodeKind::Negate(construct::node_id(0)),
+        ValueType::Integer,
+        location,
+    );
+    let body = construct::checked_body(vec![local, root]).expect("one node is a root");
 
     assert_eq!(body.frame_slots(0), 3);
     assert!(body.reads_local(2));
     assert!(!body.reads_local(1));
-    assert_eq!(body.root().id().index(), 0);
+    let root = body.root();
+    assert_eq!(root.id().index(), 1);
+    assert_eq!(root.children().len(), 1);
+    assert_eq!(root.at(construct::node_id(0)).kind(), &NodeKind::Local(2));
+
+    let mut visited = Vec::new();
+    root.try_for_each_child(&mut |child| {
+        visited.push(child.id().index());
+        Ok::<(), core::convert::Infallible>(())
+    })
+    .expect("infallible visitor");
+    assert_eq!(visited, vec![0]);
 }
 
 fn assert_unavailable_from_external_crate(

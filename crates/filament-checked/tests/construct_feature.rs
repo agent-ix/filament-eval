@@ -126,6 +126,26 @@ fn checked_expression_terms_are_readable_but_not_forgeable() {
     );
 }
 
+/// FR-400-AC-4 exposes checked terminal records for reading but reserves their
+/// construction for the checker.
+#[cfg(feature = "construct")]
+#[trace("FR-400-AC-4")]
+#[test]
+fn checked_terminal_records_are_readable_but_not_forgeable() {
+    assert_compiles_from_external_crate(
+        "FR-400-AC-4-checked-terminal-visible",
+        "use filament_checked::model::terminal::{CheckedTerminal, TerminalDeclaration, CheckedTerminalPredicate};\nfn hold(terminal: &CheckedTerminal, declaration: &TerminalDeclaration, predicate: &CheckedTerminalPredicate) { let _ = (terminal, declaration, predicate); }\nfn main() {}\n",
+    );
+
+    assert_unavailable_from_external_crate(
+        "FR-400-AC-4-checked-terminal-private-fields",
+        "use filament_checked::model::terminal::CheckedTerminal;\nfn forge() -> CheckedTerminal { CheckedTerminal { model: String::new(), package: String::new(), name: None, declaration: todo!(), occurrence: None } }\nfn main() {}\n",
+        "CheckedTerminal",
+        "E0451",
+        "private",
+    );
+}
+
 #[cfg(feature = "construct")]
 #[trace("FR-400-AC-7")]
 #[test]

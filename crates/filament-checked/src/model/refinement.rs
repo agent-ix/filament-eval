@@ -313,6 +313,33 @@ impl CheckedHistoryRow {
 }
 
 /// Evaluator-readable outer owner for checked refinement rows.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RefinementEmissionFailure {
+    /// No checked model subject was selected.
+    MissingSubject,
+    /// The source rows have not been lowered to node keys.
+    MissingRows,
+    /// A checked row or identity could not be encoded.
+    Encoding,
+}
+
+/// Identity and proof eligibility of a refinement's emitted V2 node.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RefinementEmission<'a> {
+    identity: &'a NodeKey,
+    proof_eligible: bool,
+}
+impl<'a> RefinementEmission<'a> {
+    /// Emitted refinement node identity.
+    pub const fn identity(self) -> &'a NodeKey {
+        self.identity
+    }
+    /// Whether the emitted refinement is eligible for proof.
+    pub const fn proof_eligible(self) -> bool {
+        self.proof_eligible
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct CheckedRefinement {
     name: String,
@@ -327,6 +354,8 @@ pub struct CheckedRefinement {
     concrete_protocol: Option<NodeKey>,
     abstract_subject: Option<NodeKey>,
     concrete_subject: Option<NodeKey>,
+    proof_eligible: bool,
+    emission_failure: Option<RefinementEmissionFailure>,
 }
 impl CheckedRefinement {
     #[cfg(feature = "construct")]
@@ -343,6 +372,8 @@ impl CheckedRefinement {
         concrete_protocol: Option<NodeKey>,
         abstract_subject: Option<NodeKey>,
         concrete_subject: Option<NodeKey>,
+        proof_eligible: bool,
+        emission_failure: Option<RefinementEmissionFailure>,
     ) -> Self {
         Self {
             name,
@@ -357,6 +388,8 @@ impl CheckedRefinement {
             concrete_protocol,
             abstract_subject,
             concrete_subject,
+            proof_eligible,
+            emission_failure,
         }
     }
     /// Refinement declaration name.
@@ -406,6 +439,20 @@ impl CheckedRefinement {
     /// Concrete model root identity when available.
     pub fn concrete_subject(&self) -> Option<&NodeKey> {
         self.concrete_subject.as_ref()
+    }
+    /// Emitted refinement identity and proof eligibility, or the checked reason emission is unavailable.
+    pub fn emission(&self) -> Result<RefinementEmission<'_>, RefinementEmissionFailure> {
+        if let Some(failure) = self.emission_failure {
+            return Err(failure);
+        }
+        let identity = self
+            .identity
+            .as_ref()
+            .ok_or(RefinementEmissionFailure::MissingRows)?;
+        Ok(RefinementEmission {
+            identity,
+            proof_eligible: self.proof_eligible,
+        })
     }
 }
 impl CheckedRow {

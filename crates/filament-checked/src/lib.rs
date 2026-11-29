@@ -70,6 +70,7 @@ pub mod construct {
         CheckedFieldRow, CheckedHistoryRow, CheckedHistoryUpdate, CheckedObjectRow,
         CheckedPopulationRow, CheckedPopulationUse, CheckedRefinement, CheckedRow,
         CheckedStepClass, CheckedStepRow, CheckedStepTarget, PopulationValue,
+        RefinementEmissionFailure,
     };
     use crate::model::state_clause::CheckedStateClause;
     use crate::model::state_graph::{
@@ -253,6 +254,8 @@ pub mod construct {
         concrete_protocol: Option<NodeKey>,
         abstract_subject: Option<NodeKey>,
         concrete_subject: Option<NodeKey>,
+        proof_eligible: bool,
+        emission_failure: Option<RefinementEmissionFailure>,
     ) -> CheckedRefinement {
         CheckedRefinement::new(
             name,
@@ -267,6 +270,8 @@ pub mod construct {
             concrete_protocol,
             abstract_subject,
             concrete_subject,
+            proof_eligible,
+            emission_failure,
         )
     }
 

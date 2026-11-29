@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Source-free evaluator projection of checked timed models (FR-400).
 
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 use filament_exact::{EffectiveId, NodeKey, Rational, ValueType};

@@ -17,6 +17,7 @@ extern crate std;
 
 pub mod integer_division;
 pub mod key;
+pub mod model;
 pub mod node;
 
 pub use node::{CheckedBody, CheckedNode, Node, NodeKind, NodeRead};
@@ -32,6 +33,8 @@ pub mod construct {
     use filament_semantic_value::location::ExpressionLocation;
 
     use crate::integer_division::AdmittedIntegerDivision;
+    use crate::model::domain_package::OperationEffect;
+    use crate::model::operation::{OperationDeclaration, OperationTable};
     use crate::node::{CheckedBody, Node, NodeId};
     use crate::NodeKind;
 
@@ -90,5 +93,46 @@ pub mod construct {
     /// Create the node id assigned to one position in a checked body.
     pub fn node_id(index: usize) -> NodeId {
         NodeId::from_index(index)
+    }
+
+    /// Construct one checked operation declaration.
+    pub fn operation_declaration(
+        name: impl Into<alloc::string::String>,
+        parameters: Vec<(alloc::string::String, ValueType)>,
+        result: Option<ValueType>,
+        effect: OperationEffect,
+    ) -> OperationDeclaration {
+        OperationDeclaration::new(name, parameters, result, effect)
+    }
+
+    /// Mark the operation's optional data parameters.
+    pub fn operation_declaration_with_optional_parameters(
+        declaration: OperationDeclaration,
+        optional: &[bool],
+    ) -> OperationDeclaration {
+        declaration.with_optional_parameters(optional)
+    }
+
+    /// Add the operation's clock parameters and clock-result flag.
+    pub fn operation_declaration_with_clocks(
+        declaration: OperationDeclaration,
+        clock_parameters: Vec<(usize, alloc::string::String)>,
+        clock_result: bool,
+    ) -> OperationDeclaration {
+        declaration.with_clocks(clock_parameters, clock_result)
+    }
+
+    /// Create an empty checked operation table.
+    pub fn operation_table() -> OperationTable {
+        OperationTable::new()
+    }
+
+    /// Declare the operation set owned by one effective object type.
+    pub fn declare_operations(
+        table: &mut OperationTable,
+        owner: EffectiveId,
+        operations: Vec<OperationDeclaration>,
+    ) {
+        table.declare(owner, operations);
     }
 }

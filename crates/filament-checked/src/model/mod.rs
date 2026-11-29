@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Checked model records the evaluator reads (FR-400).
+
+pub mod domain_package;
+pub mod operation;

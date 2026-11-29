@@ -34,12 +34,13 @@ pub mod construct {
     use crate::integer_division::AdmittedIntegerDivision;
     use crate::key::DeclarationKey;
     use crate::model::domain_package::OperationEffect;
+    use crate::model::observation::{Observation, Observations};
     use crate::model::occurrence::OccurrenceMap;
     use crate::model::operation::{
         CheckedOperationFrame, ClauseOperation, OperationDeclaration, OperationSelection,
         OperationTable,
     };
-    use crate::model::population::PopulationDomain;
+    use crate::model::population::{CheckedPopulationBound, PopulationDomain};
     use crate::model::temporal::{
         CheckedFormula, FormulaNode, FormulaNodeId, ModelTimeBinding, TemporalClaim, TimeSourceKind,
     };
@@ -192,6 +193,26 @@ pub mod construct {
         maximum: Option<u64>,
     ) -> PopulationDomain {
         PopulationDomain::new(object, ordinal, maximum)
+    }
+
+    /// Construct an immutable read view from checker-classified model reads.
+    pub fn observations(
+        reads: alloc::vec::Vec<(
+            filament_semantic_value::location::ExpressionLocation,
+            Observation,
+        )>,
+    ) -> Observations {
+        Observations::new(reads)
+    }
+
+    /// Construct one checked authored population bound.
+    pub fn checked_population_bound(
+        label: alloc::string::String,
+        model: alloc::string::String,
+        population: Identifier,
+        maximum: u64,
+    ) -> CheckedPopulationBound {
+        CheckedPopulationBound::new(label, model, population, maximum)
     }
 
     /// Construct a temporal-satisfaction claim without its checker-side punctual span.

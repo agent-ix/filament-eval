@@ -4,6 +4,7 @@
 pub mod capability;
 pub mod dispatch;
 pub mod domain_package;
+pub mod observation;
 pub mod occurrence;
 pub mod operation;
 pub mod population;

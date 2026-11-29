@@ -263,11 +263,7 @@ fn compile_from_external_crate(criterion: &str, source: &str) -> std::process::O
         .expect("integration test executable has a parent directory");
     let target_profile = test_directory
         .ancestors()
-        .find(|directory| {
-            directory
-                .file_name()
-                .is_some_and(|name| name == "debug" || name == "release")
-        })
+        .find(|directory| directory.join("build").is_dir())
         .expect("integration test executable is inside a Cargo target profile");
     let mut artifact_directories = vec![target_profile.join("deps")];
     if let Ok(packages) = fs::read_dir(target_profile.join("build")) {

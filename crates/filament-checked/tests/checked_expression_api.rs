@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! FR-400-AC-4's public checked expression names.
+
 use filament_checked::node::{CheckedBody, Node, NodeId, Slot};
 use ix_trace_rs::trace;
 

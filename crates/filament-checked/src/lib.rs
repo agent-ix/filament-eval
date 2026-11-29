@@ -33,6 +33,7 @@ pub mod construct {
     use crate::integer_division::AdmittedIntegerDivision;
     use crate::key::DeclarationKey;
     use crate::model::domain_package::OperationEffect;
+    use crate::model::occurrence::OccurrenceMap;
     use crate::model::operation::{
         CheckedOperationFrame, ClauseOperation, OperationDeclaration, OperationSelection,
         OperationTable,
@@ -166,6 +167,13 @@ pub mod construct {
         frame_origin: Origin,
     ) -> CheckedOperationFrame {
         CheckedOperationFrame::new(operation, anchor, frame, frame_origin)
+    }
+
+    /// Construct the ordered occurrence read view from records finalized by the checker.
+    pub fn occurrence_map<Location>(
+        records: Vec<(filament_semantic_value::provenance::OccurrenceKey, Location)>,
+    ) -> OccurrenceMap<Location> {
+        OccurrenceMap::new(records)
     }
 
     /// Construct one checked type invariant.

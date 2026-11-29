@@ -7,7 +7,7 @@ CARGO ?= cargo
 # from `std` (FR-400-AC-9). `filament-eval` has no `std` feature at all (FR-401).
 NO_STD_TARGET ?= thumbv7em-none-eabi
 
-.PHONY: fmt fmt-check lint test build-no-std deny docs ci clean
+.PHONY: fmt fmt-check lint test test-construct-disabled build-no-std deny docs ci clean
 
 fmt:
 	$(CARGO) fmt --all
@@ -25,6 +25,10 @@ test:
 	$(CARGO) test --workspace
 	$(CARGO) test --workspace --all-features
 
+# FR-400-AC-4: with default features, checked-term constructors are unavailable.
+test-construct-disabled:
+	$(CARGO) test -p filament-checked --doc
+
 build-no-std:
 	$(CARGO) build -p filament-checked --no-default-features --target $(NO_STD_TARGET)
 	$(CARGO) build -p filament-eval --target $(NO_STD_TARGET)
@@ -39,7 +43,7 @@ docs:
 clean:
 	$(CARGO) clean
 
-ci: fmt-check lint test build-no-std deny docs
+ci: fmt-check lint test test-construct-disabled build-no-std deny docs
 
 # =============================================================================
 # Documentation figures

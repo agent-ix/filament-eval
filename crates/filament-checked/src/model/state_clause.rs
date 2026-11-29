@@ -73,6 +73,20 @@ impl CheckedStateClause {
         self.kind
     }
 
+    /// Return whether the clause is an invariant.
+    pub const fn is_invariant(&self) -> bool {
+        matches!(self.kind, StateClauseKind::Invariant)
+    }
+
+    /// Return the observation selected by the clause kind.
+    pub const fn observation(&self) -> Observation {
+        match self.kind {
+            StateClauseKind::Invariant | StateClauseKind::Constraint => Observation::Current,
+            StateClauseKind::Precondition => Observation::Pre,
+            StateClauseKind::Postcondition => Observation::Post,
+        }
+    }
+
     /// Return the context object's effective identity.
     pub fn context(&self) -> &EffectiveId {
         &self.context

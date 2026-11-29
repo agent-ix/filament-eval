@@ -258,13 +258,35 @@ fn assert_compiles_from_external_crate(criterion: &str, source: &str) {
 
 fn compile_from_external_crate(criterion: &str, source: &str) -> std::process::Output {
     let test_executable = std::env::current_exe().expect("integration test executable path");
-    let dependencies = test_executable
+    let test_directory = test_executable
         .parent()
-        .expect("integration test executable has a deps directory");
-    let checked_library = fs::read_dir(dependencies)
-        .expect("read Cargo deps directory")
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
+        .expect("integration test executable has a parent directory");
+    let target_profile = test_directory
+        .ancestors()
+        .find(|directory| {
+            directory
+                .file_name()
+                .is_some_and(|name| name == "debug" || name == "release")
+        })
+        .expect("integration test executable is inside a Cargo target profile");
+    let mut artifact_directories = vec![target_profile.join("deps")];
+    if let Ok(packages) = fs::read_dir(target_profile.join("build")) {
+        for package in packages.filter_map(Result::ok) {
+            if let Ok(builds) = fs::read_dir(package.path()) {
+                artifact_directories.extend(
+                    builds
+                        .filter_map(Result::ok)
+                        .map(|entry| entry.path().join("out"))
+                        .filter(|directory| directory.is_dir()),
+                );
+            }
+        }
+    }
+    let checked_library = artifact_directories
+        .iter()
+        .cloned()
+        .filter_map(|directory| fs::read_dir(directory).ok())
+        .flat_map(|entries| entries.filter_map(Result::ok).map(|entry| entry.path()))
         .filter(|path| {
             path.file_name()
                 .and_then(|name| name.to_str())
@@ -282,15 +304,23 @@ fn compile_from_external_crate(criterion: &str, source: &str) -> std::process::O
         .max_by_key(|(modified, _)| *modified)
         .map(|(_, path)| path)
         .expect("Cargo built filament-checked as an rlib");
+    let dependencies = target_profile.join("deps");
 
     let probe_files = CompileFailProbeFiles::new(criterion);
     fs::write(&probe_files.source, source).expect("write compile-fail source");
-    let output = Command::new("rustc")
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let output = Command::new(rustc)
         .arg("--edition=2021")
         .arg("--crate-type=bin")
         .arg(&probe_files.source)
         .arg("-L")
         .arg(format!("dependency={}", dependencies.display()))
+        .args(artifact_directories.iter().skip(1).flat_map(|directory| {
+            [
+                "-L".to_owned(),
+                format!("dependency={}", directory.display()),
+            ]
+        }))
         .arg("--extern")
         .arg(format!("filament_checked={}", checked_library.display()))
         .arg("-o")

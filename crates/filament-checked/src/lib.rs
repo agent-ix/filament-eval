@@ -38,6 +38,7 @@ pub mod construct {
         CheckedOperationFrame, ClauseOperation, OperationDeclaration, OperationSelection,
         OperationTable,
     };
+    use crate::model::type_invariant::{CheckedTypeInvariant, TypeSlot};
     use crate::node::{CheckedBody, Node, NodeId};
 
     /// A pending reference literal cannot have an empty identity.
@@ -162,5 +163,17 @@ pub mod construct {
         frame_origin: Origin,
     ) -> CheckedOperationFrame {
         CheckedOperationFrame::new(operation, anchor, frame, frame_origin)
+    }
+
+    /// Construct one checked type invariant.
+    pub fn checked_type_invariant(
+        clause: DeclarationKey,
+        owner: DeclarationKey,
+        applies_to: Vec<TypeSlot>,
+        parameters: Vec<(alloc::string::String, ValueType)>,
+        body: CheckedBody,
+        slots: usize,
+    ) -> CheckedTypeInvariant {
+        CheckedTypeInvariant::new(clause, owner, applies_to, parameters, body, slots)
     }
 }

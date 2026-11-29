@@ -3,3 +3,4 @@
 
 pub mod domain_package;
 pub mod operation;
+pub mod type_invariant;

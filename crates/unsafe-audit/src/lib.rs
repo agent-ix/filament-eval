@@ -318,6 +318,7 @@ mod tests {
                 ("src/hidden.rs", "pub fn probe() { unsafe {} }\n"),
                 ("src/gen/raw.rs", "pub unsafe fn raw() {}\n"),
                 ("src/gen/table.rs", "pub fn table() { unsafe {} }\n"),
+                ("build.rs", "unsafe fn build_probe() {}\n"),
                 (
                     "src/gen/OUT_DIR-manual.rs",
                     "pub fn manual() { unsafe {} }\n",
@@ -343,6 +344,7 @@ mod tests {
             BTreeSet::from([
                 "OUT_DIR-manual.rs",
                 "hidden.rs",
+                "build.rs",
                 "normal.rs",
                 "raw.rs",
                 "table.rs",

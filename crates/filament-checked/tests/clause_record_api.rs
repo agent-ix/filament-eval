@@ -4,8 +4,7 @@
 use filament_checked::model::state_clause::{CheckedStateClause, Observation, Observations};
 use filament_checked::model::temporal::{
     Activation, BinaryTemporal, CheckedFormula, CheckedInterval, CheckedTemporalClause,
-    FormulaNode, FormulaNodeId, ModelTimeBinding, TemporalClaim, TemporalClauseNode,
-    TemporalProfile, UnaryTemporal,
+    FormulaNode, FormulaNodeId, ModelTimeBinding, TemporalClaim, TemporalProfile, UnaryTemporal,
 };
 use ix_trace_rs::trace;
 
@@ -24,7 +23,6 @@ fn evaluator_clause_record_values_are_owned_by_checked_provider() {
     let _ = core::mem::size_of::<FormulaNodeId>();
     let _ = core::mem::size_of::<ModelTimeBinding>();
     let _ = core::mem::size_of::<TemporalClaim>();
-    let _ = core::mem::size_of::<TemporalClauseNode>();
     let _ = core::mem::size_of::<TemporalProfile>();
     let _ = core::mem::size_of::<UnaryTemporal>();
 }

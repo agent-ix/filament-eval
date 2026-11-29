@@ -112,6 +112,7 @@ pub struct CheckedChannel {
     from: String,
     to: String,
     carries: ValueType,
+    connection: Option<crate::key::DeclarationKey>,
     ordering: CheckedOrdering,
     delivery: filament_semantic_value::protocol::ChannelDelivery,
     capacity: filament_semantic_value::protocol::ChannelCapacity,
@@ -124,6 +125,7 @@ impl CheckedChannel {
         from: String,
         to: String,
         carries: ValueType,
+        connection: Option<crate::key::DeclarationKey>,
         ordering: CheckedOrdering,
         delivery: filament_semantic_value::protocol::ChannelDelivery,
         capacity: filament_semantic_value::protocol::ChannelCapacity,
@@ -134,6 +136,7 @@ impl CheckedChannel {
             from,
             to,
             carries,
+            connection,
             ordering,
             delivery,
             capacity,
@@ -155,6 +158,10 @@ impl CheckedChannel {
     /// Payload type.
     pub fn carries(&self) -> &ValueType {
         &self.carries
+    }
+    /// Systems connection declaration when the channel traverses a `via` member.
+    pub fn connection(&self) -> Option<&crate::key::DeclarationKey> {
+        self.connection.as_ref()
     }
     /// Ordering premise.
     pub fn ordering(&self) -> &CheckedOrdering {
@@ -1817,23 +1824,54 @@ impl CheckedParallelMemory {
     }
 }
 
+/// A checked fence control and its memory ordering.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CheckedFence {
+    node: ProtocolNodeId,
+    ordering: AccessOrdering,
+}
+impl CheckedFence {
+    #[cfg(feature = "construct")]
+    pub(crate) const fn new(node: ProtocolNodeId, ordering: AccessOrdering) -> Self {
+        Self { node, ordering }
+    }
+    /// Fence control identity.
+    pub const fn node(self) -> ProtocolNodeId {
+        self.node
+    }
+    /// Fence ordering.
+    pub const fn ordering(self) -> AccessOrdering {
+        self.ordering
+    }
+}
+
 /// The memory-related premises of a checked protocol.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CheckedMemory {
     parallels: Vec<CheckedParallelMemory>,
+    fences: Vec<CheckedFence>,
     accesses: Vec<CheckedAccess>,
 }
 impl CheckedMemory {
     #[cfg(feature = "construct")]
-    pub(crate) fn new(parallels: Vec<CheckedParallelMemory>, accesses: Vec<CheckedAccess>) -> Self {
+    pub(crate) fn new(
+        parallels: Vec<CheckedParallelMemory>,
+        fences: Vec<CheckedFence>,
+        accesses: Vec<CheckedAccess>,
+    ) -> Self {
         Self {
             parallels,
+            fences,
             accesses,
         }
     }
     /// Parallel memory premises.
     pub fn parallels(&self) -> &[CheckedParallelMemory] {
         &self.parallels
+    }
+    /// Fence ordering premises.
+    pub fn fences(&self) -> &[CheckedFence] {
+        &self.fences
     }
     /// Attempt access premises.
     pub fn accesses(&self) -> &[CheckedAccess] {

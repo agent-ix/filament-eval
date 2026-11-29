@@ -8,10 +8,7 @@ use ix_trace_rs::trace;
 #[trace("FR-400-AC-5")]
 #[test]
 fn dispatch_operation_preserves_its_scope_view_fields() {
-    let identity = EffectiveId::new(
-        None,
-        OriginalDeclarationKey::new("acme", "ix://acme/Order"),
-    );
+    let identity = EffectiveId::new(None, OriginalDeclarationKey::new("acme", "ix://acme/Order"));
     let operation = DispatchOperation {
         receiver_type: identity.clone(),
         member: "note".to_owned(),

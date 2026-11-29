@@ -57,8 +57,8 @@ pub mod construct {
         AccessClass, CaptureOwner, CaptureStage, CausalEdge, CheckedAccess, CheckedActivation,
         CheckedAttempt, CheckedAwait, CheckedBinder, CheckedCapture, CheckedCase, CheckedChannel,
         CheckedChoice, CheckedCommit, CheckedCompensation, CheckedControl, CheckedControlTree,
-        CheckedDeadline, CheckedLifetime, CheckedLoopProof, CheckedMemory, CheckedNodeBody,
-        CheckedObligations, CheckedOperationNodes, CheckedOwner, CheckedParallel,
+        CheckedDeadline, CheckedFence, CheckedLifetime, CheckedLoopProof, CheckedMemory,
+        CheckedNodeBody, CheckedObligations, CheckedOperationNodes, CheckedOwner, CheckedParallel,
         CheckedParallelMemory, CheckedProtocol, CheckedProtocolFairness, CheckedProtocolTarget,
         CheckedRecommendation, CheckedRecovery, CheckedRelated, CheckedRelationship, CheckedRepeat,
         CheckedReplicatedRole, CheckedRequirement, CheckedRetry, CheckedRole, CheckedScheduling,
@@ -411,13 +411,14 @@ pub mod construct {
         from: alloc::string::String,
         to: alloc::string::String,
         carries: ValueType,
+        connection: Option<DeclarationKey>,
         ordering: crate::model::protocol::CheckedOrdering,
         delivery: filament_semantic_value::protocol::ChannelDelivery,
         capacity: filament_semantic_value::protocol::ChannelCapacity,
         overflow: filament_semantic_value::protocol::ChannelOverflow,
     ) -> CheckedChannel {
         CheckedChannel::new(
-            name, from, to, carries, ordering, delivery, capacity, overflow,
+            name, from, to, carries, connection, ordering, delivery, capacity, overflow,
         )
     }
 
@@ -478,9 +479,18 @@ pub mod construct {
     /// Construct the protocol's memory premises.
     pub fn checked_memory(
         parallels: alloc::vec::Vec<CheckedParallelMemory>,
+        fences: alloc::vec::Vec<CheckedFence>,
         accesses: alloc::vec::Vec<CheckedAccess>,
     ) -> CheckedMemory {
-        CheckedMemory::new(parallels, accesses)
+        CheckedMemory::new(parallels, fences, accesses)
+    }
+
+    /// Construct a checked fence premise.
+    pub const fn checked_fence(
+        node: ProtocolNodeId,
+        ordering: filament_semantic_value::protocol::AccessOrdering,
+    ) -> CheckedFence {
+        CheckedFence::new(node, ordering)
     }
 
     /// Construct one parallel memory premise.

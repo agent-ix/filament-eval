@@ -351,7 +351,7 @@ fn normalize_metadata_source(source: &str) -> String {
 }
 
 #[implements("NFR-016-AC-2")]
-fn find_workspace_manifest(manifest: &Path) -> PathBuf {
+pub(crate) fn find_workspace_manifest(manifest: &Path) -> PathBuf {
     let mut directory = manifest.parent();
     while let Some(path) = directory {
         let candidate = path.join("Cargo.toml");

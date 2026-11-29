@@ -184,15 +184,19 @@ mod tests {
         workspace_manifest: &str,
         files: &[(&str, &str)],
     ) -> FirstPartyCrate {
-        let manifest_path = fixture.write(&format!("{name}/Cargo.toml"), manifest);
-        let workspace_path = if workspace_manifest == "<same>" {
-            manifest_path.clone()
+        let (manifest_path, package_dir) = if workspace_manifest == "<same>" {
+            let manifest_path = fixture.write(&format!("{name}/Cargo.toml"), manifest);
+            (manifest_path, name.to_owned())
         } else {
-            fixture.write(&format!("{name}/workspace/Cargo.toml"), workspace_manifest)
+            fixture.write(&format!("{name}/Cargo.toml"), workspace_manifest);
+            let package_dir = format!("{name}/crate");
+            let manifest_path = fixture.write(&format!("{package_dir}/Cargo.toml"), manifest);
+            (manifest_path, package_dir)
         };
+        let workspace_path = runner::find_workspace_manifest(&manifest_path);
         let mut targets = Vec::new();
         for (relative, source) in files {
-            let path = fixture.write(&format!("{name}/{relative}"), source);
+            let path = fixture.write(&format!("{package_dir}/{relative}"), source);
             targets.push(SourceTarget {
                 path,
                 requires_forbid: relative.ends_with("lib.rs") || relative.ends_with("main.rs"),

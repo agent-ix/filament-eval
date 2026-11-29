@@ -184,6 +184,42 @@ impl CheckedObjectRow {
 }
 
 /// Concrete execution class named by one refinement step row.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[allow(missing_docs)]
+pub enum CheckedProtocolStepKind {
+    Event,
+    Send,
+    Receive,
+    Fork,
+    Join,
+    Timeout,
+    Finish,
+}
+
+/// Channel execution class named by one refinement step row.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[allow(missing_docs)]
+pub enum CheckedChannelStepKind {
+    Duplicate,
+    Lose,
+}
+
+/// Replicated-role execution class named by one refinement step row.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[allow(missing_docs)]
+pub enum CheckedRoleStepKind {
+    Spawn,
+    Retire,
+}
+
+/// Memory-model execution class named by one refinement step row.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[allow(missing_docs)]
+pub enum CheckedMemoryStepKind {
+    Drain,
+    Flush,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[allow(missing_docs)]
 pub enum CheckedStepClass {
@@ -194,11 +230,20 @@ pub enum CheckedStepClass {
     CompensationFail(String),
     CompensationTimeout(String),
     CompensationExpire(String),
-    ProtocolNode { kind: String, node: ProtocolNodeId },
-    Channel { kind: String, channel: String },
-    Role { kind: String, role: String },
+    ProtocolNode {
+        kind: CheckedProtocolStepKind,
+        node: ProtocolNodeId,
+    },
+    Channel {
+        kind: CheckedChannelStepKind,
+        channel: String,
+    },
+    Role {
+        kind: CheckedRoleStepKind,
+        role: String,
+    },
     Trigger,
-    MemoryStep(String),
+    MemoryStep(CheckedMemoryStepKind),
 }
 
 /// Target of one checked refinement step row.

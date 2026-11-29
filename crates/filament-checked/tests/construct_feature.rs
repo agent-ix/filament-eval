@@ -5,9 +5,6 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-// The public-surface probes locate the built rlib beside this integration test.
-use filament_checked as _;
-
 use ix_trace_rs::trace;
 
 #[cfg(not(feature = "construct"))]

@@ -7,7 +7,7 @@ CARGO ?= cargo
 # from `std` (FR-400-AC-9). `filament-eval` has no `std` feature at all (FR-401).
 NO_STD_TARGET ?= thumbv7em-none-eabi
 
-.PHONY: fmt fmt-check lint test test-construct-disabled build-no-std deny docs ci clean
+.PHONY: fmt fmt-check lint test test-construct-disabled build-no-std deny docs audit-unsafe ci clean
 
 fmt:
 	$(CARGO) fmt --all
@@ -36,6 +36,9 @@ build-no-std:
 deny:
 	$(CARGO) deny check
 
+audit-unsafe:
+	$(CARGO) run --locked -p unsafe-audit --manifest-path "$(CURDIR)/Cargo.toml" --
+
 # cargo doc is a separate lint pass: rustdoc-only lints fire here, not in clippy.
 docs:
 	RUSTDOCFLAGS="-D warnings" $(CARGO) doc --workspace --no-deps --all-features
@@ -43,7 +46,7 @@ docs:
 clean:
 	$(CARGO) clean
 
-ci: fmt-check lint test test-construct-disabled build-no-std deny docs
+ci: audit-unsafe fmt-check lint test test-construct-disabled build-no-std deny docs
 
 # =============================================================================
 # Documentation figures

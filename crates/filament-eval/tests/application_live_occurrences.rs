@@ -503,7 +503,7 @@ fn a_lower_limit_refuses_the_in_transition_frame() {
     assert_eq!(*resumes.lock().expect("resume log"), vec!["start"]);
 }
 
-#[trace("TC-005", "FR-013-AC-2")]
+#[trace("TC-005", "FR-013-AC-2", "FR-013-AC-6")]
 #[test]
 fn interpreted_and_registry_paths_agree_for_three_occurrence_child_frames() {
     let (factory, _reads, _resumes) = host_factory(HostAction::Call {

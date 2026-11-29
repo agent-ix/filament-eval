@@ -24,6 +24,7 @@ construct = []
 test-support = []
 
 [dependencies]
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
 filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "a4e204de8814a3fd7cb48eb77a339a4cc28a2dcf", default-features = false }
 filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "55faa981d137831c0192d3820082eeb3cc8965fd", default-features = false }
 quire-canonical = { git = "https://github.com/agent-ix/quire-canonical", tag = "quire-canonical-v0.3.3", default-features = false }
@@ -34,4 +35,3 @@ thiserror = { version = "2.0.20", default-features = false }
 workspace = true
 
 [dev-dependencies]
-ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }

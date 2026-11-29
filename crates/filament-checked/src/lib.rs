@@ -33,6 +33,11 @@ pub mod construct {
     use crate::integer_division::AdmittedIntegerDivision;
     use crate::key::DeclarationKey;
     use crate::model::domain_package::OperationEffect;
+    use crate::model::expression::CheckedExpression;
+    use crate::model::hyper::{
+        ArgumentRead, CheckedHyperClause, CheckedModelRelation, CheckedQuantifier, CopyGenerator,
+        CopyGroup, HyperForm, ObjectParameter, QuantifierKind, RelationExecution, StepRead,
+    };
     use crate::model::observation::{Observation, Observations};
     use crate::model::occurrence::OccurrenceMap;
     use crate::model::operation::{
@@ -40,10 +45,19 @@ pub mod construct {
         OperationTable,
     };
     use crate::model::population::{CheckedPopulationBound, PopulationDomain};
+    use crate::model::protocol::{
+        CausalEdge, CheckedAttempt, CheckedControl, CheckedControlTree, CheckedJoinPolicy,
+        CheckedLoopProof, CheckedOutstanding, CheckedProtocolFairness, CheckedProtocolTarget,
+        CheckedRecommendation, ControlKind, EdgeKind, Port, PortRef, ProtocolNodeId,
+    };
     use crate::model::state_clause::CheckedStateClause;
     use crate::model::state_graph::{
         CheckedPredicateBody, CheckedStatePredicate, OverParameter, PackagePredicate,
         StateGraphForm,
+    };
+    use crate::model::task::{
+        Arrival, CheckedScheduleClaim, CheckedTaskSet, Criticality, ScheduleClaim,
+        SchedulingPolicy, Task, Wcet, Workload,
     };
     use crate::model::temporal::{
         CheckedFormula, FormulaNode, FormulaNodeId, ModelTimeBinding, TemporalClaim, TimeSourceKind,
@@ -57,6 +71,235 @@ pub mod construct {
     use crate::node::{CheckedBody, Node, NodeId};
     use crate::NodeKind;
     use filament_semantic_value::temporal::StateClauseKind;
+
+    /// Construct a checked expression projection.
+    pub fn checked_expression(
+        parameters: alloc::vec::Vec<(alloc::string::String, ValueType)>,
+        body: CheckedBody,
+        slots: usize,
+    ) -> CheckedExpression {
+        CheckedExpression::new(parameters, body, slots)
+    }
+
+    /// Construct a checked loop proof.
+    pub fn checked_loop_proof(invariant: CheckedBody, variant: CheckedBody) -> CheckedLoopProof {
+        CheckedLoopProof::new(invariant, variant)
+    }
+
+    /// Construct a protocol control identity.
+    pub const fn protocol_node_id(index: usize) -> ProtocolNodeId {
+        ProtocolNodeId::new(index)
+    }
+
+    /// Construct a checked control node.
+    pub fn checked_control(
+        node: ProtocolNodeId,
+        kind: ControlKind,
+        name: alloc::string::String,
+        path: alloc::vec::Vec<alloc::string::String>,
+        children: alloc::vec::Vec<ProtocolNodeId>,
+        observe_only: bool,
+    ) -> CheckedControl {
+        CheckedControl::new(node, kind, name, path, children, observe_only)
+    }
+
+    /// Construct the evaluator-readable protocol control tree.
+    pub fn checked_control_tree(controls: alloc::vec::Vec<CheckedControl>) -> CheckedControlTree {
+        CheckedControlTree::new(controls)
+    }
+
+    /// Construct one checked protocol causal edge.
+    pub const fn causal_edge(kind: EdgeKind, from: PortRef, to: PortRef) -> CausalEdge {
+        CausalEdge::new(kind, from, to)
+    }
+
+    /// Construct one control port reference.
+    pub const fn protocol_port(node: ProtocolNodeId, port: Port) -> PortRef {
+        PortRef::new(node, port)
+    }
+
+    /// Construct a checked protocol fairness target.
+    pub fn checked_protocol_fairness(
+        target: CheckedProtocolTarget,
+        weak: bool,
+    ) -> CheckedProtocolFairness {
+        CheckedProtocolFairness::new(target, weak)
+    }
+
+    /// Construct a checked attempt projection.
+    pub fn checked_attempt(
+        declaration: usize,
+        operation: ClauseOperation,
+        receiver: EffectiveId,
+        anchor: NodeKey,
+        frame: NodeKey,
+        contracts: alloc::vec::Vec<NodeKey>,
+    ) -> CheckedAttempt {
+        CheckedAttempt::new(declaration, operation, receiver, anchor, frame, contracts)
+    }
+
+    /// Construct a checked recommendation projection.
+    pub fn checked_recommendation(
+        declaration: usize,
+        role: alloc::string::String,
+        operation: ClauseOperation,
+        receiver: EffectiveId,
+        anchor: NodeKey,
+        contracts: alloc::vec::Vec<NodeKey>,
+    ) -> CheckedRecommendation {
+        CheckedRecommendation::new(declaration, role, operation, receiver, anchor, contracts)
+    }
+
+    /// Construct one checked task.
+    #[allow(clippy::too_many_arguments)]
+    pub fn task(
+        name: alloc::string::String,
+        arrival: Arrival,
+        deadline: filament_exact::Rational,
+        bcet: filament_exact::Rational,
+        wcet: Wcet,
+        priority: Option<u64>,
+        criticality: Criticality,
+        jitter: filament_exact::Rational,
+        blocking: filament_exact::Rational,
+    ) -> Task {
+        Task::new(
+            name,
+            arrival,
+            deadline,
+            bcet,
+            wcet,
+            priority,
+            criticality,
+            jitter,
+            blocking,
+        )
+    }
+
+    /// Construct one source-free checked task set.
+    pub fn checked_task_set(
+        name: alloc::string::String,
+        unit: Option<alloc::string::String>,
+        unit_node: Option<NodeKey>,
+        dimension_node: Option<NodeKey>,
+        tasks: alloc::vec::Vec<Task>,
+    ) -> CheckedTaskSet {
+        CheckedTaskSet::new(name, unit, unit_node, dimension_node, tasks)
+    }
+
+    /// Construct a checked schedule claim.
+    pub fn checked_schedule_claim(
+        name: alloc::string::String,
+        task_set: alloc::string::String,
+        claim: ScheduleClaim,
+        node: Option<NodeKey>,
+    ) -> CheckedScheduleClaim {
+        CheckedScheduleClaim::new(name, task_set, claim, node)
+    }
+
+    /// Construct a checked workload projection.
+    pub fn workload(
+        name: alloc::string::String,
+        model: alloc::string::String,
+        operations: alloc::vec::Vec<(
+            crate::model::operation::OperationKey,
+            filament_exact::Rational,
+        )>,
+    ) -> Workload {
+        Workload::new(name, model, operations)
+    }
+
+    /// Construct an admitted hyperproperty object parameter.
+    pub fn hyper_object_parameter(
+        name: alloc::string::String,
+        object: EffectiveId,
+    ) -> ObjectParameter {
+        ObjectParameter::new(name, object)
+    }
+
+    /// Construct one checked hyperproperty quantifier.
+    pub fn checked_quantifier(
+        kind: QuantifierKind,
+        variable: alloc::string::String,
+        model_alias: alloc::string::String,
+        fairness: alloc::vec::Vec<filament_semantic_value::fairness::FairnessConstraint>,
+    ) -> CheckedQuantifier {
+        CheckedQuantifier::new(kind, variable, model_alias, fairness)
+    }
+
+    /// Construct a source-free checked step argument read.
+    pub fn argument_read(
+        trace: alloc::string::String,
+        operation: crate::model::operation::OperationKey,
+        parameter: alloc::string::String,
+        index: usize,
+        parameter_type: ValueType,
+    ) -> ArgumentRead {
+        ArgumentRead::new(trace, operation, parameter, index, parameter_type)
+    }
+
+    /// Construct a checked copy-swap generator.
+    pub fn copy_generator(
+        first: usize,
+        second: usize,
+        atoms: alloc::vec::Vec<usize>,
+    ) -> CopyGenerator {
+        CopyGenerator::new(first, second, atoms)
+    }
+
+    /// Construct the admitted copy-swap groups.
+    pub fn copy_group(
+        classes: alloc::vec::Vec<alloc::vec::Vec<alloc::string::String>>,
+        generators: alloc::vec::Vec<CopyGenerator>,
+    ) -> CopyGroup {
+        CopyGroup::new(classes, generators)
+    }
+
+    /// Construct a source-free checked hyperproperty clause.
+    #[allow(clippy::too_many_arguments)]
+    pub fn checked_hyper_clause(
+        name: alloc::string::String,
+        profile: crate::model::temporal::TemporalProfile,
+        quantifiers: alloc::vec::Vec<CheckedQuantifier>,
+        parameters: alloc::vec::Vec<ObjectParameter>,
+        align_skip: alloc::vec::Vec<crate::model::operation::OperationKey>,
+        formula: crate::model::temporal::CheckedFormula,
+        form: Option<HyperForm>,
+        copy_group: CopyGroup,
+        claim: crate::model::temporal::TemporalClaim,
+    ) -> CheckedHyperClause {
+        CheckedHyperClause::new(
+            name,
+            profile,
+            quantifiers,
+            parameters,
+            align_skip,
+            formula,
+            form,
+            copy_group,
+            claim,
+        )
+    }
+
+    /// Construct one checked relation execution.
+    pub fn relation_execution(
+        alias: alloc::string::String,
+        operation: crate::model::operation::OperationKey,
+    ) -> RelationExecution {
+        RelationExecution::new(alias, operation)
+    }
+
+    /// Construct a span-free checked model relation.
+    pub fn checked_model_relation(
+        name: alloc::string::String,
+        executions: alloc::vec::Vec<RelationExecution>,
+        aliases: alloc::vec::Vec<alloc::string::String>,
+        body: CheckedBody,
+        parameters: alloc::vec::Vec<(alloc::string::String, ValueType)>,
+        claim: crate::model::temporal::TemporalClaim,
+    ) -> CheckedModelRelation {
+        CheckedModelRelation::new(name, executions, aliases, body, parameters, claim)
+    }
 
     /// A pending reference literal cannot have an empty identity.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]

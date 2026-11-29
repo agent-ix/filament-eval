@@ -302,6 +302,7 @@ mod tests {
     use filament_exact::{ConstructionCause, PathSegment};
     use filament_semantic_value::admission::PathStep;
     use filament_semantic_value::catalog::CatalogCode;
+    use ix_trace_rs::trace;
 
     fn diagnostic() -> AdmissionRecord {
         AdmissionRecord {
@@ -320,6 +321,8 @@ mod tests {
     }
 
     /// Trace: FR-005-AC-1, FR-005-AC-2.
+    #[trace("FR-005-AC-1")]
+    #[trace("FR-005-AC-2")]
     #[test]
     fn package_admission_retains_locus_and_diagnostic() {
         let diagnostic = diagnostic();
@@ -342,6 +345,8 @@ mod tests {
     }
 
     /// Trace: FR-005-AC-1, FR-005-AC-2.
+    #[trace("FR-005-AC-1")]
+    #[trace("FR-005-AC-2")]
     #[test]
     fn existing_call_admission_loci_keep_their_payloads() {
         let key = NodeKey::new("test", vec![PathSegment::Text(String::from("node"))], 1)
@@ -406,6 +411,7 @@ mod tests {
 
     /// Incomplete admission is distinct from refusal and retains the exact member/index
     /// locus that needs evidence.
+    #[trace("FR-005-AC-2")]
     #[test]
     fn incomplete_admission_preserves_member_index_locus() {
         let failure = CallFailure::Admission(Box::new(CallAdmissionFailure::Incomplete(

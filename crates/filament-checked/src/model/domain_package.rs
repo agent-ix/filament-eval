@@ -6,6 +6,16 @@ use alloc::vec::Vec;
 
 use crate::key::DeclarationKey;
 
+/// A selected domain package identity recorded in a checked graph (FR-400).
+///
+/// The selection carries the domain package's identity alone; the package
+/// records remain owned by the source package.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DomainPackageRef {
+    /// The domain package's own identity (for example, `test/orders`).
+    pub identity: String,
+}
+
 /// An operation's producer-supplied effect frame.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct OperationEffect {

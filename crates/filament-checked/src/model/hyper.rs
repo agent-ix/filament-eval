@@ -11,7 +11,7 @@ use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::provenance::OccurrenceKey;
 
 use super::operation::OperationKey;
-use super::temporal::{TemporalClaim, TemporalProfile};
+use super::temporal::{FormulaNodeId, TemporalClaim, TemporalProfile};
 use crate::node::CheckedBody;
 
 /// An admitted hyperproperty quantifier kind.

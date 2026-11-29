@@ -1110,14 +1110,14 @@ pub mod construct {
             formula,
             form,
             copy_group,
-            mu_universal,
-            mu_existential,
             atom_slots,
             atoms,
             package_atoms,
             identity,
             node,
             occurrence,
+            mu_universal,
+            mu_existential,
             claim,
         )
     }

@@ -5,6 +5,7 @@ use super::observation::{Observation, Observations};
 use super::protocol::ProtocolNodeId;
 use crate::key::DeclarationKey;
 use crate::node::CheckedBody;
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 use filament_exact::{EffectiveId, IntegerInterval, NodeKey, Value, ValueType};
@@ -264,7 +265,7 @@ impl CheckedHistoryUpdate {
 }
 
 /// One checked refinement history field.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct CheckedHistoryRow {
     object_type: DeclarationKey,
     field: String,
@@ -312,7 +313,7 @@ impl CheckedHistoryRow {
 }
 
 /// Evaluator-readable outer owner for checked refinement rows.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct CheckedRefinement {
     name: String,
     abstract_model: String,

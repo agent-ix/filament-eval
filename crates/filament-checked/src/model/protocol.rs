@@ -243,10 +243,6 @@ impl CheckedCase {
     pub(crate) fn new(name: String, guard: CheckedBody) -> Self {
         Self { name, guard }
     }
-    #[cfg(feature = "construct")]
-    pub(crate) fn new(name: String, guard: CheckedBody) -> Self {
-        Self { name, guard }
-    }
     /// Case label.
     pub fn name(&self) -> &str {
         &self.name
@@ -266,20 +262,6 @@ pub struct CheckedChoice {
     cases: Vec<CheckedCase>,
 }
 impl CheckedChoice {
-    #[cfg(feature = "construct")]
-    pub(crate) fn new(
-        node: ProtocolNodeId,
-        owner: usize,
-        visible: Vec<CheckedBody>,
-        cases: Vec<CheckedCase>,
-    ) -> Self {
-        Self {
-            node,
-            owner,
-            visible,
-            cases,
-        }
-    }
     #[cfg(feature = "construct")]
     pub(crate) fn new(
         node: ProtocolNodeId,
@@ -326,31 +308,6 @@ pub struct CheckedRepeat {
     guard: CheckedBody,
 }
 impl CheckedRepeat {
-    #[cfg(feature = "construct")]
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn new(
-        node: ProtocolNodeId,
-        owner: usize,
-        visible: Vec<CheckedBody>,
-        maximum: Option<u64>,
-        post_test: bool,
-        decision_readable: BTreeSet<usize>,
-        decisions_read_body: bool,
-        loop_proof: Option<CheckedLoopProof>,
-        guard: CheckedBody,
-    ) -> Self {
-        Self {
-            node,
-            owner,
-            visible,
-            maximum,
-            post_test,
-            decision_readable,
-            decisions_read_body,
-            loop_proof,
-            guard,
-        }
-    }
     #[cfg(feature = "construct")]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(

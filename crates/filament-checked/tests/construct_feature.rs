@@ -125,6 +125,24 @@ fn checked_expression_terms_are_readable_but_not_forgeable() {
     );
 }
 
+#[cfg(feature = "construct")]
+#[trace("FR-400-AC-2")]
+#[test]
+fn checked_body_reader_preserves_local_frame_requirements() {
+    use filament_checked::{construct, NodeKind};
+    use filament_exact::ValueType;
+    use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
+
+    let location = ExpressionLocation::root(ExpressionOwner::Expression);
+    let node = construct::node(NodeKind::Local(2), ValueType::Boolean, location);
+    let body = construct::checked_body(vec![node]).expect("one node is a root");
+
+    assert_eq!(body.frame_slots(0), 3);
+    assert!(body.reads_local(2));
+    assert!(!body.reads_local(1));
+    assert_eq!(body.root().id().index(), 0);
+}
+
 fn assert_unavailable_from_external_crate(
     criterion: &str,
     source: &str,

@@ -801,6 +801,39 @@ impl CheckedBody {
         self.nodes.get(id.0)?;
         Some(CheckedNode { body: self, id })
     }
+
+    /// Whether any node reads the local `slot`.
+    pub fn reads_local(&self, slot: Slot) -> bool {
+        self.nodes
+            .iter()
+            .any(|node| matches!(&node.kind, NodeKind::Local(read) if *read == slot))
+    }
+
+    /// The number of slots needed when the first `bound` slots are parameters.
+    pub fn frame_slots(&self, bound: usize) -> usize {
+        let mut required = bound;
+        for node in &self.nodes {
+            match &node.kind {
+                NodeKind::Local(slot)
+                | NodeKind::Let { slot, .. }
+                | NodeKind::Query { slot, .. }
+                | NodeKind::Seq { slot, .. } => {
+                    required = required.max(slot.saturating_add(1));
+                }
+                NodeKind::Fold {
+                    accumulator,
+                    binder,
+                    ..
+                } => {
+                    required = required
+                        .max(accumulator.saturating_add(1))
+                        .max(binder.saturating_add(1));
+                }
+                _ => {}
+            }
+        }
+        required
+    }
 }
 
 /// A borrowed node qualified by the checked body that owns its id.
@@ -820,6 +853,11 @@ impl<'a> CheckedNode<'a> {
         self.id
     }
 
+    /// The checked body that owns this node.
+    pub fn body(&self) -> &'a CheckedBody {
+        self.body
+    }
+
     /// The operation stored at this node.
     pub fn kind(&self) -> &'a NodeKind {
         self.stored().kind()
@@ -833,6 +871,11 @@ impl<'a> CheckedNode<'a> {
     /// The source location of this node.
     pub fn location(&self) -> &'a ExpressionLocation {
         self.stored().location()
+    }
+
+    /// The node named by `id`, when `id` belongs to this body's arena.
+    pub fn at(&self, id: NodeId) -> Option<CheckedNode<'a>> {
+        self.body.node(id)
     }
 
     /// Read this node with each child qualified by the same owning body.

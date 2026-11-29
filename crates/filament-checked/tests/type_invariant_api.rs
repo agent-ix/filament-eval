@@ -8,23 +8,19 @@ use filament_exact::ValueType;
 use ix_trace_rs::trace;
 
 fn type_slot_variants(slot: TypeSlot) -> TypeSlot {
-    match slot {
-        TypeSlot::Composite(node) => TypeSlot::Composite(node),
-        TypeSlot::Object(object) => TypeSlot::Object(object),
-    }
+    slot
 }
 
-fn invariant_readers<'a>(
-    invariant: &'a CheckedTypeInvariant,
-    slot: TypeSlot,
-) -> (
+type InvariantRead<'a> = (
     &'a DeclarationKey,
     &'a DeclarationKey,
     bool,
     &'a [(String, ValueType)],
     CheckedNode<'a>,
     usize,
-) {
+);
+
+fn invariant_readers<'a>(invariant: &'a CheckedTypeInvariant, slot: TypeSlot) -> InvariantRead<'a> {
     (
         invariant.clause(),
         invariant.owner(),
@@ -39,15 +35,6 @@ fn invariant_readers<'a>(
 #[test]
 fn checked_type_invariant_record_is_readable_from_provider() {
     let _type_slot_variants: fn(TypeSlot) -> TypeSlot = type_slot_variants;
-    let _invariant_readers: for<'a> fn(
-        &'a CheckedTypeInvariant,
-        TypeSlot,
-    ) -> (
-        &'a DeclarationKey,
-        &'a DeclarationKey,
-        bool,
-        &'a [(String, ValueType)],
-        CheckedNode<'a>,
-        usize,
-    ) = invariant_readers;
+    let _invariant_readers: for<'a> fn(&'a CheckedTypeInvariant, TypeSlot) -> InvariantRead<'a> =
+        invariant_readers;
 }

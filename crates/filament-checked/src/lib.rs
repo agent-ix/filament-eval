@@ -30,7 +30,6 @@ pub mod construct {
     use filament_exact::{DivisionProfile, EffectiveId, Identifier, NodeKey, Origin, ValueType};
     use filament_semantic_value::location::ExpressionLocation;
 
-    use crate::NodeKind;
     use crate::integer_division::AdmittedIntegerDivision;
     use crate::key::DeclarationKey;
     use crate::model::domain_package::OperationEffect;
@@ -39,7 +38,11 @@ pub mod construct {
         OperationTable,
     };
     use crate::model::type_invariant::{CheckedTypeInvariant, TypeSlot};
+    use crate::model::type_node::{
+        CheckedTypeNode, CompositeForm, ScalarShape, SumVariant, SumVariants,
+    };
     use crate::node::{CheckedBody, Node, NodeId};
+    use crate::NodeKind;
 
     /// A pending reference literal cannot have an empty identity.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -175,5 +178,46 @@ pub mod construct {
         slots: usize,
     ) -> CheckedTypeInvariant {
         CheckedTypeInvariant::new(clause, owner, applies_to, parameters, body, slots)
+    }
+
+    /// Construct a checked scalar type declaration.
+    pub fn checked_type_node_scalar(node: NodeKey, shape: ScalarShape) -> CheckedTypeNode {
+        CheckedTypeNode::Scalar { node, shape }
+    }
+
+    /// Construct a checked composite type declaration.
+    pub fn checked_type_node_composite(
+        node: NodeKey,
+        declaration: NodeKey,
+        form: CompositeForm,
+    ) -> CheckedTypeNode {
+        CheckedTypeNode::Composite {
+            node,
+            declaration,
+            form,
+        }
+    }
+
+    /// Construct a checked bounded integer type declaration.
+    pub fn checked_type_node_bounded_domain(
+        node: NodeKey,
+        bound: filament_exact::IntegerInterval,
+    ) -> CheckedTypeNode {
+        CheckedTypeNode::BoundedDomain { node, bound }
+    }
+
+    /// Construct a checked sum type declaration.
+    pub fn checked_type_node_sum(node: NodeKey, variants: SumVariants) -> CheckedTypeNode {
+        CheckedTypeNode::Sum { node, variants }
+    }
+
+    /// Construct a sum-variant name already admitted by the checker.
+    pub fn sum_variant(name: Identifier) -> SumVariant {
+        SumVariant::new(name)
+    }
+
+    /// Assemble sum variants whose uniqueness and order have been admitted.
+    pub fn sum_variants(variants: Vec<SumVariant>, ordered: bool) -> SumVariants {
+        SumVariants::from_admitted(variants, ordered)
     }
 }

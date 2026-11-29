@@ -2,7 +2,8 @@
 //! Checked model records the evaluator reads (FR-400).
 
 pub mod capability;
-pub mod domain_package;
 pub mod dispatch;
+pub mod domain_package;
 pub mod operation;
 pub mod type_invariant;
+pub mod type_node;

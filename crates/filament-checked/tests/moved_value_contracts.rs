@@ -621,16 +621,12 @@ fn function_collection_preserves_index_identity_body_and_callable_filtering() {
     assert_eq!(callable.result(), &filament_exact::ValueType::Boolean);
     assert!(callable.is_importable());
     assert!(functions.callable("internal").is_none());
-    assert!(
-        functions
-            .callable_by_identity(&node("first-function"))
-            .is_some()
-    );
-    assert!(
-        functions
-            .callable_by_identity(&node("second-function"))
-            .is_none()
-    );
+    assert!(functions
+        .callable_by_identity(&node("first-function"))
+        .is_some());
+    assert!(functions
+        .callable_by_identity(&node("second-function"))
+        .is_none());
 }
 
 #[trace("FR-400-AC-8")]

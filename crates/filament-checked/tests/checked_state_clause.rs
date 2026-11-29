@@ -78,7 +78,7 @@ fn checked_state_clause_preserves_evaluator_data_without_source_spans() {
 
     assert_eq!(clause.name(), "post_increment");
     assert_eq!(clause.kind(), StateClauseKind::Postcondition);
-    assert_eq!(clause.observation(), ReadObservation::Post);
+    assert_eq!(clause.observation(), Observation::Post);
     assert!(!clause.is_invariant());
     assert_eq!(clause.context(), &context);
     assert_eq!(
@@ -101,15 +101,12 @@ fn checked_state_clause_preserves_evaluator_data_without_source_spans() {
 #[trace("FR-104-AC-1", "FR-146-AC-3")]
 #[test]
 fn checked_state_clause_kind_selects_its_observation_and_invariant_role() {
-    let context = EffectiveId::new(
-        None,
-        OriginalDeclarationKey::new("fixture", "counter"),
-    );
+    let context = EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "counter"));
     for (index, (kind, observation, invariant)) in [
-        (StateClauseKind::Invariant, ReadObservation::Current, true),
-        (StateClauseKind::Constraint, ReadObservation::Current, false),
-        (StateClauseKind::Precondition, ReadObservation::Pre, false),
-        (StateClauseKind::Postcondition, ReadObservation::Post, false),
+        (StateClauseKind::Invariant, Observation::Current, true),
+        (StateClauseKind::Constraint, Observation::Current, false),
+        (StateClauseKind::Precondition, Observation::Pre, false),
+        (StateClauseKind::Postcondition, Observation::Post, false),
     ]
     .into_iter()
     .enumerate()

@@ -650,11 +650,22 @@ pub struct CheckedRelationship {
     name: String,
     key: crate::key::DeclarationKey,
     ends: [ValueType; 2],
+    connection: Option<CheckedConnection>,
 }
 impl CheckedRelationship {
     #[cfg(feature = "construct")]
-    pub(crate) fn new(name: String, key: crate::key::DeclarationKey, ends: [ValueType; 2]) -> Self {
-        Self { name, key, ends }
+    pub(crate) fn new(
+        name: String,
+        key: crate::key::DeclarationKey,
+        ends: [ValueType; 2],
+        connection: Option<CheckedConnection>,
+    ) -> Self {
+        Self {
+            name,
+            key,
+            ends,
+            connection,
+        }
     }
     /// Protocol-local name.
     pub fn name(&self) -> &str {
@@ -668,6 +679,60 @@ impl CheckedRelationship {
     pub const fn ends(&self) -> &[ValueType; 2] {
         &self.ends
     }
+    /// Admitted systems connection facts, when the relationship is a Connection.
+    pub fn connection(&self) -> Option<&CheckedConnection> {
+        self.connection.as_ref()
+    }
+}
+
+/// Source-free systems connection facts for a checked relationship.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CheckedConnection {
+    ports: [crate::key::DeclarationKey; 2],
+    direction: ConnectionDirection,
+    model_selection: String,
+    interfaces: [EffectiveId; 2],
+}
+impl CheckedConnection {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        ports: [crate::key::DeclarationKey; 2],
+        direction: ConnectionDirection,
+        model_selection: String,
+        interfaces: [EffectiveId; 2],
+    ) -> Self {
+        Self {
+            ports,
+            direction,
+            model_selection,
+            interfaces,
+        }
+    }
+    /// Source and target Port declaration identities.
+    pub const fn ports(&self) -> &[crate::key::DeclarationKey; 2] {
+        &self.ports
+    }
+    /// Declared connection direction.
+    pub const fn direction(&self) -> ConnectionDirection {
+        self.direction
+    }
+    /// Selected model alias.
+    pub fn model_selection(&self) -> &str {
+        &self.model_selection
+    }
+    /// Port interface types in source and target order.
+    pub const fn interfaces(&self) -> &[EffectiveId; 2] {
+        &self.interfaces
+    }
+}
+
+/// Direction of an admitted systems connection relationship.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConnectionDirection {
+    SourceToTarget,
+    TargetToSource,
+    Bidirectional,
+    Undirected,
 }
 
 /// Checked requirement reference to a temporal clause.

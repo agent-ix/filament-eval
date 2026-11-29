@@ -2,11 +2,12 @@
 //! Source-free checked refinement-row projections (FR-400).
 
 use super::observation::{Observation, Observations};
+use super::protocol::ProtocolNodeId;
 use crate::key::DeclarationKey;
 use crate::node::CheckedBody;
 use alloc::string::String;
 use alloc::vec::Vec;
-use filament_exact::{EffectiveId, IntegerInterval, ValueType};
+use filament_exact::{EffectiveId, IntegerInterval, NodeKey, Value, ValueType};
 use filament_semantic_value::location::ExpressionLocation;
 
 /// A population-dependent result used by one checked refinement row.
@@ -83,6 +84,328 @@ pub struct CheckedRow {
     population_uses: Vec<CheckedPopulationUse>,
     observations: Observations,
     slot_names: Vec<String>,
+}
+
+/// A resolved population row of a checked refinement.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CheckedPopulationRow {
+    abstract_population: DeclarationKey,
+    order_key: NodeKey,
+    concrete_population: DeclarationKey,
+}
+impl CheckedPopulationRow {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        abstract_population: DeclarationKey,
+        order_key: NodeKey,
+        concrete_population: DeclarationKey,
+    ) -> Self {
+        Self {
+            abstract_population,
+            order_key,
+            concrete_population,
+        }
+    }
+    /// Abstract population identity.
+    pub fn abstract_population(&self) -> &DeclarationKey {
+        &self.abstract_population
+    }
+    /// Canonical order key.
+    pub fn order_key(&self) -> &NodeKey {
+        &self.order_key
+    }
+    /// Concrete source population identity.
+    pub fn concrete_population(&self) -> &DeclarationKey {
+        &self.concrete_population
+    }
+}
+
+/// One field expression of a checked refinement object row.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckedFieldRow {
+    field: DeclarationKey,
+    expression: CheckedRow,
+}
+impl CheckedFieldRow {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(field: DeclarationKey, expression: CheckedRow) -> Self {
+        Self { field, expression }
+    }
+    /// Abstract field identity.
+    pub fn field(&self) -> &DeclarationKey {
+        &self.field
+    }
+    /// Checked expression over the concrete object.
+    pub fn expression(&self) -> &CheckedRow {
+        &self.expression
+    }
+}
+
+/// One object mapping in a checked refinement.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckedObjectRow {
+    abstract_type: DeclarationKey,
+    concrete_type: DeclarationKey,
+    fields: Vec<CheckedFieldRow>,
+    hidden: Vec<DeclarationKey>,
+}
+impl CheckedObjectRow {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        abstract_type: DeclarationKey,
+        concrete_type: DeclarationKey,
+        fields: Vec<CheckedFieldRow>,
+        hidden: Vec<DeclarationKey>,
+    ) -> Self {
+        Self {
+            abstract_type,
+            concrete_type,
+            fields,
+            hidden,
+        }
+    }
+    /// Abstract object type.
+    pub fn abstract_type(&self) -> &DeclarationKey {
+        &self.abstract_type
+    }
+    /// Concrete object type.
+    pub fn concrete_type(&self) -> &DeclarationKey {
+        &self.concrete_type
+    }
+    /// Visible field mappings in source order.
+    pub fn fields(&self) -> &[CheckedFieldRow] {
+        &self.fields
+    }
+    /// Abstract fields without a mapping.
+    pub fn hidden(&self) -> &[DeclarationKey] {
+        &self.hidden
+    }
+}
+
+/// Concrete execution class named by one refinement step row.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CheckedStepClass {
+    Operation(DeclarationKey),
+    AttemptNode(ProtocolNodeId),
+    CompensationAttempt(String),
+    CompensationEnd(String),
+    CompensationFail(String),
+    CompensationTimeout(String),
+    CompensationExpire(String),
+    ProtocolNode { kind: String, node: ProtocolNodeId },
+    Channel { kind: String, channel: String },
+    Role { kind: String, role: String },
+    Trigger,
+    MemoryStep(String),
+}
+
+/// Target of one checked refinement step row.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CheckedStepTarget {
+    Abstract {
+        operation: DeclarationKey,
+        target_type: DeclarationKey,
+        receiver: Box<CheckedRow>,
+        arguments: Vec<Option<CheckedRow>>,
+        binds_result: bool,
+    },
+    Node {
+        protocol: String,
+        node: String,
+        arguments: Vec<Option<CheckedRow>>,
+    },
+    Stutter,
+    Any,
+}
+
+/// One checked step mapping without its source spelling or lowering metadata.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckedStepRow {
+    class: CheckedStepClass,
+    target: CheckedStepTarget,
+}
+impl CheckedStepRow {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(class: CheckedStepClass, target: CheckedStepTarget) -> Self {
+        Self { class, target }
+    }
+    /// Resolved concrete step class.
+    pub fn class(&self) -> &CheckedStepClass {
+        &self.class
+    }
+    /// Resolved abstract target.
+    pub fn target(&self) -> &CheckedStepTarget {
+        &self.target
+    }
+}
+
+/// Update of a refinement history field on one concrete operation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckedHistoryUpdate {
+    operation: DeclarationKey,
+    expression: CheckedRow,
+}
+impl CheckedHistoryUpdate {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(operation: DeclarationKey, expression: CheckedRow) -> Self {
+        Self {
+            operation,
+            expression,
+        }
+    }
+    /// Concrete operation identity.
+    pub fn operation(&self) -> &DeclarationKey {
+        &self.operation
+    }
+    /// Checked update expression.
+    pub fn expression(&self) -> &CheckedRow {
+        &self.expression
+    }
+}
+
+/// One checked refinement history field.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckedHistoryRow {
+    object_type: DeclarationKey,
+    field: String,
+    declared: ValueType,
+    initial: Value,
+    updates: Vec<CheckedHistoryUpdate>,
+}
+impl CheckedHistoryRow {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        object_type: DeclarationKey,
+        field: String,
+        declared: ValueType,
+        initial: Value,
+        updates: Vec<CheckedHistoryUpdate>,
+    ) -> Self {
+        Self {
+            object_type,
+            field,
+            declared,
+            initial,
+            updates,
+        }
+    }
+    /// Concrete object type receiving the history field.
+    pub fn object_type(&self) -> &DeclarationKey {
+        &self.object_type
+    }
+    /// History field name.
+    pub fn field(&self) -> &str {
+        &self.field
+    }
+    /// Declared history type.
+    pub fn declared(&self) -> &ValueType {
+        &self.declared
+    }
+    /// Initial value of the field.
+    pub fn initial(&self) -> &Value {
+        &self.initial
+    }
+    /// Operation updates in declaration order.
+    pub fn updates(&self) -> &[CheckedHistoryUpdate] {
+        &self.updates
+    }
+}
+
+/// Evaluator-readable outer owner for checked refinement rows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckedRefinement {
+    name: String,
+    abstract_model: String,
+    concrete_model: String,
+    populations: Vec<CheckedPopulationRow>,
+    objects: Vec<CheckedObjectRow>,
+    steps: Vec<CheckedStepRow>,
+    history: Vec<CheckedHistoryRow>,
+    identity: Option<NodeKey>,
+    abstract_protocol: Option<NodeKey>,
+    concrete_protocol: Option<NodeKey>,
+    abstract_subject: Option<NodeKey>,
+    concrete_subject: Option<NodeKey>,
+}
+impl CheckedRefinement {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        name: String,
+        abstract_model: String,
+        concrete_model: String,
+        populations: Vec<CheckedPopulationRow>,
+        objects: Vec<CheckedObjectRow>,
+        steps: Vec<CheckedStepRow>,
+        history: Vec<CheckedHistoryRow>,
+        identity: Option<NodeKey>,
+        abstract_protocol: Option<NodeKey>,
+        concrete_protocol: Option<NodeKey>,
+        abstract_subject: Option<NodeKey>,
+        concrete_subject: Option<NodeKey>,
+    ) -> Self {
+        Self {
+            name,
+            abstract_model,
+            concrete_model,
+            populations,
+            objects,
+            steps,
+            history,
+            identity,
+            abstract_protocol,
+            concrete_protocol,
+            abstract_subject,
+            concrete_subject,
+        }
+    }
+    /// Refinement declaration name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    /// Abstract model alias.
+    pub fn abstract_model(&self) -> &str {
+        &self.abstract_model
+    }
+    /// Concrete model alias.
+    pub fn concrete_model(&self) -> &str {
+        &self.concrete_model
+    }
+    /// Population mappings in source order.
+    pub fn populations(&self) -> &[CheckedPopulationRow] {
+        &self.populations
+    }
+    /// Object mappings in source order.
+    pub fn objects(&self) -> &[CheckedObjectRow] {
+        &self.objects
+    }
+    /// Step mappings in source order.
+    pub fn steps(&self) -> &[CheckedStepRow] {
+        &self.steps
+    }
+    /// History rows in source order.
+    pub fn history(&self) -> &[CheckedHistoryRow] {
+        &self.history
+    }
+    /// Lowered refinement node identity when available.
+    pub fn identity(&self) -> Option<&NodeKey> {
+        self.identity.as_ref()
+    }
+    /// Abstract protocol node when the refinement selects a protocol subject.
+    pub fn abstract_protocol(&self) -> Option<&NodeKey> {
+        self.abstract_protocol.as_ref()
+    }
+    /// Concrete protocol node when the refinement selects a protocol subject.
+    pub fn concrete_protocol(&self) -> Option<&NodeKey> {
+        self.concrete_protocol.as_ref()
+    }
+    /// Abstract model root identity when available.
+    pub fn abstract_subject(&self) -> Option<&NodeKey> {
+        self.abstract_subject.as_ref()
+    }
+    /// Concrete model root identity when available.
+    pub fn concrete_subject(&self) -> Option<&NodeKey> {
+        self.concrete_subject.as_ref()
+    }
 }
 impl CheckedRow {
     #[cfg(feature = "construct")]

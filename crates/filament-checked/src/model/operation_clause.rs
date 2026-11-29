@@ -16,6 +16,7 @@ pub struct CheckedOperationClause {
     declaring: EffectiveId,
     operation_name: String,
     kind: OperationClauseKind,
+    position: usize,
     parameters: Vec<(String, ValueType)>,
     body: CheckedBody,
     observations: Observations,
@@ -29,6 +30,7 @@ impl CheckedOperationClause {
         declaring: EffectiveId,
         operation_name: String,
         kind: OperationClauseKind,
+        position: usize,
         parameters: Vec<(String, ValueType)>,
         body: CheckedBody,
         observations: Observations,
@@ -40,6 +42,7 @@ impl CheckedOperationClause {
             declaring,
             operation_name,
             kind,
+            position,
             parameters,
             body,
             observations,
@@ -62,6 +65,10 @@ impl CheckedOperationClause {
     /// Precondition or postcondition kind.
     pub const fn kind(&self) -> OperationClauseKind {
         self.kind
+    }
+    /// Zero-based position among this operation's clauses of the same kind.
+    pub const fn position(&self) -> usize {
+        self.position
     }
     /// Evaluation parameters in slot order.
     pub fn parameters(&self) -> &[(String, ValueType)] {

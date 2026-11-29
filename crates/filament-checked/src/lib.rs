@@ -56,16 +56,21 @@ pub mod construct {
     use crate::model::protocol::{
         AccessClass, CaptureOwner, CaptureStage, CausalEdge, CheckedAccess, CheckedActivation,
         CheckedAttempt, CheckedAwait, CheckedBinder, CheckedCapture, CheckedCase, CheckedChannel,
-        CheckedChoice, CheckedCommit, CheckedCompensation, CheckedControl, CheckedControlTree,
-        CheckedDeadline, CheckedFence, CheckedLifetime, CheckedLoopProof, CheckedMemory,
-        CheckedNodeBody, CheckedObligations, CheckedOperationNodes, CheckedOwner, CheckedParallel,
-        CheckedParallelMemory, CheckedProtocol, CheckedProtocolFairness, CheckedProtocolTarget,
-        CheckedRecommendation, CheckedRecovery, CheckedRelated, CheckedRelationship, CheckedRepeat,
-        CheckedReplicatedRole, CheckedRequirement, CheckedRetry, CheckedRole, CheckedScheduling,
-        CheckedSlotBinder, CheckedSlotScopes, CheckedSlots, CheckedTerminalMember, CheckedVia,
-        ControlKind, EdgeKind, Port, PortRef, ProtocolNodeId,
+        CheckedChoice, CheckedCommit, CheckedCompensation, CheckedConnection, CheckedControl,
+        CheckedControlTree, CheckedDeadline, CheckedFence, CheckedLifetime, CheckedLoopProof,
+        CheckedMemory, CheckedNodeBody, CheckedObligations, CheckedOperationNodes, CheckedOwner,
+        CheckedParallel, CheckedParallelMemory, CheckedProtocol, CheckedProtocolFairness,
+        CheckedProtocolTarget, CheckedRecommendation, CheckedRecovery, CheckedRelated,
+        CheckedRelationship, CheckedRepeat, CheckedReplicatedRole, CheckedRequirement,
+        CheckedRetry, CheckedRole, CheckedScheduling, CheckedSlotBinder, CheckedSlotScopes,
+        CheckedSlots, CheckedTerminalMember, CheckedVia, ConnectionDirection, ControlKind,
+        EdgeKind, Port, PortRef, ProtocolNodeId,
     };
-    use crate::model::refinement::{CheckedPopulationUse, CheckedRow, PopulationValue};
+    use crate::model::refinement::{
+        CheckedFieldRow, CheckedHistoryRow, CheckedHistoryUpdate, CheckedObjectRow,
+        CheckedPopulationRow, CheckedPopulationUse, CheckedRefinement, CheckedRow,
+        CheckedStepClass, CheckedStepRow, CheckedStepTarget, PopulationValue,
+    };
     use crate::model::state_clause::CheckedStateClause;
     use crate::model::state_graph::{
         CheckedPredicateBody, CheckedStateGraphClaim, CheckedStatePredicate, OverParameter,
@@ -180,6 +185,91 @@ pub mod construct {
         )
     }
 
+    /// Construct a checked population mapping in a refinement.
+    pub fn checked_refinement_population(
+        abstract_population: DeclarationKey,
+        order_key: NodeKey,
+        concrete_population: DeclarationKey,
+    ) -> CheckedPopulationRow {
+        CheckedPopulationRow::new(abstract_population, order_key, concrete_population)
+    }
+
+    /// Construct one checked field mapping in an object row.
+    pub fn checked_refinement_field(
+        field: DeclarationKey,
+        expression: CheckedRow,
+    ) -> CheckedFieldRow {
+        CheckedFieldRow::new(field, expression)
+    }
+
+    /// Construct a checked object mapping.
+    pub fn checked_refinement_object(
+        abstract_type: DeclarationKey,
+        concrete_type: DeclarationKey,
+        fields: alloc::vec::Vec<CheckedFieldRow>,
+        hidden: alloc::vec::Vec<DeclarationKey>,
+    ) -> CheckedObjectRow {
+        CheckedObjectRow::new(abstract_type, concrete_type, fields, hidden)
+    }
+
+    /// Construct a checked refinement step mapping.
+    pub fn checked_refinement_step(
+        class: CheckedStepClass,
+        target: CheckedStepTarget,
+    ) -> CheckedStepRow {
+        CheckedStepRow::new(class, target)
+    }
+
+    /// Construct a checked history update.
+    pub fn checked_refinement_history_update(
+        operation: DeclarationKey,
+        expression: CheckedRow,
+    ) -> CheckedHistoryUpdate {
+        CheckedHistoryUpdate::new(operation, expression)
+    }
+
+    /// Construct a checked history row.
+    pub fn checked_refinement_history(
+        object_type: DeclarationKey,
+        field: alloc::string::String,
+        declared: ValueType,
+        initial: filament_exact::Value,
+        updates: alloc::vec::Vec<CheckedHistoryUpdate>,
+    ) -> CheckedHistoryRow {
+        CheckedHistoryRow::new(object_type, field, declared, initial, updates)
+    }
+
+    /// Construct the evaluator-readable outer refinement projection.
+    pub fn checked_refinement(
+        name: alloc::string::String,
+        abstract_model: alloc::string::String,
+        concrete_model: alloc::string::String,
+        populations: alloc::vec::Vec<CheckedPopulationRow>,
+        objects: alloc::vec::Vec<CheckedObjectRow>,
+        steps: alloc::vec::Vec<CheckedStepRow>,
+        history: alloc::vec::Vec<CheckedHistoryRow>,
+        identity: Option<NodeKey>,
+        abstract_protocol: Option<NodeKey>,
+        concrete_protocol: Option<NodeKey>,
+        abstract_subject: Option<NodeKey>,
+        concrete_subject: Option<NodeKey>,
+    ) -> CheckedRefinement {
+        CheckedRefinement::new(
+            name,
+            abstract_model,
+            concrete_model,
+            populations,
+            objects,
+            steps,
+            history,
+            identity,
+            abstract_protocol,
+            concrete_protocol,
+            abstract_subject,
+            concrete_subject,
+        )
+    }
+
     /// Construct state-graph claim metadata.
     pub const fn state_graph_claim(kind: crate::model::capability::Capability) -> StateGraphClaim {
         StateGraphClaim::new(kind)
@@ -283,6 +373,7 @@ pub mod construct {
         declaring: EffectiveId,
         operation_name: alloc::string::String,
         kind: filament_semantic_value::location::OperationClauseKind,
+        position: usize,
         parameters: alloc::vec::Vec<(alloc::string::String, ValueType)>,
         body: CheckedBody,
         observations: Observations,
@@ -294,6 +385,7 @@ pub mod construct {
             declaring,
             operation_name,
             kind,
+            position,
             parameters,
             body,
             observations,
@@ -634,8 +726,19 @@ pub mod construct {
         name: alloc::string::String,
         key: DeclarationKey,
         ends: [ValueType; 2],
+        connection: Option<CheckedConnection>,
     ) -> CheckedRelationship {
-        CheckedRelationship::new(name, key, ends)
+        CheckedRelationship::new(name, key, ends, connection)
+    }
+
+    /// Construct source-free systems connection facts for a protocol relationship.
+    pub fn checked_connection(
+        ports: [DeclarationKey; 2],
+        direction: ConnectionDirection,
+        model_selection: alloc::string::String,
+        interfaces: [EffectiveId; 2],
+    ) -> CheckedConnection {
+        CheckedConnection::new(ports, direction, model_selection, interfaces)
     }
 
     /// Construct a temporal requirement projection.

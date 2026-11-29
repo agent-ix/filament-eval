@@ -5,7 +5,6 @@ use alloc::vec::Vec;
 
 use filament_exact::{
     DecimalType, FloatType, Identifier, IntegerInterval, NodeKey, RationalDomain, TextType, UnitId,
-    ValueType,
 };
 
 /// A `scalar_type` checked node's own declared shape.

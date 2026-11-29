@@ -7,6 +7,7 @@ use std::process::Command;
 
 use ix_trace_rs::trace;
 
+#[cfg(not(feature = "construct"))]
 #[test]
 #[trace("FR-400-AC-4")]
 #[allow(

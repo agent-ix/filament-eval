@@ -185,6 +185,7 @@ impl CheckedObjectRow {
 
 /// Concrete execution class named by one refinement step row.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[allow(missing_docs)]
 pub enum CheckedStepClass {
     Operation(DeclarationKey),
     AttemptNode(ProtocolNodeId),
@@ -202,6 +203,7 @@ pub enum CheckedStepClass {
 
 /// Target of one checked refinement step row.
 #[derive(Clone, Debug, PartialEq)]
+#[allow(missing_docs)]
 pub enum CheckedStepTarget {
     Abstract {
         operation: DeclarationKey,
@@ -340,6 +342,7 @@ impl<'a> RefinementEmission<'a> {
     }
 }
 
+/// Evaluator-readable outer owner for checked refinement rows and identity.
 #[derive(Clone, Debug)]
 pub struct CheckedRefinement {
     name: String,

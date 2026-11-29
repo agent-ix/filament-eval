@@ -478,6 +478,7 @@ pub struct CheckedSlotScopes {
 
 /// Lifetime for one checked replicated role.
 #[derive(Clone, Debug, PartialEq)]
+#[allow(missing_docs)]
 pub enum CheckedLifetime {
     Workflow,
     Scope(Option<ProtocolNodeId>),
@@ -685,6 +686,7 @@ impl CheckedConnection {
 
 /// Direction of an admitted systems connection relationship.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[allow(missing_docs)]
 pub enum ConnectionDirection {
     SourceToTarget,
     TargetToSource,

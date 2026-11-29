@@ -30,7 +30,7 @@ pub struct NodeId(usize);
 
 impl NodeId {
     #[cfg(feature = "construct")]
-    pub(in crate::construct) fn from_index(index: usize) -> Self {
+    pub(crate) fn from_index(index: usize) -> Self {
         Self(index)
     }
 
@@ -725,7 +725,7 @@ pub struct Node {
 
 impl Node {
     #[cfg(feature = "construct")]
-    pub(in crate::construct) fn new(
+    pub(crate) fn new(
         kind: NodeKind<NodeId>,
         value_type: ValueType,
         location: ExpressionLocation,
@@ -771,7 +771,7 @@ impl PartialEq for CheckedBody {
 
 impl CheckedBody {
     #[cfg(feature = "construct")]
-    pub(in crate::construct) fn try_new(nodes: Vec<Node>) -> Option<Self> {
+    pub(crate) fn try_new(nodes: Vec<Node>) -> Option<Self> {
         if nodes.is_empty() {
             return None;
         }

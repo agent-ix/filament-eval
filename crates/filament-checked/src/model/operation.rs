@@ -233,7 +233,7 @@ pub enum OperationLookup<'a> {
 }
 
 /// Each object type's own declared operations, keyed by its effective identity.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct OperationTable(BTreeMap<EffectiveId, Vec<OperationDeclaration>>);
 
 impl OperationTable {

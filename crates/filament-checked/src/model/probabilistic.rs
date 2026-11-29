@@ -11,6 +11,331 @@ use alloc::vec::Vec;
 use filament_exact::{Identifier, NodeKey, Rational, ValueType};
 use filament_semantic_value::fairness::FairnessConstraint;
 
+/// One value and exact probability in a checked random support.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SupportValue {
+    value: crate::node::CheckedLiteral,
+    weight: Rational,
+    probability: Rational,
+}
+
+impl SupportValue {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        value: crate::node::CheckedLiteral,
+        weight: Rational,
+        probability: Rational,
+    ) -> Self {
+        Self {
+            value,
+            weight,
+            probability,
+        }
+    }
+
+    /// Typed support value.
+    pub fn value(&self) -> &crate::node::CheckedLiteral {
+        &self.value
+    }
+    /// Reduced positive source weight.
+    pub fn weight(&self) -> &Rational {
+        &self.weight
+    }
+    /// Normalized probability.
+    pub fn probability(&self) -> &Rational {
+        &self.probability
+    }
+}
+
+/// Source-free evaluator view of one checked random operation parameter.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckedRandomParameter {
+    declared: usize,
+    operation: ProbabilisticOperation,
+    parameter: String,
+    position: usize,
+    value_type: ValueType,
+    support: Vec<SupportValue>,
+}
+
+impl CheckedRandomParameter {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        declared: usize,
+        operation: ProbabilisticOperation,
+        parameter: String,
+        position: usize,
+        value_type: ValueType,
+        support: Vec<SupportValue>,
+    ) -> Self {
+        Self {
+            declared,
+            operation,
+            parameter,
+            position,
+            value_type,
+            support,
+        }
+    }
+
+    /// Declaration order in the probabilistic model.
+    pub const fn declared(&self) -> usize {
+        self.declared
+    }
+    /// Operation identity.
+    pub fn operation(&self) -> &ProbabilisticOperation {
+        &self.operation
+    }
+    /// Parameter name.
+    pub fn parameter(&self) -> &str {
+        &self.parameter
+    }
+    /// Position in the operation signature.
+    pub const fn position(&self) -> usize {
+        self.position
+    }
+    /// Parameter type.
+    pub fn value_type(&self) -> &ValueType {
+        &self.value_type
+    }
+    /// Support values in source order.
+    pub fn support(&self) -> &[SupportValue] {
+        &self.support
+    }
+}
+
+/// Source-free checked reward expression and lowering identity.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckedReward {
+    declared: usize,
+    name: String,
+    operation: ProbabilisticOperation,
+    parameters: Vec<(String, ValueType)>,
+    value_type: ValueType,
+    body: CheckedBody,
+    slots: usize,
+    slot_names: Vec<String>,
+    function: Option<NodeKey>,
+    expression_operand: Option<filament_exact::PathSegment>,
+    declaring_node: Option<NodeKey>,
+    function_mode: Option<filament_semantic_value::checking::CheckMode>,
+}
+
+impl CheckedReward {
+    #[cfg(feature = "construct")]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
+        declared: usize,
+        name: String,
+        operation: ProbabilisticOperation,
+        parameters: Vec<(String, ValueType)>,
+        value_type: ValueType,
+        body: CheckedBody,
+        slots: usize,
+        slot_names: Vec<String>,
+        function: Option<NodeKey>,
+        expression_operand: Option<filament_exact::PathSegment>,
+        declaring_node: Option<NodeKey>,
+        function_mode: Option<filament_semantic_value::checking::CheckMode>,
+    ) -> Self {
+        Self {
+            declared,
+            name,
+            operation,
+            parameters,
+            value_type,
+            body,
+            slots,
+            slot_names,
+            function,
+            expression_operand,
+            declaring_node,
+            function_mode,
+        }
+    }
+    /// Declaration order.
+    pub const fn declared(&self) -> usize {
+        self.declared
+    }
+    /// Reward name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    /// Rewarded operation.
+    pub fn operation(&self) -> &ProbabilisticOperation {
+        &self.operation
+    }
+    /// Operation parameters in order.
+    pub fn parameters(&self) -> &[(String, ValueType)] {
+        &self.parameters
+    }
+    /// Reward value type.
+    pub fn value_type(&self) -> &ValueType {
+        &self.value_type
+    }
+    /// Checked reward expression.
+    pub fn body(&self) -> &CheckedBody {
+        &self.body
+    }
+    /// Evaluation slot count.
+    pub const fn slots(&self) -> usize {
+        self.slots
+    }
+    /// Slot names in parameter order.
+    pub fn slot_names(&self) -> &[String] {
+        &self.slot_names
+    }
+    /// Lowered function identity when available.
+    pub fn function(&self) -> Option<&NodeKey> {
+        self.function.as_ref()
+    }
+    /// Content identity of the lowered expression.
+    pub fn expression_operand(&self) -> Option<&filament_exact::PathSegment> {
+        self.expression_operand.as_ref()
+    }
+    /// Declaring model node when available.
+    pub fn declaring_node(&self) -> Option<&NodeKey> {
+        self.declaring_node.as_ref()
+    }
+    /// Checked function mode when lowering produced a function.
+    pub const fn function_mode(&self) -> Option<filament_semantic_value::checking::CheckMode> {
+        self.function_mode
+    }
+}
+
+/// Reward projection read from an admitted package node.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckedReadReward {
+    declared: usize,
+    name: String,
+    operation: ProbabilisticOperation,
+    parameters: Vec<(String, ValueType)>,
+    value_type: NodeKey,
+    function: NodeKey,
+}
+
+impl CheckedReadReward {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        declared: usize,
+        name: String,
+        operation: ProbabilisticOperation,
+        parameters: Vec<(String, ValueType)>,
+        value_type: NodeKey,
+        function: NodeKey,
+    ) -> Self {
+        Self {
+            declared,
+            name,
+            operation,
+            parameters,
+            value_type,
+            function,
+        }
+    }
+    /// Declaration order.
+    pub const fn declared(&self) -> usize {
+        self.declared
+    }
+    /// Reward name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    /// Rewarded operation.
+    pub fn operation(&self) -> &ProbabilisticOperation {
+        &self.operation
+    }
+    /// Operation parameters in order.
+    pub fn parameters(&self) -> &[(String, ValueType)] {
+        &self.parameters
+    }
+    /// Reward type node identity.
+    pub fn value_type(&self) -> &NodeKey {
+        &self.value_type
+    }
+    /// Reward function identity.
+    pub fn function(&self) -> &NodeKey {
+        &self.function
+    }
+}
+
+/// Source-free checked probabilistic model projections consumed by evaluators.
+#[derive(Clone, Debug, Default)]
+pub struct CheckedProbabilisticModel {
+    random_parameters: Vec<CheckedRandomParameter>,
+    rewards: Vec<CheckedReward>,
+    read_rewards: Vec<CheckedReadReward>,
+    workloads: Vec<super::task::Workload>,
+    delays: Vec<CheckedDelay>,
+    claims: Vec<CheckedProbabilisticClaim>,
+}
+
+impl CheckedProbabilisticModel {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        random_parameters: Vec<CheckedRandomParameter>,
+        rewards: Vec<CheckedReward>,
+        read_rewards: Vec<CheckedReadReward>,
+        workloads: Vec<super::task::Workload>,
+        delays: Vec<CheckedDelay>,
+        claims: Vec<CheckedProbabilisticClaim>,
+    ) -> Self {
+        Self {
+            random_parameters,
+            rewards,
+            read_rewards,
+            workloads,
+            delays,
+            claims,
+        }
+    }
+    /// Random parameters in declaration order.
+    pub fn random_parameters(&self) -> &[CheckedRandomParameter] {
+        &self.random_parameters
+    }
+    /// Random parameter lookup by operation and parameter name.
+    pub fn random_parameter(
+        &self,
+        operation: &crate::key::DeclarationKey,
+        parameter: &str,
+    ) -> Option<&CheckedRandomParameter> {
+        self.random_parameters
+            .iter()
+            .find(|item| item.operation.key() == operation && item.parameter() == parameter)
+    }
+    /// Checked source reward expressions.
+    pub fn rewards(&self) -> &[CheckedReward] {
+        &self.rewards
+    }
+    /// Package reward projections.
+    pub fn read_rewards(&self) -> &[CheckedReadReward] {
+        &self.read_rewards
+    }
+    /// Workloads in declaration order.
+    pub fn workloads(&self) -> &[super::task::Workload] {
+        &self.workloads
+    }
+    /// Workload by name.
+    pub fn workload(&self, name: &str) -> Option<&super::task::Workload> {
+        self.workloads.iter().find(|item| item.name() == name)
+    }
+    /// Delay distributions in declaration order.
+    pub fn delays(&self) -> &[CheckedDelay] {
+        &self.delays
+    }
+    /// Delay distribution for an operation identity.
+    pub fn delay(&self, operation: &crate::key::DeclarationKey) -> Option<&DelayDistribution> {
+        self.delays
+            .iter()
+            .find(|item| item.operation().key() == operation)
+            .map(CheckedDelay::distribution)
+    }
+    /// Claims in declaration order.
+    pub fn claims(&self) -> &[CheckedProbabilisticClaim] {
+        &self.claims
+    }
+}
+
 /// Scheduler selected by a probabilistic claim.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[allow(missing_docs)]
@@ -400,22 +725,34 @@ pub enum DelayDistribution {
 /// A checked delay distribution keyed by operation identity.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CheckedDelay {
+    declared: usize,
     operation: ProbabilisticOperation,
     distribution: DelayDistribution,
 }
+
 impl CheckedDelay {
     #[cfg(feature = "construct")]
-    pub(crate) fn new(operation: ProbabilisticOperation, distribution: DelayDistribution) -> Self {
+    pub(crate) fn new(
+        declared: usize,
+        operation: ProbabilisticOperation,
+        distribution: DelayDistribution,
+    ) -> Self {
         Self {
+            declared,
             operation,
             distribution,
         }
     }
-    /// Operation whose transition delay is drawn.
+
+    /// Declaration order in the probabilistic model.
+    pub const fn declared(&self) -> usize {
+        self.declared
+    }
+    /// Resolved operation identity.
     pub fn operation(&self) -> &ProbabilisticOperation {
         &self.operation
     }
-    /// Delay distribution.
+    /// Checked delay distribution.
     pub fn distribution(&self) -> &DelayDistribution {
         &self.distribution
     }

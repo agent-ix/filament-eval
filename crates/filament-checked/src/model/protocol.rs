@@ -15,6 +15,98 @@ use filament_semantic_value::protocol::AccessOrdering;
 /// Identity of one control node in a checked protocol tree.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ProtocolNodeId(usize);
+
+/// One source-free protocol binder identity used for evaluator slot supply.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CheckedProtocolBinderKey {
+    name: String,
+    level: usize,
+    introducing: Option<ProtocolNodeId>,
+    node: NodeKey,
+    semantic_type: NodeKey,
+}
+
+impl CheckedProtocolBinderKey {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        name: String,
+        level: usize,
+        introducing: Option<ProtocolNodeId>,
+        node: NodeKey,
+        semantic_type: NodeKey,
+    ) -> Self {
+        Self {
+            name,
+            level,
+            introducing,
+            node,
+            semantic_type,
+        }
+    }
+
+    /// Authored binder name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// FR-464 binder level.
+    pub const fn level(&self) -> usize {
+        self.level
+    }
+
+    /// Static protocol declaration that introduced this binder.
+    pub const fn introducing(&self) -> Option<ProtocolNodeId> {
+        self.introducing
+    }
+
+    /// Value or parameter node identity.
+    pub fn node(&self) -> &NodeKey {
+        &self.node
+    }
+
+    /// Checked semantic type node identity.
+    pub fn semantic_type(&self) -> &NodeKey {
+        &self.semantic_type
+    }
+}
+
+/// Evaluator-read protocol identities, with source-site expression metadata kept checker-side.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CheckedProtocolNodeKeys {
+    clause: Option<NodeKey>,
+    binders: Vec<CheckedProtocolBinderKey>,
+    compensations: BTreeMap<usize, NodeKey>,
+}
+
+impl CheckedProtocolNodeKeys {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        clause: Option<NodeKey>,
+        binders: Vec<CheckedProtocolBinderKey>,
+        compensations: BTreeMap<usize, NodeKey>,
+    ) -> Self {
+        Self {
+            clause,
+            binders,
+            compensations,
+        }
+    }
+
+    /// Emitted protocol-clause identity, when present.
+    pub fn clause(&self) -> Option<&NodeKey> {
+        self.clause.as_ref()
+    }
+
+    /// Protocol binders in checker-supplied order.
+    pub fn binders(&self) -> &[CheckedProtocolBinderKey] {
+        &self.binders
+    }
+
+    /// Emitted compensation nodes keyed by checked template index.
+    pub fn compensations(&self) -> &BTreeMap<usize, NodeKey> {
+        &self.compensations
+    }
+}
 impl ProtocolNodeId {
     #[cfg(feature = "construct")]
     pub(crate) const fn new(index: usize) -> Self {

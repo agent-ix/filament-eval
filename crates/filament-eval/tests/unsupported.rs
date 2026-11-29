@@ -28,7 +28,7 @@ fn untranslatable(construct: UntranslatableConstruct) -> UnsupportedEntry {
     }
 }
 
-#[trace("FR-007-AC-2")]
+#[trace("FR-007-AC-1", "FR-007-AC-2")]
 #[test]
 fn unsupported_entry_arms_are_public_catalogued_failures() {
     let expression = untranslatable(UntranslatableConstruct::ExpressionForm(String::from("let")));
@@ -83,7 +83,7 @@ fn not_supplied() -> UnsupportedEntry {
 }
 
 /// Provenance: QSL-3128 (FR-294, FR-560).
-#[trace("FR-007-AC-2")]
+#[trace("FR-007-AC-1", "FR-007-AC-2")]
 #[test]
 fn an_environment_refusal_is_a_named_unsupported_cause_without_expression_location() {
     let entry = UnsupportedEntry {
@@ -112,7 +112,7 @@ fn an_environment_refusal_is_a_named_unsupported_cause_without_expression_locati
     assert_eq!(payload.location, None);
 }
 
-/// Trace: FR-007-AC-1.
+#[trace("FR-007-AC-1")]
 #[test]
 fn an_unsupported_entry_is_category_unsupported_with_the_unimplemented_capability_code() {
     let entry = untranslatable(UntranslatableConstruct::ExpressionForm(String::from("let")));
@@ -193,7 +193,7 @@ fn every_backend_has_its_lower_case_name() {
     assert_eq!(ExecutionBackendChoice::Jit.name(), "jit");
 }
 
-/// Trace: FR-007-AC-3.
+#[trace("FR-007-AC-3")]
 #[test]
 fn a_reached_prepare_limit_is_incomplete_with_the_stage_limit_exceeded_code() {
     let reached = PrepareLimitReached {
@@ -204,6 +204,12 @@ fn a_reached_prepare_limit_is_incomplete_with_the_stage_limit_exceeded_code() {
     let failure = CallFailure::Limit(reached);
     assert_eq!(failure.category(), Category::Incomplete);
     assert_eq!(reached.code(), "stage_limit_exceeded");
+    let CallFailure::Limit(preserved) = failure.clone() else {
+        panic!("limit failure preserves its arm");
+    };
+    assert_eq!(preserved.setting, PrepareSetting::CodeBytes);
+    assert_eq!(preserved.bound, 1);
+    assert_eq!(preserved.actual, 2);
     assert_eq!(CallFailure::from(reached), failure);
     assert_ne!(
         failure,
@@ -215,7 +221,7 @@ fn a_reached_prepare_limit_is_incomplete_with_the_stage_limit_exceeded_code() {
     );
 }
 
-/// Trace: FR-007-AC-3.
+#[trace("FR-007-AC-3")]
 #[test]
 fn prepare_settings_have_their_published_names() {
     assert_eq!(

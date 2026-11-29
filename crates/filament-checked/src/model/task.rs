@@ -198,6 +198,7 @@ pub struct CheckedScheduleClaim {
     task_set: String,
     claim: ScheduleClaim,
     node: Option<NodeKey>,
+    occurrence: u64,
 }
 
 impl CheckedScheduleClaim {
@@ -207,12 +208,14 @@ impl CheckedScheduleClaim {
         task_set: String,
         claim: ScheduleClaim,
         node: Option<NodeKey>,
+        occurrence: u64,
     ) -> Self {
         Self {
             name,
             task_set,
             claim,
             node,
+            occurrence,
         }
     }
     /// Claim name.
@@ -231,12 +234,129 @@ impl CheckedScheduleClaim {
     pub fn node(&self) -> Option<&NodeKey> {
         self.node.as_ref()
     }
+    /// Claim occurrence ordinal on its normalized package node.
+    pub const fn occurrence(&self) -> u64 {
+        self.occurrence
+    }
     /// Effective scheduling policy.
     pub fn policy(&self) -> SchedulingPolicy {
         match self.claim {
             ScheduleClaim::Schedulable(policy) => policy,
             ScheduleClaim::Response { .. } => SchedulingPolicy::FixedPriority,
         }
+    }
+}
+
+/// One evaluator-readable operation release of a checked task.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CheckedRelease {
+    task_set: String,
+    task: String,
+    operation: ProbabilisticOperation,
+}
+
+impl CheckedRelease {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(task_set: String, task: String, operation: ProbabilisticOperation) -> Self {
+        Self {
+            task_set,
+            task,
+            operation,
+        }
+    }
+    /// Task set name.
+    pub fn task_set(&self) -> &str {
+        &self.task_set
+    }
+    /// Released task name.
+    pub fn task(&self) -> &str {
+        &self.task
+    }
+    /// Operation that releases one task job per step.
+    pub fn operation(&self) -> &ProbabilisticOperation {
+        &self.operation
+    }
+}
+
+/// One evaluator-readable criticality mode switch.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CheckedModeSwitch {
+    task_set: String,
+    operation: ProbabilisticOperation,
+}
+
+impl CheckedModeSwitch {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(task_set: String, operation: ProbabilisticOperation) -> Self {
+        Self {
+            task_set,
+            operation,
+        }
+    }
+    /// Task set whose product switches to high mode.
+    pub fn task_set(&self) -> &str {
+        &self.task_set
+    }
+    /// Operation whose step switches the mode.
+    pub fn operation(&self) -> &ProbabilisticOperation {
+        &self.operation
+    }
+}
+
+/// Source-free task sets and evaluator-visible scheduling premises.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CheckedTaskSets {
+    task_sets: Vec<CheckedTaskSet>,
+    claims: Vec<CheckedScheduleClaim>,
+    releases: Vec<CheckedRelease>,
+    mode_switches: Vec<CheckedModeSwitch>,
+}
+
+impl CheckedTaskSets {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        task_sets: Vec<CheckedTaskSet>,
+        claims: Vec<CheckedScheduleClaim>,
+        releases: Vec<CheckedRelease>,
+        mode_switches: Vec<CheckedModeSwitch>,
+    ) -> Self {
+        Self {
+            task_sets,
+            claims,
+            releases,
+            mode_switches,
+        }
+    }
+    /// Task sets in checker-supplied order.
+    pub fn task_sets(&self) -> &[CheckedTaskSet] {
+        &self.task_sets
+    }
+    /// Claims in checker-supplied order.
+    pub fn claims(&self) -> &[CheckedScheduleClaim] {
+        &self.claims
+    }
+    /// Release premises in checker-supplied order.
+    pub fn releases(&self) -> &[CheckedRelease] {
+        &self.releases
+    }
+    /// Mode-switch premises in checker-supplied order.
+    pub fn mode_switches(&self) -> &[CheckedModeSwitch] {
+        &self.mode_switches
+    }
+    /// Releases selected by operation identity.
+    pub fn released_by<'a>(
+        &'a self,
+        operation: &'a crate::key::DeclarationKey,
+    ) -> impl Iterator<Item = &'a CheckedRelease> + 'a {
+        self.releases
+            .iter()
+            .filter(move |release| release.operation().key() == operation)
+    }
+    /// Task set selected by a claim's name.
+    pub fn task_set_of(&self, claim: &CheckedScheduleClaim) -> Option<&CheckedTaskSet> {
+        self.task_sets
+            .iter()
+            .find(|task_set| task_set.name() == claim.task_set())
     }
 }
 
@@ -291,6 +411,7 @@ impl ProbabilisticOperation {
 /// A named per-operation workload weight set.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Workload {
+    declared: usize,
     name: String,
     model: String,
     model_key: Option<DeclarationKey>,
@@ -300,17 +421,23 @@ pub struct Workload {
 impl Workload {
     #[cfg(feature = "construct")]
     pub(crate) fn new(
+        declared: usize,
         name: String,
         model: String,
         model_key: Option<DeclarationKey>,
         operations: Vec<(ProbabilisticOperation, Rational)>,
     ) -> Self {
         Self {
+            declared,
             name,
             model,
             model_key,
             operations,
         }
+    }
+    /// Declaration order in the probabilistic model.
+    pub const fn declared(&self) -> usize {
+        self.declared
     }
     /// Workload name.
     pub fn name(&self) -> &str {

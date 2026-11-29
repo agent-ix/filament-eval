@@ -11,7 +11,7 @@ use filament_checked::model::function::CheckedFunctions;
 use filament_checked::model::hyper::{
     CheckedHyperClause, CheckedModelRelation, HyperForm, HyperIdentity, QuantifierKind,
 };
-use filament_checked::model::observation::{Observation, Observations};
+use filament_checked::model::observation::Observation;
 use filament_checked::model::operation::OperationKey;
 use filament_checked::model::operation_clause::CheckedOperationClause;
 use filament_checked::model::plan::PlanShape;
@@ -1104,7 +1104,7 @@ fn probabilistic_claim_construct_preserves_form_activation_and_identity() {
         ProbForm::Reach {
             bound: Bound::AtLeast(value),
             target: ReachTarget::Always(predicate),
-        } if value == &rational(3)
+        } if value == rational(3)
             && predicate.package_node() == Some(&node("predicate"))
             && predicate.slots() == 2
     ));
@@ -1308,7 +1308,8 @@ fn scope_projection_preserves_field_identity_and_slot_order() {
         true,
         vec![ready.clone(), done.clone()],
     );
-    let variant_id = filament_exact::VariantId::from_digest([7; 32]);
+    let variant_id = filament_exact::VariantId::new(node("State"), "Ready")
+        .expect("fixture variant has a nonempty case name");
     let variant_case =
         construct::checked_variant_case(owner.clone(), "Ready".to_owned(), variant_id);
     let variant_type = construct::checked_variant_type(
@@ -1381,9 +1382,7 @@ fn scope_projection_preserves_field_identity_and_slot_order() {
 #[trace("FR-400-AC-8")]
 #[test]
 fn timed_model_projection_preserves_nested_clock_semantics_and_order() {
-    use filament_checked::model::timed::{
-        CheckedClockField, CheckedClockGuardPart, CheckedClockWritten as Written,
-    };
+    use filament_checked::model::timed::{CheckedClockField, CheckedClockWritten as Written};
 
     let owner = EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "Timer"));
     let first_id = construct::clock_id(0);

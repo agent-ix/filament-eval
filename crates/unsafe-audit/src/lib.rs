@@ -125,6 +125,38 @@ mod tests {
         ));
     }
 
+    #[trace("TC-1131", "NFR-016-AC-1", "NFR-016-AC-7", "NFR-016-M-2")]
+    #[test]
+    fn cargo_geiger_report_package_ids_and_counts_are_read() {
+        let report = r#"{
+            "packages": [{
+                "package": {"id": {
+                    "name": "serde",
+                    "version": "1.0.228",
+                    "source": {"Registry": {
+                        "name": "crates-io",
+                        "url": "https://github.com/rust-lang/crates.io-index"
+                    }}
+                }},
+                "unsafety": {
+                    "used": {"functions": {"safe": 2, "unsafe_": 1}},
+                    "unused": {"exprs": {"safe": 0, "unsafe_": 0}}
+                }
+            }],
+            "packages_without_metrics": [],
+            "used_but_not_scanned_files": []
+        }"#;
+        let parsed = parse_scan_report(report).expect("cargo-geiger JSON");
+        assert_eq!(parsed.packages.len(), 1);
+        assert!(parsed.packages[0].has_unsafe);
+        assert_eq!(
+            parsed.packages[0].key.source.as_deref(),
+            Some("registry:https://github.com/rust-lang/crates.io-index")
+        );
+        assert!(parsed.packages_without_metrics.is_empty());
+        assert!(parsed.used_but_not_scanned_files.is_empty());
+    }
+
     fn closure(name: &str, first_party: bool) -> ClosurePackage {
         ClosurePackage {
             key: key(name),
@@ -275,7 +307,7 @@ mod tests {
         let fixture = Fixture::new("source-tree");
         let manifest =
             "[package]\nname='crate-a'\nversion='1.0.0'\n[lints.rust]\nunsafe_code='forbid'\n";
-        let root = "#![forbid(unsafe_code)]\n#[cfg(any())] mod hidden;\n#[path=\"gen/raw.rs\"] mod raw;\nmod normal;\ninclude!(\"gen/table.rs\");\n";
+        let root = "#![forbid(unsafe_code)]\n#[cfg(any())] mod hidden;\n#[path=\"gen/raw.rs\"] mod raw;\nmod normal;\ninclude!(\"gen/table.rs\");\ninclude!(\"gen/OUT_DIR-manual.rs\");\ninclude!(concat!(env!(\"OUT_DIR\"), \"/generated.rs\"));\n";
         let crate_info = first_party_fixture(
             &fixture,
             "crate-a",
@@ -286,6 +318,10 @@ mod tests {
                 ("src/hidden.rs", "pub fn probe() { unsafe {} }\n"),
                 ("src/gen/raw.rs", "pub unsafe fn raw() {}\n"),
                 ("src/gen/table.rs", "pub fn table() { unsafe {} }\n"),
+                (
+                    "src/gen/OUT_DIR-manual.rs",
+                    "pub fn manual() { unsafe {} }\n",
+                ),
                 (
                     "src/normal.rs",
                     "pub struct Marker; unsafe impl Send for Marker {}\n",
@@ -304,7 +340,13 @@ mod tests {
             .collect();
         assert_eq!(
             unsafe_files,
-            BTreeSet::from(["hidden.rs", "normal.rs", "raw.rs", "table.rs"])
+            BTreeSet::from([
+                "OUT_DIR-manual.rs",
+                "hidden.rs",
+                "normal.rs",
+                "raw.rs",
+                "table.rs",
+            ])
         );
         assert!(!unsafe_files.contains("ignored.rs"));
 
@@ -396,6 +438,7 @@ mod tests {
                 scan("filament-eval", false),
                 scan("runtime", false),
                 scan("proc-macro", true),
+                scan("proc-only-dependency", true),
             ],
             ..ScanReport::default()
         };

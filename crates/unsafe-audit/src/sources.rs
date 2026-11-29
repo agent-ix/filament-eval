@@ -340,8 +340,7 @@ impl<'ast> Visit<'ast> for UnsafeVisitor {
     #[implements("NFR-016-AC-3")]
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
         if mac.path.is_ident("include") {
-            let tokens = mac.tokens.to_string();
-            if tokens.contains("OUT_DIR") {
+            if include_uses_out_dir(mac) {
                 self.includes.push(IncludedFile {
                     path: PathBuf::new(),
                     out_dir: true,
@@ -359,5 +358,37 @@ impl<'ast> Visit<'ast> for UnsafeVisitor {
             }
         }
         visit::visit_macro(self, mac);
+    }
+}
+
+#[implements("NFR-016-AC-3")]
+fn include_uses_out_dir(mac: &syn::Macro) -> bool {
+    let Ok(expression) = syn::parse2::<syn::Expr>(mac.tokens.clone()) else {
+        return false;
+    };
+    let mut visitor = OutDirVisitor::default();
+    visitor.visit_expr(&expression);
+    visitor.found
+}
+
+#[derive(Default)]
+struct OutDirVisitor {
+    found: bool,
+}
+
+impl<'ast> Visit<'ast> for OutDirVisitor {
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        if mac.path.is_ident("env")
+            && syn::parse2::<syn::LitStr>(mac.tokens.clone())
+                .is_ok_and(|name| name.value() == "OUT_DIR")
+        {
+            self.found = true;
+        }
+        let parser = Punctuated::<syn::Expr, Token![,]>::parse_terminated;
+        if let Ok(expressions) = parser.parse2(mac.tokens.clone()) {
+            for expression in &expressions {
+                self.visit_expr(expression);
+            }
+        }
     }
 }

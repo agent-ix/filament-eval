@@ -79,7 +79,7 @@ pub(crate) fn run(root: &Path) -> Result<(), String> {
             .find(|package| package_keys_match(key, &package.key))
     };
     let mut closure_map = BTreeMap::<PackageKey, ClosurePackage>::new();
-    let mut first_party_sources = BTreeMap::<String, FirstPartyCrate>::new();
+    let mut first_party_sources = BTreeMap::<PackageKey, FirstPartyCrate>::new();
     for row in &rows {
         let Some(package) = by_tree_key(&row.key) else {
             return Err(format!(
@@ -95,7 +95,7 @@ pub(crate) fn run(root: &Path) -> Result<(), String> {
             });
         if package.first_party {
             first_party_sources
-                .entry(package.key.name.clone())
+                .entry(package.key.clone())
                 .or_insert_with(|| package.source_crate());
         }
     }
@@ -300,7 +300,11 @@ impl MetaPackage {
                         Some("lib" | "rlib" | "dylib" | "cdylib" | "staticlib" | "bin")
                     )
                 });
-                Ok(requires_forbid.then(|| SourceTarget {
+                let shipped = requires_forbid
+                    || kinds
+                        .iter()
+                        .any(|kind| kind.as_str() == Some("custom-build"));
+                Ok(shipped.then(|| SourceTarget {
                     path: PathBuf::from(path),
                     requires_forbid,
                 }))
@@ -397,8 +401,16 @@ mod tests {
             vec![
                 Path::new("/checkout/crate/src/lib.rs"),
                 Path::new("/checkout/crate/src/main.rs"),
+                Path::new("/checkout/crate/build.rs"),
             ]
         );
-        assert!(package.targets.iter().all(|target| target.requires_forbid));
+        assert_eq!(
+            package
+                .targets
+                .iter()
+                .map(|target| target.requires_forbid)
+                .collect::<Vec<_>>(),
+            vec![true, true, false]
+        );
     }
 }

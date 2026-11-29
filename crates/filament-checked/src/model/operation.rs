@@ -161,6 +161,15 @@ impl OperationSelection {
     }
 }
 
+/// The identity of an operation: its declaring object type and name.
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct OperationKey {
+    /// The object type that declares the operation.
+    pub declaring: DeclarationKey,
+    /// The operation's identifier.
+    pub operation: Identifier,
+}
+
 /// The operation frame emitted for a named checked operation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CheckedOperationFrame {

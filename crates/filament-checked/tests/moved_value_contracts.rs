@@ -1104,7 +1104,7 @@ fn probabilistic_claim_construct_preserves_form_activation_and_identity() {
         ProbForm::Reach {
             bound: Bound::AtLeast(value),
             target: ReachTarget::Always(predicate),
-        } if value == rational(3)
+        } if *value == rational(3)
             && predicate.package_node() == Some(&node("predicate"))
             && predicate.slots() == 2
     ));
@@ -1197,7 +1197,7 @@ fn hyper_clause_construct_preserves_formula_identity_and_evaluator_order() {
         "same_step".to_owned(),
         filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension,
         vec![quantifier],
-        vec![parameter],
+        vec![parameter.clone()],
         vec![operation("advance")],
         formula.clone(),
         Some(HyperForm::Universal),
@@ -1311,7 +1311,7 @@ fn scope_projection_preserves_field_identity_and_slot_order() {
     let variant_id = filament_exact::VariantId::new(node("State"), "Ready")
         .expect("fixture variant has a nonempty case name");
     let variant_case =
-        construct::checked_variant_case(owner.clone(), "Ready".to_owned(), variant_id);
+        construct::checked_variant_case(owner.clone(), "Ready".to_owned(), variant_id.clone());
     let variant_type = construct::checked_variant_type(
         owner.clone(),
         "State".to_owned(),

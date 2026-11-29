@@ -1,3 +1,4 @@
+//! Integration tests for the unsafe-audit Make gate.
 #![cfg(unix)]
 
 use std::env;
@@ -76,7 +77,7 @@ fn fake_cargo(fixture: &Fixture) -> PathBuf {
     shim
 }
 
-fn run_make_gate(root: &Path, shim: &Path, fixture: &Fixture, missing_geiger: bool) -> Output {
+fn run_make_gate(root: &Path, shim: &Path, missing_geiger: bool) -> Output {
     let path = env::var_os("PATH").expect("PATH");
     let path = env::join_paths(
         std::iter::once(shim.parent().expect("shim directory").to_path_buf())
@@ -123,7 +124,7 @@ fn make_gate_rejects_cfg_disabled_unsafe_probe_in_scratch_copy() {
     .expect("write unsafe probe module");
 
     let shim = fake_cargo(&fixture);
-    let output = run_make_gate(fixture.root(), &shim, &fixture, false);
+    let output = run_make_gate(fixture.root(), &shim, false);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         !output.status.success(),
@@ -141,7 +142,7 @@ fn make_gate_rejects_cfg_disabled_unsafe_probe_in_scratch_copy() {
 fn make_gate_fails_with_install_instructions_when_cargo_geiger_is_missing() {
     let fixture = scratch_repository("missing-geiger");
     let shim = fake_cargo(&fixture);
-    let output = run_make_gate(fixture.root(), &shim, &fixture, true);
+    let output = run_make_gate(fixture.root(), &shim, true);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         !output.status.success(),

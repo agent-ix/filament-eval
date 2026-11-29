@@ -252,10 +252,12 @@ mod tests {
         let mut targets = Vec::new();
         for (relative, source) in files {
             let path = fixture.write(&format!("{package_dir}/{relative}"), source);
-            targets.push(SourceTarget {
-                path,
-                requires_forbid: relative.ends_with("lib.rs") || relative.ends_with("main.rs"),
-            });
+            if !relative.starts_with("tests/") {
+                targets.push(SourceTarget {
+                    path,
+                    requires_forbid: relative.ends_with("lib.rs") || relative.ends_with("main.rs"),
+                });
+            }
         }
         FirstPartyCrate {
             name: name.to_owned(),

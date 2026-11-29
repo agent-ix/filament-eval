@@ -99,6 +99,32 @@ fn checker_owned_derivation_api_is_not_public_from_filament_checked() {
     assert_no_model_refusal_cause_item_in_crate_source();
 }
 
+/// FR-400-AC-4 keeps checked expression names readable while reserving their
+/// construction for the checker.
+#[trace("FR-400-AC-4")]
+#[test]
+fn checked_expression_terms_are_readable_but_not_forgeable() {
+    assert_compiles_from_external_crate(
+        "FR-400-AC-4-visible-expression-terms",
+        "use filament_checked::node::{CheckedBody, Node};\nfn hold(body: CheckedBody, node: Node) -> (CheckedBody, Node) { (body, node) }\nfn main() {}\n",
+    );
+
+    assert_unavailable_from_external_crate(
+        "FR-400-AC-4-checked-body-private-fields",
+        "use filament_checked::node::CheckedBody;\nfn forge() -> CheckedBody { CheckedBody { nodes: vec![] } }\nfn main() {}\n",
+        "CheckedBody",
+        "E0451",
+        "private",
+    );
+    assert_unavailable_from_external_crate(
+        "FR-400-AC-4-node-private-fields",
+        "use filament_checked::node::Node;\nfn forge() -> Node { Node { kind: todo!(), value_type: todo!(), location: todo!() } }\nfn main() {}\n",
+        "Node",
+        "E0451",
+        "private",
+    );
+}
+
 fn assert_unavailable_from_external_crate(
     criterion: &str,
     source: &str,
@@ -106,6 +132,33 @@ fn assert_unavailable_from_external_crate(
     expected_code: &str,
     expected_message: &str,
 ) {
+    let output = compile_from_external_crate(criterion, source);
+
+    let diagnostics = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success(),
+        "{criterion}: {absent_item} unexpectedly compiled from an external crate"
+    );
+    assert!(
+        diagnostics.contains(&format!("error[{expected_code}]")),
+        "{criterion}: expected {expected_code} for {absent_item}: {diagnostics}"
+    );
+    assert!(
+        diagnostics.contains(expected_message) && diagnostics.contains(absent_item),
+        "{criterion}: expected `{expected_message}` naming {absent_item}: {diagnostics}"
+    );
+}
+
+fn assert_compiles_from_external_crate(criterion: &str, source: &str) {
+    let output = compile_from_external_crate(criterion, source);
+    let diagnostics = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "{criterion}: expected the public checked-term names to compile: {diagnostics}"
+    );
+}
+
+fn compile_from_external_crate(criterion: &str, source: &str) -> std::process::Output {
     let test_executable = std::env::current_exe().expect("integration test executable path");
     let dependencies = test_executable
         .parent()
@@ -138,20 +191,7 @@ fn assert_unavailable_from_external_crate(
         .output()
         .expect("run rustc for public-surface probe");
     drop(probe_files);
-
-    let diagnostics = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        !output.status.success(),
-        "{criterion}: {absent_item} unexpectedly compiled from an external crate"
-    );
-    assert!(
-        diagnostics.contains(&format!("error[{expected_code}]")),
-        "{criterion}: expected {expected_code} for {absent_item}: {diagnostics}"
-    );
-    assert!(
-        diagnostics.contains(expected_message) && diagnostics.contains(absent_item),
-        "{criterion}: expected `{expected_message}` naming {absent_item}: {diagnostics}"
-    );
+    output
 }
 
 struct CompileFailProbeFiles {

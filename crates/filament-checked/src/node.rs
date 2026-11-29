@@ -29,6 +29,10 @@ pub type Slot = usize;
 pub struct NodeId(usize);
 
 impl NodeId {
+    pub(crate) fn from_index(index: usize) -> Self {
+        Self(index)
+    }
+
     /// The position of this node in its body.
     pub fn index(self) -> usize {
         self.0
@@ -703,6 +707,141 @@ pub enum NodeKind<Child = NodeId, Literal = CheckedLiteral> {
     /// Probe-only variant that forces consumers to handle new operations.
     #[cfg(seam_probe)]
     __SeamProbe,
+}
+
+/// One checked expression node with its admitted operation, type and source
+/// location. Checker-only producer facts and source forms remain in the
+/// checker, keyed by this node's identity.
+///
+/// Its fields are private so downstream code can read checked nodes but only
+/// the checker can construct them through the `construct` feature.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Node {
+    kind: NodeKind<NodeId>,
+    value_type: ValueType,
+    location: ExpressionLocation,
+}
+
+impl Node {
+    pub(crate) fn new(
+        kind: NodeKind<NodeId>,
+        value_type: ValueType,
+        location: ExpressionLocation,
+    ) -> Self {
+        Self {
+            kind,
+            value_type,
+            location,
+        }
+    }
+
+    /// The checked operation and its child node identities.
+    pub fn kind(&self) -> &NodeKind {
+        &self.kind
+    }
+
+    /// The static value type admitted for this node.
+    pub fn value_type(&self) -> &ValueType {
+        &self.value_type
+    }
+
+    /// The authored expression location retained for this node.
+    pub fn location(&self) -> &ExpressionLocation {
+        &self.location
+    }
+}
+
+/// A checked expression arena whose root is the final node.
+///
+/// Nodes refer to children by arena index, so reading or cloning a deep body
+/// does not recurse through the expression tree. Only the checker constructs
+/// a body; callers can read it through [`CheckedNode`].
+#[derive(Clone, Debug)]
+pub struct CheckedBody {
+    nodes: Vec<Node>,
+}
+
+impl PartialEq for CheckedBody {
+    fn eq(&self, other: &Self) -> bool {
+        self.nodes == other.nodes
+    }
+}
+
+impl CheckedBody {
+    pub(crate) fn try_new(nodes: Vec<Node>) -> Option<Self> {
+        if nodes.is_empty() {
+            return None;
+        }
+        Some(Self { nodes })
+    }
+
+    /// The number of nodes stored in this body.
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    /// Whether this body has no nodes. Checked bodies always have a root.
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
+    /// The id of the body root, which is stored last.
+    pub fn root(&self) -> CheckedNode<'_> {
+        CheckedNode {
+            body: self,
+            id: NodeId(self.nodes.len() - 1),
+        }
+    }
+
+    /// The node named by `id`, if it belongs to this body.
+    pub fn node(&self, id: NodeId) -> Option<CheckedNode<'_>> {
+        self.nodes.get(id.0)?;
+        Some(CheckedNode { body: self, id })
+    }
+}
+
+/// A borrowed node qualified by the checked body that owns its id.
+#[derive(Clone, Copy, Debug)]
+pub struct CheckedNode<'a> {
+    body: &'a CheckedBody,
+    id: NodeId,
+}
+
+impl<'a> CheckedNode<'a> {
+    fn stored(&self) -> &'a Node {
+        &self.body.nodes[self.id.0]
+    }
+
+    /// The body's id of this node.
+    pub fn id(&self) -> NodeId {
+        self.id
+    }
+
+    /// The operation stored at this node.
+    pub fn kind(&self) -> &'a NodeKind {
+        self.stored().kind()
+    }
+
+    /// The node's admitted static value type.
+    pub fn value_type(&self) -> &'a ValueType {
+        self.stored().value_type()
+    }
+
+    /// The source location of this node.
+    pub fn location(&self) -> &'a ExpressionLocation {
+        self.stored().location()
+    }
+
+    /// Read this node with each child qualified by the same owning body.
+    pub fn read(&self) -> NodeRead<'a, CheckedNode<'a>> {
+        let node = self.stored();
+        NodeRead::from_stored(&node.kind, &node.value_type, &node.location, |id| {
+            CheckedNode {
+                body: self.body,
+                id: *id,
+            }
+        })
+    }
 }
 
 /// A borrowed node read from an admitted, owner-qualified source.

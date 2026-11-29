@@ -19,7 +19,7 @@ pub mod integer_division;
 pub mod key;
 pub mod node;
 
-pub use node::{NodeKind, NodeRead};
+pub use node::{CheckedBody, CheckedNode, Node, NodeKind, NodeRead};
 
 /// The only constructors of a checked term. Enabled by the checker alone.
 #[cfg(feature = "construct")]
@@ -28,8 +28,11 @@ pub mod construct {
 
     use filament_exact::DivisionProfile;
     use filament_exact::EffectiveId;
+    use filament_exact::ValueType;
+    use filament_semantic_value::location::ExpressionLocation;
 
     use crate::integer_division::AdmittedIntegerDivision;
+    use crate::node::{CheckedBody, Node, NodeId};
     use crate::NodeKind;
 
     /// A pending reference literal cannot have an empty identity.
@@ -66,5 +69,26 @@ pub mod construct {
     /// calls it (FR-400, "Checking authority" rule 3).
     pub fn admitted_integer_division(profile: DivisionProfile) -> AdmittedIntegerDivision {
         AdmittedIntegerDivision { profile }
+    }
+
+    /// Construct one checked node after the checker has admitted its operation
+    /// and static type.
+    pub fn node(
+        kind: NodeKind<NodeId>,
+        value_type: ValueType,
+        location: ExpressionLocation,
+    ) -> Node {
+        Node::new(kind, value_type, location)
+    }
+
+    /// Construct a checked body whose final node is its root. Returns `None`
+    /// for an empty node arena.
+    pub fn checked_body(nodes: Vec<Node>) -> Option<CheckedBody> {
+        CheckedBody::try_new(nodes)
+    }
+
+    /// Create the node id assigned to one position in a checked body.
+    pub fn node_id(index: usize) -> NodeId {
+        NodeId::from_index(index)
     }
 }

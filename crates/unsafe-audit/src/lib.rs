@@ -7,9 +7,9 @@ mod sources;
 use ix_trace_rs::implements;
 use std::path::Path;
 
-pub(crate) use inventory::{
-    audit_inventory, package_keys_match, parse_scan_report, parse_tree, TreeRow,
-};
+#[cfg(test)]
+use inventory::package_keys_match;
+pub(crate) use inventory::{audit_inventory, parse_scan_report, parse_tree};
 pub(crate) use sources::{audit_first_party, FirstPartyCrate, SourceTarget};
 
 /// A Cargo package identity as represented by the closure and scan reports.

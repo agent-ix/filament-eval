@@ -398,7 +398,6 @@ fn normalize_path_source(source: &str, _version: &str) -> String {
         .replace("%23", "#")
         .replace("%20", " ");
     let source = source.trim_start_matches("//");
-    let _ = version;
     source.split('#').next().unwrap_or(&source).to_owned()
 }
 

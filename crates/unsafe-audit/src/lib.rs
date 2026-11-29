@@ -494,7 +494,7 @@ mod tests {
     #[test]
     fn proc_macro_packages_are_outside_the_closure_and_unscanned_reports_fail() {
         let closure = [closure("filament-eval", true), closure("runtime", false)];
-        let scan = ScanReport {
+        let scan_report = ScanReport {
             packages: vec![
                 scan("filament-eval", false),
                 scan("runtime", false),
@@ -503,10 +503,10 @@ mod tests {
             ],
             ..ScanReport::default()
         };
-        assert!(audit_inventory(&closure, &scan, &BTreeMap::new(), "").is_empty());
+        assert!(audit_inventory(&closure, &scan_report, &BTreeMap::new(), "").is_empty());
         let stale = audit_inventory(
             &closure,
-            &scan,
+            &scan_report,
             &BTreeMap::new(),
             &inventory_entry("proc-macro"),
         );
@@ -548,9 +548,11 @@ mod tests {
                 .iter()
                 .any(|finding| finding.kind == "unscanned" && finding.package == "cargo-geiger")
         );
-        assert!(!audit_inventory(&closure, &scan, &BTreeMap::new(), "")
-            .iter()
-            .any(|finding| finding.package == "cargo-geiger"));
+        assert!(
+            !audit_inventory(&closure, &scan_report, &BTreeMap::new(), "")
+                .iter()
+                .any(|finding| finding.package == "cargo-geiger")
+        );
     }
 
     #[trace("TC-1130", "NFR-016-AC-8", "NFR-016-M-2")]

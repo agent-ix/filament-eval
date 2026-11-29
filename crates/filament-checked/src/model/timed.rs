@@ -14,7 +14,6 @@ use crate::node::CheckedBody;
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ClockId(usize);
 impl ClockId {
-    #[cfg(feature = "construct")]
     pub(crate) const fn new(index: usize) -> Self {
         Self(index)
     }

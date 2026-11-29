@@ -24,7 +24,7 @@ pub(crate) fn parse_scan_report(text: &str) -> Result<ScanReport, String> {
                 .ok_or_else(|| "cargo-geiger package has no id".to_owned())?;
             Ok(ScanPackage {
                 key: key_from_geiger_id(id)?,
-                has_unsafe: has_unsafe(entry.get("unsafety")),
+                has_unsafe: has_unsafe(entry.get("unsafety"))?,
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -116,15 +116,37 @@ fn source_from_json(value: &Value) -> Option<String> {
 }
 
 #[implements("NFR-016-AC-1", "NFR-016-AC-7")]
-fn has_unsafe(value: Option<&Value>) -> bool {
-    let Some(value) = value else { return false };
-    ["used", "unused"]
-        .into_iter()
-        .filter_map(|group| value.get(group).and_then(Value::as_object))
-        .flat_map(|categories| categories.values())
-        .filter_map(Value::as_object)
-        .filter_map(|counts| counts.get("unsafe_").and_then(Value::as_u64))
-        .any(|count| count > 0)
+fn has_unsafe(value: Option<&Value>) -> Result<bool, String> {
+    let value = value.ok_or_else(|| "cargo-geiger package has no unsafety metrics".to_owned())?;
+    let mut any_unsafe = false;
+    for group in ["used", "unused"] {
+        let counters = value
+            .get(group)
+            .and_then(Value::as_object)
+            .ok_or_else(|| format!("cargo-geiger unsafety metrics have no {group} counters"))?;
+        for category in ["functions", "exprs", "item_impls", "item_traits", "methods"] {
+            let counts = counters
+                .get(category)
+                .and_then(Value::as_object)
+                .ok_or_else(|| format!("cargo-geiger {group} metrics have no {category} counts"))?;
+            for count_kind in ["safe", "unsafe_"] {
+                let count = counts
+                    .get(count_kind)
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| {
+                        format!(
+                            "cargo-geiger {group} {category} metrics have no valid {count_kind} count"
+                        )
+                    })?;
+                any_unsafe |= count_kind == "unsafe_" && count > 0;
+            }
+        }
+    }
+    value
+        .get("forbids_unsafe")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| "cargo-geiger unsafety metrics have no forbids_unsafe flag".to_owned())?;
+    Ok(any_unsafe)
 }
 
 /// Parse Cargo's depth-prefixed tree output and retain each path to a package.

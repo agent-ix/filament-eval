@@ -139,8 +139,21 @@ mod tests {
                     }}
                 }},
                 "unsafety": {
-                    "used": {"functions": {"safe": 2, "unsafe_": 1}},
-                    "unused": {"exprs": {"safe": 0, "unsafe_": 0}}
+                    "used": {
+                        "functions": {"safe": 2, "unsafe_": 1},
+                        "exprs": {"safe": 0, "unsafe_": 0},
+                        "item_impls": {"safe": 0, "unsafe_": 0},
+                        "item_traits": {"safe": 0, "unsafe_": 0},
+                        "methods": {"safe": 0, "unsafe_": 0}
+                    },
+                    "unused": {
+                        "functions": {"safe": 0, "unsafe_": 0},
+                        "exprs": {"safe": 0, "unsafe_": 0},
+                        "item_impls": {"safe": 0, "unsafe_": 0},
+                        "item_traits": {"safe": 0, "unsafe_": 0},
+                        "methods": {"safe": 0, "unsafe_": 0}
+                    },
+                    "forbids_unsafe": false
                 }
             }],
             "packages_without_metrics": [],
@@ -155,6 +168,48 @@ mod tests {
         );
         assert!(parsed.packages_without_metrics.is_empty());
         assert!(parsed.used_but_not_scanned_files.is_empty());
+    }
+
+    #[trace("TC-1131", "NFR-016-AC-1", "NFR-016-AC-7", "NFR-016-M-2")]
+    #[test]
+    fn cargo_geiger_missing_or_incomplete_metrics_fail_closed() {
+        let valid_counts = r#"{
+            "functions": {"safe": 0, "unsafe_": 0},
+            "exprs": {"safe": 0, "unsafe_": 0},
+            "item_impls": {"safe": 0, "unsafe_": 0},
+            "item_traits": {"safe": 0, "unsafe_": 0},
+            "methods": {"safe": 0, "unsafe_": 0}
+        }"#;
+        let valid = format!(
+            r#"{{"packages":[{{"package":{{"id":{{"name":"pkg","version":"1.0.0","source":null}}}},"unsafety":{{"used":{valid_counts},"unused":{valid_counts},"forbids_unsafe":false}}}}],"packages_without_metrics":[],"used_but_not_scanned_files":[]}}"#
+        );
+        assert!(parse_scan_report(&valid).is_ok());
+
+        let missing_unsafety = r#"{
+            "packages": [{
+                "package": {"id": {"name": "pkg", "version": "1.0.0", "source": null}}
+            }],
+            "packages_without_metrics": [],
+            "used_but_not_scanned_files": []
+        }"#;
+        assert!(parse_scan_report(missing_unsafety).is_err());
+
+        let invalid_metrics = [
+            r#"null"#,
+            r#"{"used":{},"unused":{},"forbids_unsafe":false}"#,
+            r#"{"used":{"functions":{"safe":0}},"unused":{},"forbids_unsafe":false}"#,
+            r#"{"used":{"functions":{"safe":0,"unsafe_":0}},"unused":{},"forbids_unsafe":false}"#,
+            r#"{"used":{},"unused":{},"forbids_unsafe":"false"}"#,
+        ];
+        for metrics in invalid_metrics {
+            let report = format!(
+                r#"{{"packages":[{{"package":{{"id":{{"name":"pkg","version":"1.0.0","source":null}}}},"unsafety":{metrics}}}],"packages_without_metrics":[],"used_but_not_scanned_files":[]}}"#
+            );
+            assert!(
+                parse_scan_report(&report).is_err(),
+                "incomplete metrics accepted: {metrics}"
+            );
+        }
     }
 
     fn closure(name: &str, first_party: bool) -> ClosurePackage {

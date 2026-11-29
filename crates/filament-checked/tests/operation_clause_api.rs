@@ -28,7 +28,11 @@ fn frame_readers(frame: &CheckedOperationFrame) -> (&ClauseOperation, NodeKey, N
 #[trace("FR-400-AC-5")]
 #[test]
 fn operation_clause_records_are_readable_from_checked_provider() {
-    let _ = clause_operation_readers as fn(&ClauseOperation) -> _;
-    let _ = selection_readers as fn(&OperationSelection) -> _;
-    let _ = frame_readers as fn(&CheckedOperationFrame) -> _;
+    let _clause_operation_readers: fn(&ClauseOperation) -> (&EffectiveId, &OperationDeclaration) =
+        clause_operation_readers;
+    let _selection_readers: fn(&OperationSelection) -> (&DeclarationKey, &Identifier) =
+        selection_readers;
+    let _frame_readers: fn(
+        &CheckedOperationFrame,
+    ) -> (&ClauseOperation, NodeKey, NodeKey, &Origin) = frame_readers;
 }

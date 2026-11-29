@@ -3,5 +3,6 @@
 
 pub mod capability;
 pub mod domain_package;
+pub mod dispatch;
 pub mod operation;
 pub mod type_invariant;

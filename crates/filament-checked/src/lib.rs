@@ -30,7 +30,6 @@ pub mod construct {
     use filament_exact::{DivisionProfile, EffectiveId, Identifier, NodeKey, Origin, ValueType};
     use filament_semantic_value::location::ExpressionLocation;
 
-    use crate::NodeKind;
     use crate::integer_division::AdmittedIntegerDivision;
     use crate::key::DeclarationKey;
     use crate::model::dispatch::{DispatchCandidate, DispatchTable};
@@ -100,6 +99,7 @@ pub mod construct {
     };
     use crate::node::AuthoredBound;
     use crate::node::{CheckedBody, Node, NodeId};
+    use crate::NodeKind;
     use filament_semantic_value::temporal::StateClauseKind;
 
     /// Construct one source-free dispatch candidate.

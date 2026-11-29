@@ -1,2 +1,67 @@
 # Third-party unsafe crates used by the locked filament-eval closure.
 # Each entry records the crate's unsafe-code purpose and why the evaluator accepts it.
+
+[[crate]]
+name = "allocator-api2"
+purpose = "Provides allocator-aware container and pointer primitives used by filament-exact."
+acceptance = "Unsafe allocation details stay inside the dependency; the evaluator uses its safe APIs through filament-exact."
+
+[[crate]]
+name = "arrayvec"
+purpose = "Provides fixed-capacity vectors and strings used by the evaluator dependency stack."
+acceptance = "Its unsafe storage management is encapsulated behind the safe collection API consumed by filament-exact."
+
+[[crate]]
+name = "block-buffer"
+purpose = "Buffers fixed-size input blocks for digest implementations used by quire-canonical."
+acceptance = "The evaluator relies on the digest interface, while block storage and alignment remain internal to the dependency."
+
+[[crate]]
+name = "generic-array"
+purpose = "Provides type-level fixed-size arrays used by digest and cryptographic dependencies."
+acceptance = "The evaluator consumes these values through safe digest APIs; unsafe representation details remain inside the dependency."
+
+[[crate]]
+name = "num-bigint"
+purpose = "Implements arbitrary-precision integer arithmetic used by filament-exact."
+acceptance = "Exact numeric operations use the crate's safe integer API, with unsafe implementation details confined to the dependency."
+
+[[crate]]
+name = "once_cell"
+purpose = "Provides one-time lazy initialization used by filament-exact."
+acceptance = "The evaluator accesses initialized values through safe APIs, with synchronization and initialization details contained in the dependency."
+
+[[crate]]
+name = "ryu-js"
+purpose = "Formats floating-point values using JavaScript-compatible decimal output for quire-canonical."
+acceptance = "The evaluator uses its safe formatting interface; any unsafe conversion details are internal to the formatter."
+
+[[crate]]
+name = "serde"
+purpose = "Provides serialization and deserialization traits used by quire-canonical."
+acceptance = "The evaluator uses safe serialization interfaces and derives; unsafe behavior is confined to downstream implementations."
+
+[[crate]]
+name = "serde_core"
+purpose = "Provides core serialization traits and data model types used by serde."
+acceptance = "The evaluator accesses these through serde's safe public interfaces, keeping unsafe internals outside first-party code."
+
+[[crate]]
+name = "sha2"
+purpose = "Computes SHA-2 digests used by quire-canonical."
+acceptance = "The evaluator calls safe digest APIs; unsafe implementation details stay inside the audited cryptographic dependency."
+
+[[crate]]
+name = "spin"
+purpose = "Provides no_std synchronization primitives used by filament-exact."
+acceptance = "The evaluator uses the safe synchronization interfaces, with atomic and memory-ordering internals contained in the dependency."
+
+[[crate]]
+name = "triomphe"
+purpose = "Provides reference-counted shared ownership used by filament-exact."
+acceptance = "The evaluator uses the safe ownership API; pointer and reference-count operations remain internal to the dependency."
+
+[[crate]]
+name = "unicode-normalization"
+purpose = "Normalizes Unicode text for canonical string handling in filament-exact."
+acceptance = "The evaluator consumes normalized text through safe iterators and APIs, with unsafe details confined to the dependency."

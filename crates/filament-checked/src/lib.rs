@@ -30,6 +30,7 @@ pub mod construct {
     use filament_exact::{DivisionProfile, EffectiveId, Identifier, NodeKey, Origin, ValueType};
     use filament_semantic_value::location::ExpressionLocation;
 
+    use crate::NodeKind;
     use crate::integer_division::AdmittedIntegerDivision;
     use crate::key::DeclarationKey;
     use crate::model::domain_package::OperationEffect;
@@ -38,12 +39,12 @@ pub mod construct {
         CheckedOperationFrame, ClauseOperation, OperationDeclaration, OperationSelection,
         OperationTable,
     };
+    use crate::model::temporal::{CheckedFormula, FormulaNode, FormulaNodeId};
     use crate::model::type_invariant::{CheckedTypeInvariant, TypeSlot};
     use crate::model::type_node::{
         CheckedTypeNode, CompositeForm, ScalarShape, SumVariant, SumVariants,
     };
     use crate::node::{CheckedBody, Node, NodeId};
-    use crate::NodeKind;
 
     /// A pending reference literal cannot have an empty identity.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -174,6 +175,11 @@ pub mod construct {
         records: Vec<(filament_semantic_value::provenance::OccurrenceKey, Location)>,
     ) -> OccurrenceMap<Location> {
         OccurrenceMap::new(records)
+    }
+
+    /// Construct a checked temporal formula after the checker admits its arena.
+    pub fn checked_formula(nodes: Vec<FormulaNode>, root: FormulaNodeId) -> CheckedFormula {
+        CheckedFormula::new(nodes, root)
     }
 
     /// Construct one checked type invariant.

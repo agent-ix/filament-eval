@@ -5,7 +5,7 @@ use super::operation::ClauseOperation;
 use crate::node::CheckedBody;
 use alloc::string::String;
 use alloc::vec::Vec;
-use filament_exact::{EffectiveId, NodeKey};
+use filament_exact::{EffectiveId, NodeKey, ValueType};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 
 /// Identity of one control node in a checked protocol tree.
@@ -84,6 +84,90 @@ pub enum ControlStep {
     Fence,
     Finish,
     CompensationTemplate,
+}
+
+/// Evaluator-readable ordering premise for a protocol channel.
+#[derive(Clone, Debug, PartialEq)]
+#[allow(missing_docs)]
+pub enum CheckedOrdering {
+    /// Messages have no declared ordering guarantee.
+    Unordered,
+    /// FIFO ordering by a checked key expression.
+    Fifo {
+        binder: String,
+        value_type: ValueType,
+        key: CheckedBody,
+        slots: usize,
+    },
+}
+
+/// One source-free checked protocol channel.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckedChannel {
+    name: String,
+    from: String,
+    to: String,
+    carries: ValueType,
+    ordering: CheckedOrdering,
+    delivery: filament_semantic_value::protocol::ChannelDelivery,
+    capacity: filament_semantic_value::protocol::ChannelCapacity,
+    overflow: filament_semantic_value::protocol::ChannelOverflow,
+}
+impl CheckedChannel {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        name: String,
+        from: String,
+        to: String,
+        carries: ValueType,
+        ordering: CheckedOrdering,
+        delivery: filament_semantic_value::protocol::ChannelDelivery,
+        capacity: filament_semantic_value::protocol::ChannelCapacity,
+        overflow: filament_semantic_value::protocol::ChannelOverflow,
+    ) -> Self {
+        Self {
+            name,
+            from,
+            to,
+            carries,
+            ordering,
+            delivery,
+            capacity,
+            overflow,
+        }
+    }
+    /// Channel name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    /// Sender role name.
+    pub fn from(&self) -> &str {
+        &self.from
+    }
+    /// Receiver role name.
+    pub fn to(&self) -> &str {
+        &self.to
+    }
+    /// Payload type.
+    pub fn carries(&self) -> &ValueType {
+        &self.carries
+    }
+    /// Ordering premise.
+    pub fn ordering(&self) -> &CheckedOrdering {
+        &self.ordering
+    }
+    /// Delivery premise.
+    pub const fn delivery(&self) -> filament_semantic_value::protocol::ChannelDelivery {
+        self.delivery
+    }
+    /// Capacity premise.
+    pub fn capacity(&self) -> &filament_semantic_value::protocol::ChannelCapacity {
+        &self.capacity
+    }
+    /// Overflow premise.
+    pub const fn overflow(&self) -> filament_semantic_value::protocol::ChannelOverflow {
+        self.overflow
+    }
 }
 
 /// Checked loop invariant and ranking variant.
@@ -384,6 +468,130 @@ impl CheckedControlTree {
     /// Find a control by stable arena identity.
     pub fn control(&self, id: ProtocolNodeId) -> Option<&CheckedControl> {
         self.controls.iter().find(|control| control.node == id)
+    }
+}
+
+/// A checked role and the model type it acts on.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CheckedRole {
+    name: String,
+    context: Option<EffectiveId>,
+    model_member: Option<crate::key::DeclarationKey>,
+    model_selection: Option<String>,
+    replicated: bool,
+    observe_only: bool,
+}
+impl CheckedRole {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        name: String,
+        context: Option<EffectiveId>,
+        model_member: Option<crate::key::DeclarationKey>,
+        model_selection: Option<String>,
+        replicated: bool,
+        observe_only: bool,
+    ) -> Self {
+        Self {
+            name,
+            context,
+            model_member,
+            model_selection,
+            replicated,
+            observe_only,
+        }
+    }
+    /// Role name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    /// Bound object context when present.
+    pub fn context(&self) -> Option<&EffectiveId> {
+        self.context.as_ref()
+    }
+    /// Bound model declaration member when present.
+    pub fn model_member(&self) -> Option<&crate::key::DeclarationKey> {
+        self.model_member.as_ref()
+    }
+    /// Bound model selection when present.
+    pub fn model_selection(&self) -> Option<&str> {
+        self.model_selection.as_deref()
+    }
+    /// Whether this role is replicated.
+    pub const fn replicated(&self) -> bool {
+        self.replicated
+    }
+    /// Whether this role begins an observe-only boundary.
+    pub const fn observe_only(&self) -> bool {
+        self.observe_only
+    }
+}
+
+/// The evaluator-readable source-free contents of one checked protocol.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckedProtocol {
+    name: String,
+    resolved_anchors: Vec<ProtocolNodeId>,
+    attempts: Vec<CheckedAttempt>,
+    recommendations: Vec<CheckedRecommendation>,
+    channels: Vec<CheckedChannel>,
+    controls: CheckedControlTree,
+    edges: Vec<CausalEdge>,
+    roles: Vec<CheckedRole>,
+}
+impl CheckedProtocol {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        name: String,
+        resolved_anchors: Vec<ProtocolNodeId>,
+        attempts: Vec<CheckedAttempt>,
+        recommendations: Vec<CheckedRecommendation>,
+        channels: Vec<CheckedChannel>,
+        controls: CheckedControlTree,
+        edges: Vec<CausalEdge>,
+        roles: Vec<CheckedRole>,
+    ) -> Self {
+        Self {
+            name,
+            resolved_anchors,
+            attempts,
+            recommendations,
+            channels,
+            controls,
+            edges,
+            roles,
+        }
+    }
+    /// Protocol name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    /// Resolved scoped anchors in declaration order.
+    pub fn resolved_anchors(&self) -> &[ProtocolNodeId] {
+        &self.resolved_anchors
+    }
+    /// Checked attempts.
+    pub fn attempts(&self) -> &[CheckedAttempt] {
+        &self.attempts
+    }
+    /// Checked recommendations.
+    pub fn recommendations(&self) -> &[CheckedRecommendation] {
+        &self.recommendations
+    }
+    /// Checked channels in declaration order.
+    pub fn channels(&self) -> &[CheckedChannel] {
+        &self.channels
+    }
+    /// Run control tree.
+    pub fn controls(&self) -> &CheckedControlTree {
+        &self.controls
+    }
+    /// Compiled causal edges.
+    pub fn edges(&self) -> &[CausalEdge] {
+        &self.edges
+    }
+    /// Checked roles in declaration order.
+    pub fn roles(&self) -> &[CheckedRole] {
+        &self.roles
     }
 }
 

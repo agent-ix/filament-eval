@@ -30,7 +30,6 @@ pub mod construct {
     use filament_exact::{DivisionProfile, EffectiveId, Identifier, NodeKey, Origin, ValueType};
     use filament_semantic_value::location::ExpressionLocation;
 
-    use crate::NodeKind;
     use crate::integer_division::AdmittedIntegerDivision;
     use crate::key::DeclarationKey;
     use crate::model::domain_package::OperationEffect;
@@ -48,9 +47,9 @@ pub mod construct {
     use crate::model::operation_clause::CheckedOperationClause;
     use crate::model::population::{CheckedPopulationBound, PopulationDomain};
     use crate::model::protocol::{
-        CausalEdge, CheckedAttempt, CheckedControl, CheckedControlTree, CheckedLoopProof,
-        CheckedProtocolFairness, CheckedProtocolTarget, CheckedRecommendation, ControlKind,
-        EdgeKind, Port, PortRef, ProtocolNodeId,
+        CausalEdge, CheckedAttempt, CheckedChannel, CheckedControl, CheckedControlTree,
+        CheckedLoopProof, CheckedProtocol, CheckedProtocolFairness, CheckedProtocolTarget,
+        CheckedRecommendation, CheckedRole, ControlKind, EdgeKind, Port, PortRef, ProtocolNodeId,
     };
     use crate::model::state_clause::CheckedStateClause;
     use crate::model::state_graph::{
@@ -73,6 +72,7 @@ pub mod construct {
     };
     use crate::node::AuthoredBound;
     use crate::node::{CheckedBody, Node, NodeId};
+    use crate::NodeKind;
     use filament_semantic_value::temporal::StateClauseKind;
 
     /// Construct an evaluator-facing checked operation clause.
@@ -202,6 +202,64 @@ pub mod construct {
         observe_only: bool,
     ) -> CheckedControl {
         CheckedControl::new(node, kind, name, path, children, observe_only)
+    }
+
+    /// Construct a checked protocol channel.
+    pub fn checked_channel(
+        name: alloc::string::String,
+        from: alloc::string::String,
+        to: alloc::string::String,
+        carries: ValueType,
+        ordering: crate::model::protocol::CheckedOrdering,
+        delivery: filament_semantic_value::protocol::ChannelDelivery,
+        capacity: filament_semantic_value::protocol::ChannelCapacity,
+        overflow: filament_semantic_value::protocol::ChannelOverflow,
+    ) -> CheckedChannel {
+        CheckedChannel::new(
+            name, from, to, carries, ordering, delivery, capacity, overflow,
+        )
+    }
+
+    /// Construct a checked protocol role.
+    pub fn checked_role(
+        name: alloc::string::String,
+        context: Option<EffectiveId>,
+        model_member: Option<DeclarationKey>,
+        model_selection: Option<alloc::string::String>,
+        replicated: bool,
+        observe_only: bool,
+    ) -> CheckedRole {
+        CheckedRole::new(
+            name,
+            context,
+            model_member,
+            model_selection,
+            replicated,
+            observe_only,
+        )
+    }
+
+    /// Construct an evaluator-readable checked protocol.
+    pub fn checked_protocol(
+        name: alloc::string::String,
+        resolved_anchors: alloc::vec::Vec<ProtocolNodeId>,
+        attempts: alloc::vec::Vec<CheckedAttempt>,
+        recommendations: alloc::vec::Vec<CheckedRecommendation>,
+        channels: alloc::vec::Vec<CheckedChannel>,
+        controls: CheckedControlTree,
+        edges: alloc::vec::Vec<CausalEdge>,
+        roles: alloc::vec::Vec<CheckedRole>,
+    ) -> CheckedProtocol {
+        CheckedProtocol::new(
+            name,
+            resolved_anchors,
+            attempts,
+            recommendations,
+            channels,
+            controls,
+            edges,
+            roles,
+        )
     }
 
     /// Construct the evaluator-readable protocol control tree.

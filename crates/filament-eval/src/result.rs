@@ -321,8 +321,7 @@ mod tests {
     }
 
     /// Trace: FR-005-AC-1, FR-005-AC-2.
-    #[trace("FR-005-AC-1")]
-    #[trace("FR-005-AC-2")]
+    #[trace("FR-005-AC-1", "FR-005-AC-2")]
     #[test]
     fn package_admission_retains_locus_and_diagnostic() {
         let diagnostic = diagnostic();
@@ -345,8 +344,7 @@ mod tests {
     }
 
     /// Trace: FR-005-AC-1, FR-005-AC-2.
-    #[trace("FR-005-AC-1")]
-    #[trace("FR-005-AC-2")]
+    #[trace("FR-005-AC-1", "FR-005-AC-2")]
     #[test]
     fn existing_call_admission_loci_keep_their_payloads() {
         let key = NodeKey::new("test", vec![PathSegment::Text(String::from("node"))], 1)

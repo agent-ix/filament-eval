@@ -7,6 +7,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use filament_exact::{EffectiveId, NodeKey, ValueType};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
+use filament_semantic_value::protocol::AccessOrdering;
 
 /// Identity of one control node in a checked protocol tree.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -537,6 +538,11 @@ pub struct CheckedProtocol {
     controls: CheckedControlTree,
     edges: Vec<CausalEdge>,
     roles: Vec<CheckedRole>,
+    parallels: Vec<CheckedParallel>,
+    awaits: Vec<CheckedAwait>,
+    memory: CheckedMemory,
+    terminal: CheckedTerminalMember,
+    scheduling: CheckedScheduling,
 }
 impl CheckedProtocol {
     #[cfg(feature = "construct")]
@@ -549,6 +555,11 @@ impl CheckedProtocol {
         controls: CheckedControlTree,
         edges: Vec<CausalEdge>,
         roles: Vec<CheckedRole>,
+        parallels: Vec<CheckedParallel>,
+        awaits: Vec<CheckedAwait>,
+        memory: CheckedMemory,
+        terminal: CheckedTerminalMember,
+        scheduling: CheckedScheduling,
     ) -> Self {
         Self {
             name,
@@ -559,6 +570,11 @@ impl CheckedProtocol {
             controls,
             edges,
             roles,
+            parallels,
+            awaits,
+            memory,
+            terminal,
+            scheduling,
         }
     }
     /// Protocol name.
@@ -592,6 +608,250 @@ impl CheckedProtocol {
     /// Checked roles in declaration order.
     pub fn roles(&self) -> &[CheckedRole] {
         &self.roles
+    }
+    /// Parallel joins in declaration order.
+    pub fn parallels(&self) -> &[CheckedParallel] {
+        &self.parallels
+    }
+    /// Checked awaits in declaration order.
+    pub fn awaits(&self) -> &[CheckedAwait] {
+        &self.awaits
+    }
+    /// Protocol memory premises.
+    pub fn memory(&self) -> &CheckedMemory {
+        &self.memory
+    }
+    /// Terminal-state premise.
+    pub fn terminal(&self) -> &CheckedTerminalMember {
+        &self.terminal
+    }
+    /// Scheduling premise.
+    pub const fn scheduling(&self) -> CheckedScheduling {
+        self.scheduling
+    }
+}
+
+/// A checked join and its outstanding-branch rule.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CheckedParallel {
+    node: ProtocolNodeId,
+    policy: CheckedJoinPolicy,
+    joined: Vec<String>,
+    outstanding: Option<CheckedOutstanding>,
+}
+impl CheckedParallel {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        node: ProtocolNodeId,
+        policy: CheckedJoinPolicy,
+        joined: Vec<String>,
+        outstanding: Option<CheckedOutstanding>,
+    ) -> Self {
+        Self {
+            node,
+            policy,
+            joined,
+            outstanding,
+        }
+    }
+    /// Parallel control identity.
+    pub const fn node(&self) -> ProtocolNodeId {
+        self.node
+    }
+    /// Join policy.
+    pub fn policy(&self) -> &CheckedJoinPolicy {
+        &self.policy
+    }
+    /// Branch labels awaited in source order.
+    pub fn joined(&self) -> &[String] {
+        &self.joined
+    }
+    /// Outstanding-branch rule when specified.
+    pub const fn outstanding(&self) -> Option<CheckedOutstanding> {
+        self.outstanding
+    }
+}
+
+/// Closed activation-relative await window.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CheckedDeadline {
+    lower: u64,
+    upper: u64,
+}
+impl CheckedDeadline {
+    #[cfg(feature = "construct")]
+    pub(crate) const fn new(lower: u64, upper: u64) -> Self {
+        Self { lower, upper }
+    }
+    /// Lower bound.
+    pub const fn lower(self) -> u64 {
+        self.lower
+    }
+    /// Upper bound.
+    pub const fn upper(self) -> u64 {
+        self.upper
+    }
+}
+
+/// One checked await control.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CheckedAwait {
+    node: ProtocolNodeId,
+    name: String,
+    clock: String,
+    within: CheckedDeadline,
+    profile: Option<super::temporal::TemporalProfile>,
+}
+impl CheckedAwait {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        node: ProtocolNodeId,
+        name: String,
+        clock: String,
+        within: CheckedDeadline,
+        profile: Option<super::temporal::TemporalProfile>,
+    ) -> Self {
+        Self {
+            node,
+            name,
+            clock,
+            within,
+            profile,
+        }
+    }
+    /// Await control identity.
+    pub const fn node(&self) -> ProtocolNodeId {
+        self.node
+    }
+    /// Await control name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    /// Clock role name.
+    pub fn clock(&self) -> &str {
+        &self.clock
+    }
+    /// Closed time window.
+    pub const fn within(&self) -> CheckedDeadline {
+        self.within
+    }
+    /// Temporal profile used for its clock.
+    pub const fn profile(&self) -> Option<super::temporal::TemporalProfile> {
+        self.profile
+    }
+}
+
+/// The protocol's intended terminal-state predicate.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[allow(missing_docs)]
+pub enum CheckedTerminalMember {
+    #[default]
+    None,
+    When {
+        predicate: CheckedBody,
+        slot_names: Vec<String>,
+    },
+    Any,
+}
+
+/// Protocol scheduler premise.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[allow(missing_docs)]
+pub enum CheckedScheduling {
+    #[default]
+    Fair,
+    Adversarial,
+}
+
+/// Access class for an attempt in a parallel region.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[allow(missing_docs)]
+pub enum AccessClass {
+    Load,
+    Store,
+    Rmw,
+    Local,
+}
+
+/// Checked attempt access and memory ordering.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CheckedAccess {
+    node: ProtocolNodeId,
+    class: Option<AccessClass>,
+    ordering: Option<AccessOrdering>,
+}
+impl CheckedAccess {
+    #[cfg(feature = "construct")]
+    pub(crate) const fn new(
+        node: ProtocolNodeId,
+        class: Option<AccessClass>,
+        ordering: Option<AccessOrdering>,
+    ) -> Self {
+        Self {
+            node,
+            class,
+            ordering,
+        }
+    }
+    /// Attempt control identity.
+    pub const fn node(self) -> ProtocolNodeId {
+        self.node
+    }
+    /// Access class when statically known.
+    pub const fn class(self) -> Option<AccessClass> {
+        self.class
+    }
+    /// Memory ordering when specified.
+    pub const fn ordering(self) -> Option<AccessOrdering> {
+        self.ordering
+    }
+}
+
+/// A parallel's source memory-model premise.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CheckedParallelMemory {
+    node: ProtocolNodeId,
+    memory: filament_semantic_value::memory::MemoryModelName,
+}
+impl CheckedParallelMemory {
+    #[cfg(feature = "construct")]
+    pub(crate) const fn new(
+        node: ProtocolNodeId,
+        memory: filament_semantic_value::memory::MemoryModelName,
+    ) -> Self {
+        Self { node, memory }
+    }
+    /// Parallel control identity.
+    pub const fn node(self) -> ProtocolNodeId {
+        self.node
+    }
+    /// Declared memory model.
+    pub const fn memory(self) -> filament_semantic_value::memory::MemoryModelName {
+        self.memory
+    }
+}
+
+/// The memory-related premises of a checked protocol.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CheckedMemory {
+    parallels: Vec<CheckedParallelMemory>,
+    accesses: Vec<CheckedAccess>,
+}
+impl CheckedMemory {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(parallels: Vec<CheckedParallelMemory>, accesses: Vec<CheckedAccess>) -> Self {
+        Self {
+            parallels,
+            accesses,
+        }
+    }
+    /// Parallel memory premises.
+    pub fn parallels(&self) -> &[CheckedParallelMemory] {
+        &self.parallels
+    }
+    /// Attempt access premises.
+    pub fn accesses(&self) -> &[CheckedAccess] {
+        &self.accesses
     }
 }
 

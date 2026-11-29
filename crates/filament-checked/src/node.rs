@@ -1571,8 +1571,7 @@ mod tests {
     use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
     use ix_trace_rs::trace;
 
-    #[trace("FR-001-AC-1")]
-    #[trace("FR-001-AC-6")]
+    #[trace("FR-001-AC-1", "FR-001-AC-6")]
     #[test]
     fn float32_fma_read_retains_rounding_and_three_operand_order() {
         let operation = NodeKind::IeeeFloat32Fma(
@@ -1594,8 +1593,7 @@ mod tests {
         assert_eq!((first, second, third), (11, 12, 13));
     }
 
-    #[trace("FR-001-AC-2")]
-    #[trace("FR-001-AC-6")]
+    #[trace("FR-001-AC-2", "FR-001-AC-6")]
     #[test]
     fn float64_fma_read_has_distinct_identity_and_operand_order() {
         let operation = NodeKind::IeeeFloat64Fma(
@@ -1617,9 +1615,7 @@ mod tests {
         assert_eq!((first, second, third), (14, 15, 16));
     }
 
-    #[trace("FR-001-AC-3")]
-    #[trace("FR-001-AC-5")]
-    #[trace("FR-001-AC-6")]
+    #[trace("FR-001-AC-3", "FR-001-AC-5", "FR-001-AC-6")]
     #[test]
     fn total_order_read_retains_float_domain_without_ordinary_order() {
         let operation = NodeKind::IeeeTotalOrder(OrderedKind::Float, NodeId(7), NodeId(8));
@@ -1633,8 +1629,7 @@ mod tests {
         assert_eq!((left, right), (17, 18));
     }
 
-    #[trace("FR-001-AC-4")]
-    #[trace("FR-001-AC-6")]
+    #[trace("FR-001-AC-4", "FR-001-AC-6")]
     #[test]
     fn bit_identity_read_retains_distinct_identity_and_operand_order() {
         let operation = NodeKind::IeeeBitIdentical(NodeId(9), NodeId(10));
@@ -1647,8 +1642,7 @@ mod tests {
         assert_eq!((left, right), (19, 20));
     }
 
-    #[trace("FR-002-AC-1")]
-    #[trace("FR-002-AC-2")]
+    #[trace("FR-002-AC-1", "FR-002-AC-2")]
     #[test]
     fn connective_read_retains_operator_and_operand_order() {
         let value_type = ValueType::Boolean;

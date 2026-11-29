@@ -154,6 +154,50 @@ pub enum StepRead {
     Stutter,
 }
 
+/// One checked conjunct of the source `match` expression, with syntax and spans removed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckedStepPredicate {
+    variables: Vec<String>,
+    reads: Vec<StepRead>,
+    slots: Vec<StepRead>,
+    condition: crate::node::CheckedBody,
+    condition_slots: usize,
+}
+impl CheckedStepPredicate {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        variables: Vec<String>,
+        reads: Vec<StepRead>,
+        slots: Vec<StepRead>,
+        condition: crate::node::CheckedBody,
+        condition_slots: usize,
+    ) -> Self {
+        Self {
+            variables,
+            reads,
+            slots,
+            condition,
+            condition_slots,
+        }
+    }
+    /// Trace variables read by this conjunct.
+    pub fn variables(&self) -> &[String] {
+        &self.variables
+    }
+    /// Typed step-label reads in source order.
+    pub fn reads(&self) -> &[StepRead] {
+        &self.reads
+    }
+    /// Distinct step reads used as condition slots.
+    pub fn slots(&self) -> &[StepRead] {
+        &self.slots
+    }
+    /// Checked Boolean condition.
+    pub fn condition(&self) -> (&crate::node::CheckedBody, usize) {
+        (&self.condition, self.condition_slots)
+    }
+}
+
 /// A permutation generator for interchangeable universal traces.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CopyGenerator {
@@ -248,6 +292,8 @@ pub struct CheckedHyperClause {
     formula: super::temporal::CheckedFormula,
     form: Option<HyperForm>,
     copy_group: CopyGroup,
+    mu_universal: Vec<CheckedStepPredicate>,
+    mu_existential: Vec<CheckedStepPredicate>,
     claim: TemporalClaim,
 }
 
@@ -263,6 +309,8 @@ impl CheckedHyperClause {
         formula: super::temporal::CheckedFormula,
         form: Option<HyperForm>,
         copy_group: CopyGroup,
+        mu_universal: Vec<CheckedStepPredicate>,
+        mu_existential: Vec<CheckedStepPredicate>,
         claim: TemporalClaim,
     ) -> Self {
         Self {
@@ -274,6 +322,8 @@ impl CheckedHyperClause {
             formula,
             form,
             copy_group,
+            mu_universal,
+            mu_existential,
             claim,
         }
     }
@@ -308,6 +358,14 @@ impl CheckedHyperClause {
     /// Symmetry information for model checking.
     pub fn copy_group(&self) -> &CopyGroup {
         &self.copy_group
+    }
+    /// Conjuncts that read universal variables only.
+    pub fn mu_universal(&self) -> &[CheckedStepPredicate] {
+        &self.mu_universal
+    }
+    /// Conjuncts that read an existential variable.
+    pub fn mu_existential(&self) -> &[CheckedStepPredicate] {
+        &self.mu_existential
     }
     /// Admitted claim metadata.
     pub fn claim(&self) -> &TemporalClaim {

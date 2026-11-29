@@ -28,8 +28,8 @@ fn untranslatable(construct: UntranslatableConstruct) -> UnsupportedEntry {
     }
 }
 
-#[test]
 #[trace("FR-007-AC-2")]
+#[test]
 fn unsupported_entry_arms_are_public_catalogued_failures() {
     let expression = untranslatable(UntranslatableConstruct::ExpressionForm(String::from("let")));
     let not_supplied = not_supplied();
@@ -83,8 +83,8 @@ fn not_supplied() -> UnsupportedEntry {
 }
 
 /// Provenance: QSL-3128 (FR-294, FR-560).
-#[test]
 #[trace("FR-007-AC-2")]
+#[test]
 fn an_environment_refusal_is_a_named_unsupported_cause_without_expression_location() {
     let entry = UnsupportedEntry {
         backend: ExecutionBackendChoice::Jit,

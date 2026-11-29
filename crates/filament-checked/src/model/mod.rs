@@ -10,6 +10,7 @@ pub mod observation;
 pub mod occurrence;
 pub mod operation;
 pub mod operation_clause;
+pub mod plan;
 pub mod population;
 pub mod probabilistic;
 pub mod protocol;

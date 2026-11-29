@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Span-free timing and scheduling values read by the evaluator (FR-400).
 
-use super::operation::OperationKey;
+use crate::key::DeclarationKey;
 use alloc::string::String;
 use alloc::vec::Vec;
 use filament_exact::{NodeKey, Rational};
@@ -240,12 +240,61 @@ impl CheckedScheduleClaim {
     }
 }
 
+/// A probabilistic operation resolved against a model package.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProbabilisticOperation {
+    model: String,
+    key: DeclarationKey,
+    declaring: filament_exact::EffectiveId,
+    declaring_key: Option<DeclarationKey>,
+    name: String,
+}
+impl ProbabilisticOperation {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        model: String,
+        key: DeclarationKey,
+        declaring: filament_exact::EffectiveId,
+        declaring_key: Option<DeclarationKey>,
+        name: String,
+    ) -> Self {
+        Self {
+            model,
+            key,
+            declaring,
+            declaring_key,
+            name,
+        }
+    }
+    /// Model alias.
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+    /// Operation declaration key.
+    pub fn key(&self) -> &DeclarationKey {
+        &self.key
+    }
+    /// Declaring object type.
+    pub fn declaring(&self) -> &filament_exact::EffectiveId {
+        &self.declaring
+    }
+    /// Declaring model member key when present.
+    pub fn declaring_key(&self) -> Option<&DeclarationKey> {
+        self.declaring_key.as_ref()
+    }
+    /// Operation name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+}
+
 /// A named per-operation workload weight set.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Workload {
     name: String,
     model: String,
-    operations: Vec<(OperationKey, Rational)>,
+    model_key: Option<DeclarationKey>,
+    operations: Vec<(ProbabilisticOperation, Rational)>,
 }
 
 impl Workload {
@@ -253,11 +302,13 @@ impl Workload {
     pub(crate) fn new(
         name: String,
         model: String,
-        operations: Vec<(OperationKey, Rational)>,
+        model_key: Option<DeclarationKey>,
+        operations: Vec<(ProbabilisticOperation, Rational)>,
     ) -> Self {
         Self {
             name,
             model,
+            model_key,
             operations,
         }
     }
@@ -269,8 +320,12 @@ impl Workload {
     pub fn model(&self) -> &str {
         &self.model
     }
+    /// Model node identity when the alias has a package node.
+    pub fn model_key(&self) -> Option<&DeclarationKey> {
+        self.model_key.as_ref()
+    }
     /// Operation weights in declaration order.
-    pub fn operations(&self) -> &[(OperationKey, Rational)] {
+    pub fn operations(&self) -> &[(ProbabilisticOperation, Rational)] {
         &self.operations
     }
 }

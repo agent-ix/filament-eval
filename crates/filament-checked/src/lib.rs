@@ -35,8 +35,9 @@ pub mod construct {
     use crate::model::domain_package::OperationEffect;
     use crate::model::expression::CheckedExpression;
     use crate::model::hyper::{
-        ArgumentRead, CheckedHyperClause, CheckedModelRelation, CheckedQuantifier, CopyGenerator,
-        CopyGroup, HyperForm, ObjectParameter, QuantifierKind, RelationExecution,
+        ArgumentRead, CheckedHyperClause, CheckedModelRelation, CheckedQuantifier,
+        CheckedStepPredicate, CopyGenerator, CopyGroup, HyperForm, ObjectParameter, QuantifierKind,
+        RelationExecution, StepRead,
     };
     use crate::model::observation::{Observation, Observations};
     use crate::model::occurrence::OccurrenceMap;
@@ -45,15 +46,19 @@ pub mod construct {
         OperationTable,
     };
     use crate::model::operation_clause::CheckedOperationClause;
+    use crate::model::plan::{CheckedPlan, PlanOperation, PlanPopulation, PlanShape};
     use crate::model::population::{CheckedPopulationBound, PopulationDomain};
     use crate::model::probabilistic::{
         Bound, CheckedDelay, CheckedPredicate, CheckedProbabilisticClaim, CheckedTemporalFormula,
-        ClaimActivation, Confidence, DelayDistribution, ProbForm, ProbScheduler,
+        ClaimActivation, Confidence, DelayDistribution, FractionMeasure, ProbForm, ProbScheduler,
+        Weighting,
     };
     use crate::model::protocol::{
-        CausalEdge, CheckedAttempt, CheckedChannel, CheckedControl, CheckedControlTree,
-        CheckedLoopProof, CheckedProtocol, CheckedProtocolFairness, CheckedProtocolTarget,
-        CheckedRecommendation, CheckedRole, ControlKind, EdgeKind, Port, PortRef, ProtocolNodeId,
+        AccessClass, CausalEdge, CheckedAccess, CheckedAttempt, CheckedAwait, CheckedChannel,
+        CheckedControl, CheckedControlTree, CheckedDeadline, CheckedLoopProof, CheckedMemory,
+        CheckedParallel, CheckedParallelMemory, CheckedProtocol, CheckedProtocolFairness,
+        CheckedProtocolTarget, CheckedRecommendation, CheckedRole, CheckedScheduling,
+        CheckedTerminalMember, ControlKind, EdgeKind, Port, PortRef, ProtocolNodeId,
     };
     use crate::model::refinement::{CheckedPopulationUse, CheckedRow, PopulationValue};
     use crate::model::state_clause::CheckedStateClause;
@@ -62,8 +67,8 @@ pub mod construct {
         PackagePredicate, StateGraphClaim, StateGraphForm,
     };
     use crate::model::task::{
-        Arrival, CheckedScheduleClaim, CheckedTaskSet, Criticality, ScheduleClaim, Task, Wcet,
-        Workload,
+        Arrival, CheckedScheduleClaim, CheckedTaskSet, Criticality, ProbabilisticOperation,
+        ScheduleClaim, Task, Wcet, Workload,
     };
     use crate::model::temporal::{
         CaptureSite, CheckedAggregateConditions, CheckedFormula, CheckedTemporalClause,
@@ -79,6 +84,63 @@ pub mod construct {
     use crate::node::{CheckedBody, Node, NodeId};
     use crate::NodeKind;
     use filament_semantic_value::temporal::StateClauseKind;
+
+    /// Construct one plan operation declaration projection.
+    pub fn plan_operation(
+        declaring: EffectiveId,
+        name: alloc::string::String,
+        parameters: alloc::vec::Vec<(alloc::string::String, ValueType)>,
+    ) -> PlanOperation {
+        PlanOperation::new(declaring, name, parameters)
+    }
+
+    /// Construct one plan population declaration projection.
+    pub fn plan_population(
+        field: alloc::string::String,
+        key: DeclarationKey,
+        object: EffectiveId,
+    ) -> PlanPopulation {
+        PlanPopulation::new(field, key, object)
+    }
+
+    /// Construct the source-free plan declaration shape.
+    #[allow(clippy::too_many_arguments)]
+    pub fn plan_shape(
+        plan: NodeKey,
+        state: NodeKey,
+        step: NodeKey,
+        arguments: NodeKey,
+        receiver_type: Option<ValueType>,
+        receiver_union: Option<NodeKey>,
+        receiver_cases: alloc::vec::Vec<(EffectiveId, alloc::string::String)>,
+        grammar: EffectiveId,
+        inline: alloc::vec::Vec<alloc::string::String>,
+        objects: alloc::collections::BTreeMap<EffectiveId, NodeKey>,
+        populations: alloc::vec::Vec<PlanPopulation>,
+        operations: alloc::vec::Vec<PlanOperation>,
+        argument_fields: alloc::vec::Vec<(alloc::string::String, ValueType)>,
+    ) -> PlanShape {
+        PlanShape::new(
+            plan,
+            state,
+            step,
+            arguments,
+            receiver_type,
+            receiver_union,
+            receiver_cases,
+            grammar,
+            inline,
+            objects,
+            populations,
+            operations,
+            argument_fields,
+        )
+    }
+
+    /// Construct a checked synthesized plan value.
+    pub fn checked_plan(shape: PlanShape) -> CheckedPlan {
+        CheckedPlan::new(shape)
+    }
 
     /// Construct a span-free population-use projection.
     pub fn checked_population_use(
@@ -138,6 +200,16 @@ pub mod construct {
         }
     }
 
+    /// Construct a checked bounded fraction measure.
+    pub fn fraction_measure(
+        predicate: CheckedPredicate,
+        window: u64,
+        timed_window: Option<filament_exact::Rational>,
+        weight: Option<Weighting>,
+    ) -> FractionMeasure {
+        FractionMeasure::new(predicate, window, timed_window, weight)
+    }
+
     /// Construct a checked probabilistic predicate.
     pub fn checked_probabilistic_predicate(
         body: Option<CheckedBody>,
@@ -193,7 +265,7 @@ pub mod construct {
 
     /// Construct a checked delay-distribution projection.
     pub fn checked_delay(
-        operation: crate::model::operation::OperationKey,
+        operation: ProbabilisticOperation,
         distribution: DelayDistribution,
     ) -> CheckedDelay {
         CheckedDelay::new(operation, distribution)
@@ -363,6 +435,57 @@ pub mod construct {
         )
     }
 
+    /// Construct one checked parallel join.
+    pub fn checked_parallel(
+        node: ProtocolNodeId,
+        policy: crate::model::protocol::CheckedJoinPolicy,
+        joined: alloc::vec::Vec<alloc::string::String>,
+        outstanding: Option<crate::model::protocol::CheckedOutstanding>,
+    ) -> CheckedParallel {
+        CheckedParallel::new(node, policy, joined, outstanding)
+    }
+
+    /// Construct an await window.
+    pub const fn checked_deadline(lower: u64, upper: u64) -> CheckedDeadline {
+        CheckedDeadline::new(lower, upper)
+    }
+
+    /// Construct one checked await control.
+    pub fn checked_await(
+        node: ProtocolNodeId,
+        name: alloc::string::String,
+        clock: alloc::string::String,
+        within: CheckedDeadline,
+        profile: Option<crate::model::temporal::TemporalProfile>,
+    ) -> CheckedAwait {
+        CheckedAwait::new(node, name, clock, within, profile)
+    }
+
+    /// Construct a checked access premise.
+    pub const fn checked_access(
+        node: ProtocolNodeId,
+        class: Option<AccessClass>,
+        ordering: Option<filament_semantic_value::protocol::AccessOrdering>,
+    ) -> CheckedAccess {
+        CheckedAccess::new(node, class, ordering)
+    }
+
+    /// Construct the protocol's memory premises.
+    pub fn checked_memory(
+        parallels: alloc::vec::Vec<CheckedParallelMemory>,
+        accesses: alloc::vec::Vec<CheckedAccess>,
+    ) -> CheckedMemory {
+        CheckedMemory::new(parallels, accesses)
+    }
+
+    /// Construct one parallel memory premise.
+    pub const fn checked_parallel_memory(
+        node: ProtocolNodeId,
+        memory: filament_semantic_value::memory::MemoryModelName,
+    ) -> CheckedParallelMemory {
+        CheckedParallelMemory::new(node, memory)
+    }
+
     /// Construct an evaluator-readable checked protocol.
     pub fn checked_protocol(
         name: alloc::string::String,
@@ -373,6 +496,11 @@ pub mod construct {
         controls: CheckedControlTree,
         edges: alloc::vec::Vec<CausalEdge>,
         roles: alloc::vec::Vec<CheckedRole>,
+        parallels: alloc::vec::Vec<CheckedParallel>,
+        awaits: alloc::vec::Vec<CheckedAwait>,
+        memory: CheckedMemory,
+        terminal: CheckedTerminalMember,
+        scheduling: CheckedScheduling,
     ) -> CheckedProtocol {
         CheckedProtocol::new(
             name,
@@ -383,6 +511,11 @@ pub mod construct {
             controls,
             edges,
             roles,
+            parallels,
+            awaits,
+            memory,
+            terminal,
+            scheduling,
         )
     }
 
@@ -486,12 +619,21 @@ pub mod construct {
     pub fn workload(
         name: alloc::string::String,
         model: alloc::string::String,
-        operations: alloc::vec::Vec<(
-            crate::model::operation::OperationKey,
-            filament_exact::Rational,
-        )>,
+        model_key: Option<DeclarationKey>,
+        operations: alloc::vec::Vec<(ProbabilisticOperation, filament_exact::Rational)>,
     ) -> Workload {
-        Workload::new(name, model, operations)
+        Workload::new(name, model, model_key, operations)
+    }
+
+    /// Construct a resolved probabilistic operation.
+    pub fn probabilistic_operation(
+        model: alloc::string::String,
+        key: DeclarationKey,
+        declaring: EffectiveId,
+        declaring_key: Option<DeclarationKey>,
+        name: alloc::string::String,
+    ) -> ProbabilisticOperation {
+        ProbabilisticOperation::new(model, key, declaring, declaring_key, name)
     }
 
     /// Construct an admitted hyperproperty object parameter.
@@ -540,6 +682,17 @@ pub mod construct {
         CopyGroup::new(classes, generators)
     }
 
+    /// Construct one checked step predicate with its source-free label reads.
+    pub fn checked_step_predicate(
+        variables: alloc::vec::Vec<alloc::string::String>,
+        reads: alloc::vec::Vec<StepRead>,
+        slots: alloc::vec::Vec<StepRead>,
+        condition: CheckedBody,
+        condition_slots: usize,
+    ) -> CheckedStepPredicate {
+        CheckedStepPredicate::new(variables, reads, slots, condition, condition_slots)
+    }
+
     /// Construct a source-free checked hyperproperty clause.
     #[allow(clippy::too_many_arguments)]
     pub fn checked_hyper_clause(
@@ -551,6 +704,8 @@ pub mod construct {
         formula: crate::model::temporal::CheckedFormula,
         form: Option<HyperForm>,
         copy_group: CopyGroup,
+        mu_universal: alloc::vec::Vec<CheckedStepPredicate>,
+        mu_existential: alloc::vec::Vec<CheckedStepPredicate>,
         claim: crate::model::temporal::TemporalClaim,
     ) -> CheckedHyperClause {
         CheckedHyperClause::new(
@@ -562,6 +717,8 @@ pub mod construct {
             formula,
             form,
             copy_group,
+            mu_universal,
+            mu_existential,
             claim,
         )
     }

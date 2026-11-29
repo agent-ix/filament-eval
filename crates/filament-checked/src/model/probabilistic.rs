@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Source-free checked probabilistic claims and model values (FR-400).
 
+use super::task::ProbabilisticOperation;
 use super::temporal::{CheckedFormula, TemporalProfile};
 use crate::node::CheckedBody;
 use alloc::boxed::Box;
@@ -399,22 +400,19 @@ pub enum DelayDistribution {
 /// A checked delay distribution keyed by operation identity.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CheckedDelay {
-    operation: crate::model::operation::OperationKey,
+    operation: ProbabilisticOperation,
     distribution: DelayDistribution,
 }
 impl CheckedDelay {
     #[cfg(feature = "construct")]
-    pub(crate) fn new(
-        operation: crate::model::operation::OperationKey,
-        distribution: DelayDistribution,
-    ) -> Self {
+    pub(crate) fn new(operation: ProbabilisticOperation, distribution: DelayDistribution) -> Self {
         Self {
             operation,
             distribution,
         }
     }
     /// Operation whose transition delay is drawn.
-    pub fn operation(&self) -> &crate::model::operation::OperationKey {
+    pub fn operation(&self) -> &ProbabilisticOperation {
         &self.operation
     }
     /// Delay distribution.

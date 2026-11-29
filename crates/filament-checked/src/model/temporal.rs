@@ -2,7 +2,7 @@
 //! Checked temporal formula values read by evaluators (FR-400).
 
 use super::protocol::CheckedProtocolFairness;
-use crate::node::CheckedBody;
+use crate::node::{CheckedBody, CheckedNode};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -391,6 +391,38 @@ impl CheckedAggregateConditions {
     pub fn threshold(&self) -> (&CheckedBody, usize) {
         (&self.threshold.0, self.threshold.1)
     }
+
+    /// Borrow the evaluator-facing roots of each checked aggregate expression.
+    pub fn read(&self) -> CheckedAggregateConditionsRef<'_> {
+        CheckedAggregateConditionsRef {
+            value: self
+                .value
+                .as_ref()
+                .map(|(body, slots)| (body.root(), *slots)),
+            filter: self
+                .filter
+                .as_ref()
+                .map(|(body, slots)| (body.root(), *slots)),
+            predicate: self
+                .predicate
+                .as_ref()
+                .map(|(body, slots)| (body.root(), *slots)),
+            threshold: (self.threshold.0.root(), self.threshold.1),
+        }
+    }
+}
+
+/// Borrowed evaluator-facing projection of a checked temporal aggregate.
+#[derive(Clone, Copy, Debug)]
+pub struct CheckedAggregateConditionsRef<'a> {
+    /// Aggregate value expression when present.
+    pub value: Option<(CheckedNode<'a>, usize)>,
+    /// Window filter when present.
+    pub filter: Option<(CheckedNode<'a>, usize)>,
+    /// Fraction predicate when present.
+    pub predicate: Option<(CheckedNode<'a>, usize)>,
+    /// Threshold expression.
+    pub threshold: (CheckedNode<'a>, usize),
 }
 
 /// A checked temporal clause with its evaluator-readable expressions.

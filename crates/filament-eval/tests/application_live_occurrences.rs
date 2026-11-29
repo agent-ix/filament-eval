@@ -273,7 +273,7 @@ fn direct_context_opens_closes_and_reports_nested_peaks() {
     assert_eq!(context.peak(), 9);
 }
 
-#[trace("TC-005", "FR-013-AC-1")]
+#[trace("TC-005", "FR-013-AC-1", "FR-013-AC-6")]
 #[test]
 fn a_stop_inside_an_interpreted_transition_ends_the_registered_application() {
     let toy = Toy::default();
@@ -590,6 +590,14 @@ fn interpreted_and_registry_paths_agree_for_three_occurrence_child_frames() {
         .expect("interpreted live stop is an evaluation");
     let registry_record = incomplete(&registry_stopped);
     let native_record = incomplete(&native_stopped);
+    assert!(matches!(
+        &registry_stopped.outcome,
+        FamilyOutcome::Evaluated(Outcome::Incomplete(_))
+    ));
+    assert!(matches!(
+        &native_stopped.outcome,
+        FamilyOutcome::Evaluated(Outcome::Incomplete(_))
+    ));
     assert_eq!(native_record.limit_kind, registry_record.limit_kind);
     assert_eq!(native_record.limit, registry_record.limit);
     assert_eq!(native_record.consumed, registry_record.consumed);

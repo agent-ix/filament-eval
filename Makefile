@@ -27,7 +27,7 @@ test:
 
 # FR-400-AC-4: with default features, checked-term constructors are unavailable.
 test-construct-disabled:
-	$(CARGO) test -p filament-checked --doc
+	$(CARGO) test -j 4 -p filament-checked --doc -- --test-threads=4
 
 build-no-std:
 	$(CARGO) build -p filament-checked --no-default-features --target $(NO_STD_TARGET)

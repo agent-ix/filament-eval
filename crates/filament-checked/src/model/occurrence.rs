@@ -27,7 +27,10 @@ impl<Location> OccurrenceMap<Location> {
     }
 
     /// Occurrences whose role equals `role`, preserving the checker's record order.
-    pub fn iter_role(&self, role: &Role) -> impl Iterator<Item = (&OccurrenceKey, &Location)> {
+    pub fn iter_role<'a>(
+        &'a self,
+        role: &'a Role,
+    ) -> impl Iterator<Item = (&'a OccurrenceKey, &'a Location)> + 'a {
         self.records.iter().filter_map(move |(key, location)| {
             (key.origin().role() == role).then_some((key, location))
         })

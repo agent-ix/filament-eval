@@ -1,8 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checked temporal formula values read by evaluators (FR-400).
 
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::string::String;
 use alloc::vec::Vec;
-use filament_semantic_value::bound::{TemporalInterval, TemporalUpper, TimedInterval};
+use filament_exact::Rational;
+use filament_semantic_value::bound::{DomainKind, TemporalInterval, TemporalUpper, TimedInterval};
+use filament_semantic_value::fairness::FairnessKind;
+
+use super::capability::Capability;
+use super::population::PopulationDomain;
 
 /// An admitted temporal interval.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -193,5 +200,186 @@ fn is_closed(interval: Option<&CheckedInterval>) -> bool {
         }
         Some(CheckedInterval::Timed(_)) => true,
         None => false,
+    }
+}
+
+/// A temporal trace profile selected for a checked clause.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum TemporalProfile {
+    /// Event-position finite-window profile.
+    EventPositionFalseExtension,
+    /// Fixed-sample finite-window profile.
+    FixedSampleFalseExtension,
+    /// Timestamped-event finite-window profile.
+    TimestampedEventFiniteWindow,
+    /// Infinite-trace profile.
+    InfiniteTrace,
+    /// Exact timed profile.
+    Timed,
+}
+
+impl TemporalProfile {
+    /// Every profile, in enum order.
+    pub const ALL: [Self; 5] = [
+        Self::EventPositionFalseExtension,
+        Self::FixedSampleFalseExtension,
+        Self::TimestampedEventFiniteWindow,
+        Self::InfiniteTrace,
+        Self::Timed,
+    ];
+
+    /// Return the profile's definition identity.
+    pub const fn identity(self) -> &'static str {
+        match self {
+            Self::EventPositionFalseExtension => {
+                "filament.temporal.event-position.false-extension/v1"
+            }
+            Self::FixedSampleFalseExtension => "filament.temporal.fixed-sample.false-extension/v1",
+            Self::TimestampedEventFiniteWindow => {
+                "filament.temporal.timestamped-event.finite-window/v1"
+            }
+            Self::InfiniteTrace => "filament.temporal.infinite-trace/v1",
+            Self::Timed => "filament.temporal.timed/v1",
+        }
+    }
+
+    /// Return what one tick counts under the profile.
+    pub const fn tick(self) -> &'static str {
+        match self {
+            Self::EventPositionFalseExtension => "one admitted event position",
+            Self::FixedSampleFalseExtension => "one sample of the configured period",
+            Self::TimestampedEventFiniteWindow => "one tick of the configured timestamp unit",
+            Self::InfiniteTrace => "one position of the trace",
+            Self::Timed => "an exact time quantity in the configured unit",
+        }
+    }
+
+    /// Return whether the profile requires closed intervals and has a finite horizon.
+    pub const fn is_bounded(self) -> bool {
+        matches!(
+            self,
+            Self::EventPositionFalseExtension
+                | Self::FixedSampleFalseExtension
+                | Self::TimestampedEventFiniteWindow
+        )
+    }
+}
+
+/// How a temporal clause is activated.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Activation {
+    /// At position zero.
+    Origin,
+    /// At each activating position.
+    Each {
+        /// Whether the activation has a guard.
+        guarded: bool,
+    },
+}
+
+/// The span-free temporal-satisfaction claim on a checked clause.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TemporalClaim {
+    kind: Capability,
+    parameter_domains: BTreeMap<(usize, Vec<u32>), DomainKind>,
+    infinite_trace: bool,
+    populations: Vec<PopulationDomain>,
+    fairness: BTreeSet<FairnessKind>,
+    model_subject: bool,
+}
+
+impl TemporalClaim {
+    pub(crate) fn new(
+        parameter_domains: BTreeMap<(usize, Vec<u32>), DomainKind>,
+        infinite_trace: bool,
+        populations: Vec<PopulationDomain>,
+        fairness: BTreeSet<FairnessKind>,
+        model_subject: bool,
+    ) -> Self {
+        Self {
+            kind: Capability::TemporalSatisfaction,
+            parameter_domains,
+            infinite_trace,
+            populations,
+            fairness,
+            model_subject,
+        }
+    }
+
+    /// Return the capability requested by this claim.
+    pub const fn kind(&self) -> Capability {
+        self.kind
+    }
+
+    /// Return parameter domain classifications by parameter index and type path.
+    pub fn parameter_domains(&self) -> &BTreeMap<(usize, Vec<u32>), DomainKind> {
+        &self.parameter_domains
+    }
+
+    /// Return whether the formula contributes an infinite-trace domain.
+    pub const fn infinite_trace(&self) -> bool {
+        self.infinite_trace
+    }
+
+    /// Return the unbounded populations covered by this claim.
+    pub fn populations(&self) -> &[PopulationDomain] {
+        &self.populations
+    }
+
+    /// Return the fairness kinds required by this claim.
+    pub fn fairness(&self) -> &BTreeSet<FairnessKind> {
+        &self.fairness
+    }
+
+    /// Return whether the claim is over a model subject.
+    pub const fn model_subject(&self) -> bool {
+        self.model_subject
+    }
+}
+
+/// The kind of a timed model's time source.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub enum TimeSourceKind {
+    /// Dense time.
+    Dense,
+    /// A discrete tick operation with an exact positive period.
+    Tick {
+        /// The resolved tick operation name.
+        operation: String,
+        /// The exact period in the configured unit.
+        period: Rational,
+    },
+}
+
+/// The model-time clock bound to a temporal clause.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct ModelTimeBinding {
+    model: String,
+    source: TimeSourceKind,
+    unit: String,
+}
+
+impl ModelTimeBinding {
+    pub(crate) fn new(model: String, source: TimeSourceKind, unit: String) -> Self {
+        Self {
+            model,
+            source,
+            unit,
+        }
+    }
+
+    /// Return the model name whose clock this clause uses.
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+
+    /// Return the model's resolved time source.
+    pub fn source(&self) -> &TimeSourceKind {
+        &self.source
+    }
+
+    /// Return the unit used by the interval bounds.
+    pub fn unit(&self) -> &str {
+        &self.unit
     }
 }

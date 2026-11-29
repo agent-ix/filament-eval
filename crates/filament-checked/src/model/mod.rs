@@ -6,6 +6,7 @@ pub mod dispatch;
 pub mod domain_package;
 pub mod occurrence;
 pub mod operation;
+pub mod population;
 pub mod temporal;
 pub mod type_invariant;
 pub mod type_node;

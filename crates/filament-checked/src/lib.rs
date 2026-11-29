@@ -39,7 +39,10 @@ pub mod construct {
         CheckedOperationFrame, ClauseOperation, OperationDeclaration, OperationSelection,
         OperationTable,
     };
-    use crate::model::temporal::{CheckedFormula, FormulaNode, FormulaNodeId};
+    use crate::model::population::PopulationDomain;
+    use crate::model::temporal::{
+        CheckedFormula, FormulaNode, FormulaNodeId, ModelTimeBinding, TemporalClaim, TimeSourceKind,
+    };
     use crate::model::type_invariant::{CheckedTypeInvariant, TypeSlot};
     use crate::model::type_node::{
         CheckedTypeNode, CompositeForm, ScalarShape, SumVariant, SumVariants,
@@ -180,6 +183,44 @@ pub mod construct {
     /// Construct a checked temporal formula after the checker admits its arena.
     pub fn checked_formula(nodes: Vec<FormulaNode>, root: FormulaNodeId) -> CheckedFormula {
         CheckedFormula::new(nodes, root)
+    }
+
+    /// Construct one admitted population domain value.
+    pub fn population_domain(
+        object: EffectiveId,
+        ordinal: usize,
+        maximum: Option<u64>,
+    ) -> PopulationDomain {
+        PopulationDomain::new(object, ordinal, maximum)
+    }
+
+    /// Construct a temporal-satisfaction claim without its checker-side punctual span.
+    pub fn temporal_claim(
+        parameter_domains: alloc::collections::BTreeMap<
+            (usize, alloc::vec::Vec<u32>),
+            filament_semantic_value::bound::DomainKind,
+        >,
+        infinite_trace: bool,
+        populations: alloc::vec::Vec<PopulationDomain>,
+        fairness: alloc::collections::BTreeSet<filament_semantic_value::fairness::FairnessKind>,
+        model_subject: bool,
+    ) -> TemporalClaim {
+        TemporalClaim::new(
+            parameter_domains,
+            infinite_trace,
+            populations,
+            fairness,
+            model_subject,
+        )
+    }
+
+    /// Construct an admitted model-time clock binding.
+    pub fn model_time_binding(
+        model: alloc::string::String,
+        source: TimeSourceKind,
+        unit: alloc::string::String,
+    ) -> ModelTimeBinding {
+        ModelTimeBinding::new(model, source, unit)
     }
 
     /// Construct one checked type invariant.

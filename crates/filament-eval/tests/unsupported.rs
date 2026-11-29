@@ -125,7 +125,7 @@ fn an_unsupported_entry_is_category_unsupported_with_the_unimplemented_capabilit
     }
 }
 
-/// Trace: FR-007-AC-2.
+#[trace("FR-007-AC-2")]
 #[test]
 fn an_untranslatable_entry_carries_backend_construct_name_and_location() {
     let entry = untranslatable(UntranslatableConstruct::ExpressionForm(String::from("let")));
@@ -172,7 +172,7 @@ fn a_value_type_and_an_operation_construct_name_their_kind() {
     assert_eq!(payload.construct_name, Some(key.to_string()));
 }
 
-/// Trace: FR-007-AC-2.
+#[trace("FR-007-AC-2")]
 #[test]
 fn a_backend_that_was_not_supplied_has_a_backend_and_no_construct_or_location() {
     let entry = not_supplied();

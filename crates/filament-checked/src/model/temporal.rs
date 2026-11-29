@@ -125,6 +125,7 @@ pub struct CheckedFormula {
 }
 
 impl CheckedFormula {
+    #[cfg(feature = "construct")]
     pub(crate) fn new(nodes: Vec<FormulaNode>, root: FormulaNodeId) -> Self {
         Self { nodes, root }
     }
@@ -289,6 +290,7 @@ pub struct TemporalClaim {
 }
 
 impl TemporalClaim {
+    #[cfg(feature = "construct")]
     pub(crate) fn new(
         parameter_domains: BTreeMap<(usize, Vec<u32>), DomainKind>,
         infinite_trace: bool,
@@ -360,6 +362,7 @@ pub struct ModelTimeBinding {
 }
 
 impl ModelTimeBinding {
+    #[cfg(feature = "construct")]
     pub(crate) fn new(model: String, source: TimeSourceKind, unit: String) -> Self {
         Self {
             model,

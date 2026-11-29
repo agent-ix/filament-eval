@@ -31,6 +31,7 @@ pub struct CheckedStateClause {
 }
 
 impl CheckedStateClause {
+    #[cfg(feature = "construct")]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         name: String,

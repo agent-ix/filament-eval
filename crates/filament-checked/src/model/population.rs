@@ -13,6 +13,7 @@ pub struct PopulationDomain {
 }
 
 impl PopulationDomain {
+    #[cfg(feature = "construct")]
     pub(crate) fn new(object: EffectiveId, ordinal: usize, maximum: Option<u64>) -> Self {
         Self {
             object,
@@ -47,6 +48,7 @@ pub struct CheckedPopulationBound {
 }
 
 impl CheckedPopulationBound {
+    #[cfg(feature = "construct")]
     pub(crate) fn new(
         label: alloc::string::String,
         model: alloc::string::String,

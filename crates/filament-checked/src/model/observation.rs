@@ -2,6 +2,7 @@
 //! Read observations associated with checked expression locations (FR-400).
 
 use alloc::collections::BTreeMap;
+#[cfg(feature = "construct")]
 use alloc::vec::Vec;
 use filament_semantic_value::location::ExpressionLocation;
 
@@ -23,6 +24,7 @@ pub struct Observations {
 }
 
 impl Observations {
+    #[cfg(feature = "construct")]
     pub(crate) fn new(reads: Vec<(ExpressionLocation, Observation)>) -> Self {
         Self {
             reads: reads.into_iter().collect(),

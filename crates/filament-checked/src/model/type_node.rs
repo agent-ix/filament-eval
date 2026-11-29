@@ -33,6 +33,7 @@ pub struct SumVariant {
 }
 
 impl SumVariant {
+    #[cfg(feature = "construct")]
     pub(crate) fn new(name: Identifier) -> Self {
         Self { name }
     }
@@ -51,6 +52,7 @@ pub struct SumVariants {
 }
 
 impl SumVariants {
+    #[cfg(feature = "construct")]
     pub(crate) fn from_admitted(variants: Vec<SumVariant>, ordered: bool) -> Self {
         Self { ordered, variants }
     }

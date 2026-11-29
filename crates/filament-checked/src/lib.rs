@@ -46,15 +46,20 @@ pub mod construct {
     };
     use crate::model::operation_clause::CheckedOperationClause;
     use crate::model::population::{CheckedPopulationBound, PopulationDomain};
+    use crate::model::probabilistic::{
+        Bound, CheckedDelay, CheckedPredicate, CheckedProbabilisticClaim, CheckedTemporalFormula,
+        ClaimActivation, Confidence, DelayDistribution, ProbForm, ProbScheduler,
+    };
     use crate::model::protocol::{
         CausalEdge, CheckedAttempt, CheckedChannel, CheckedControl, CheckedControlTree,
         CheckedLoopProof, CheckedProtocol, CheckedProtocolFairness, CheckedProtocolTarget,
         CheckedRecommendation, CheckedRole, ControlKind, EdgeKind, Port, PortRef, ProtocolNodeId,
     };
+    use crate::model::refinement::{CheckedPopulationUse, CheckedRow, PopulationValue};
     use crate::model::state_clause::CheckedStateClause;
     use crate::model::state_graph::{
-        CheckedPredicateBody, CheckedStatePredicate, OverParameter, PackagePredicate,
-        StateGraphForm,
+        CheckedPredicateBody, CheckedStateGraphClaim, CheckedStatePredicate, OverParameter,
+        PackagePredicate, StateGraphClaim, StateGraphForm,
     };
     use crate::model::task::{
         Arrival, CheckedScheduleClaim, CheckedTaskSet, Criticality, ScheduleClaim, Task, Wcet,
@@ -74,6 +79,125 @@ pub mod construct {
     use crate::node::{CheckedBody, Node, NodeId};
     use crate::NodeKind;
     use filament_semantic_value::temporal::StateClauseKind;
+
+    /// Construct a span-free population-use projection.
+    pub fn checked_population_use(
+        row: alloc::string::String,
+        population: alloc::string::String,
+        key: DeclarationKey,
+        member: EffectiveId,
+        value: PopulationValue,
+        required: ValueType,
+    ) -> CheckedPopulationUse {
+        CheckedPopulationUse::new(row, population, key, member, value, required)
+    }
+
+    /// Construct a checked refinement row projection.
+    pub fn checked_row(
+        name: alloc::string::String,
+        parameters: alloc::vec::Vec<(alloc::string::String, ValueType)>,
+        body: CheckedBody,
+        slots: usize,
+        population_uses: alloc::vec::Vec<CheckedPopulationUse>,
+        observations: Observations,
+        slot_names: alloc::vec::Vec<alloc::string::String>,
+    ) -> CheckedRow {
+        CheckedRow::new(
+            name,
+            parameters,
+            body,
+            slots,
+            population_uses,
+            observations,
+            slot_names,
+        )
+    }
+
+    /// Construct state-graph claim metadata.
+    pub const fn state_graph_claim(kind: crate::model::capability::Capability) -> StateGraphClaim {
+        StateGraphClaim::new(kind)
+    }
+
+    /// Construct a checked outer state-graph claim projection.
+    pub fn checked_state_graph_claim(
+        name: alloc::string::String,
+        over: Option<OverParameter>,
+        form: StateGraphForm,
+        claim: StateGraphClaim,
+        occurrence: Option<filament_semantic_value::provenance::OccurrenceKey>,
+    ) -> CheckedStateGraphClaim {
+        CheckedStateGraphClaim::new(name, over, form, claim, occurrence)
+    }
+
+    /// Construct an admitted lower or upper probability bound.
+    pub fn probabilistic_bound(at_least: bool, value: filament_exact::Rational) -> Bound {
+        if at_least {
+            Bound::AtLeast(value)
+        } else {
+            Bound::AtMost(value)
+        }
+    }
+
+    /// Construct a checked probabilistic predicate.
+    pub fn checked_probabilistic_predicate(
+        body: Option<CheckedBody>,
+        package_node: Option<NodeKey>,
+        slots: usize,
+    ) -> CheckedPredicate {
+        CheckedPredicate::new(body, package_node, slots)
+    }
+
+    /// Construct a checked bounded temporal event formula.
+    pub fn checked_probabilistic_temporal_formula(
+        formula: crate::model::temporal::CheckedFormula,
+        conditions: alloc::collections::BTreeMap<usize, CheckedPredicate>,
+    ) -> CheckedTemporalFormula {
+        CheckedTemporalFormula::new(formula, conditions)
+    }
+
+    /// Construct probabilistic confidence parameters.
+    pub const fn confidence(
+        alpha: filament_exact::Rational,
+        beta: filament_exact::Rational,
+        indifference: filament_exact::Rational,
+    ) -> Confidence {
+        Confidence::new(alpha, beta, indifference)
+    }
+
+    /// Construct probabilistic activation metadata.
+    pub fn claim_activation(
+        binder: Option<alloc::string::String>,
+        value_type: Option<alloc::boxed::Box<ValueType>>,
+        guard: Option<CheckedBody>,
+        guard_slots: usize,
+    ) -> ClaimActivation {
+        ClaimActivation::new(binder, value_type, guard, guard_slots)
+    }
+
+    /// Construct an evaluator-readable probabilistic claim.
+    pub fn checked_probabilistic_claim(
+        name: alloc::string::String,
+        subject: alloc::string::String,
+        profile: crate::model::temporal::TemporalProfile,
+        scheduler: ProbScheduler,
+        fairness: alloc::vec::Vec<filament_semantic_value::fairness::FairnessConstraint>,
+        activation: ClaimActivation,
+        form: ProbForm,
+        confidence: Option<Confidence>,
+        over: Option<(alloc::string::String, ValueType, Option<NodeKey>)>,
+    ) -> CheckedProbabilisticClaim {
+        CheckedProbabilisticClaim::new(
+            name, subject, profile, scheduler, fairness, activation, form, confidence, over,
+        )
+    }
+
+    /// Construct a checked delay-distribution projection.
+    pub fn checked_delay(
+        operation: crate::model::operation::OperationKey,
+        distribution: DelayDistribution,
+    ) -> CheckedDelay {
+        CheckedDelay::new(operation, distribution)
+    }
 
     /// Construct an evaluator-facing checked operation clause.
     #[allow(clippy::too_many_arguments)]

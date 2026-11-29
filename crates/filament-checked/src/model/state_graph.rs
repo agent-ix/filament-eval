@@ -345,6 +345,70 @@ pub struct OverParameter {
     object: EffectiveId,
 }
 
+/// Claim-domain metadata for a state-graph assertion.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StateGraphClaim {
+    kind: crate::model::capability::Capability,
+}
+impl StateGraphClaim {
+    #[cfg(feature = "construct")]
+    pub(crate) const fn new(kind: crate::model::capability::Capability) -> Self {
+        Self { kind }
+    }
+    /// Capability requested by this claim.
+    pub const fn kind(&self) -> crate::model::capability::Capability {
+        self.kind
+    }
+}
+
+/// A checked state-graph claim with its outer claim occurrence.
+#[derive(Debug)]
+pub struct CheckedStateGraphClaim {
+    name: String,
+    over: Option<OverParameter>,
+    form: StateGraphForm,
+    claim: StateGraphClaim,
+    occurrence: Option<OccurrenceKey>,
+}
+impl CheckedStateGraphClaim {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        name: String,
+        over: Option<OverParameter>,
+        form: StateGraphForm,
+        claim: StateGraphClaim,
+        occurrence: Option<OccurrenceKey>,
+    ) -> Self {
+        Self {
+            name,
+            over,
+            form,
+            claim,
+            occurrence,
+        }
+    }
+    /// Claim name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    /// Optional object parameter.
+    pub fn over(&self) -> Option<&OverParameter> {
+        self.over.as_ref()
+    }
+    /// State-graph assertion form.
+    pub fn form(&self) -> &StateGraphForm {
+        &self.form
+    }
+    /// Claim-domain metadata.
+    pub fn claim(&self) -> &StateGraphClaim {
+        &self.claim
+    }
+    /// Claim occurrence in an assembled package.
+    pub fn occurrence(&self) -> Option<&OccurrenceKey> {
+        self.occurrence.as_ref()
+    }
+}
+
 impl OverParameter {
     #[cfg(feature = "construct")]
     pub(crate) fn new(name: String, object: EffectiveId) -> Self {

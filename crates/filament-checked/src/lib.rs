@@ -36,7 +36,7 @@ pub mod construct {
     use crate::model::expression::CheckedExpression;
     use crate::model::hyper::{
         ArgumentRead, CheckedHyperClause, CheckedModelRelation, CheckedQuantifier, CopyGenerator,
-        CopyGroup, HyperForm, ObjectParameter, QuantifierKind, RelationExecution,
+        CopyGroup, HyperForm, HyperUnsupported, ObjectParameter, QuantifierKind, RelationExecution,
     };
     use crate::model::observation::{Observation, Observations};
     use crate::model::occurrence::OccurrenceMap;
@@ -44,6 +44,7 @@ pub mod construct {
         CheckedOperationFrame, ClauseOperation, OperationDeclaration, OperationSelection,
         OperationTable,
     };
+    use crate::model::operation_clause::CheckedOperationClause;
     use crate::model::population::{CheckedPopulationBound, PopulationDomain};
     use crate::model::protocol::{
         CausalEdge, CheckedAttempt, CheckedControl, CheckedControlTree, CheckedLoopProof,
@@ -60,7 +61,9 @@ pub mod construct {
         Workload,
     };
     use crate::model::temporal::{
-        CheckedFormula, FormulaNode, FormulaNodeId, ModelTimeBinding, TemporalClaim, TimeSourceKind,
+        CaptureSite, CheckedAggregateConditions, CheckedFormula, CheckedTemporalClause,
+        CheckedTemporalClauseNode, FormulaNode, FormulaNodeId, ModelTimeBinding, TemporalClaim,
+        TimeSourceKind,
     };
     use crate::model::terminal::{CheckedTerminal, CheckedTerminalPredicate, TerminalDeclaration};
     use crate::model::type_invariant::{CheckedTypeInvariant, TypeSlot};
@@ -71,6 +74,104 @@ pub mod construct {
     use crate::node::{CheckedBody, Node, NodeId};
     use crate::NodeKind;
     use filament_semantic_value::temporal::StateClauseKind;
+
+    /// Construct an evaluator-facing checked operation clause.
+    #[allow(clippy::too_many_arguments)]
+    pub fn checked_operation_clause(
+        operation: DeclarationKey,
+        declaring: EffectiveId,
+        operation_name: alloc::string::String,
+        kind: filament_semantic_value::location::OperationClauseKind,
+        parameters: alloc::vec::Vec<(alloc::string::String, ValueType)>,
+        body: CheckedBody,
+        observations: Observations,
+        slots: usize,
+        has_result: bool,
+    ) -> CheckedOperationClause {
+        CheckedOperationClause::new(
+            operation,
+            declaring,
+            operation_name,
+            kind,
+            parameters,
+            body,
+            observations,
+            slots,
+            has_result,
+        )
+    }
+
+    /// Construct evaluator-readable checked aggregate conditions.
+    pub fn checked_aggregate_conditions(
+        value: Option<(CheckedBody, usize)>,
+        filter: Option<(CheckedBody, usize)>,
+        predicate: Option<(CheckedBody, usize)>,
+        threshold: (CheckedBody, usize),
+    ) -> CheckedAggregateConditions {
+        CheckedAggregateConditions::new(value, filter, predicate, threshold)
+    }
+
+    /// Construct a source-free checked temporal clause.
+    #[allow(clippy::too_many_arguments)]
+    pub fn checked_temporal_clause(
+        name: alloc::string::String,
+        profile: crate::model::temporal::TemporalProfile,
+        over: (alloc::string::String, ValueType),
+        clock: alloc::string::String,
+        clock_binding: NodeKey,
+        horizon: Option<u64>,
+        formula: CheckedFormula,
+        activation: crate::model::temporal::Activation,
+        trigger: Option<(alloc::string::String, ValueType)>,
+        captures: alloc::vec::Vec<(alloc::string::String, ValueType)>,
+        fairness: alloc::vec::Vec<filament_semantic_value::fairness::FairnessConstraint>,
+        protocol_fairness: alloc::vec::Vec<crate::model::protocol::CheckedProtocolFairness>,
+        claim: TemporalClaim,
+        capture_site: CaptureSite,
+    ) -> CheckedTemporalClause {
+        CheckedTemporalClause::new(
+            name,
+            profile,
+            over,
+            clock,
+            clock_binding,
+            horizon,
+            formula,
+            activation,
+            trigger,
+            captures,
+            fairness,
+            protocol_fairness,
+            claim,
+            capture_site,
+        )
+    }
+
+    /// Construct a checked temporal clause node without source spans.
+    #[allow(clippy::too_many_arguments)]
+    pub fn checked_temporal_clause_node(
+        clause: CheckedTemporalClause,
+        identity: NodeKey,
+        claim: Origin,
+        over: NodeKey,
+        formula_nodes: alloc::vec::Vec<NodeKey>,
+        conditions: alloc::collections::BTreeMap<usize, (CheckedBody, usize)>,
+        aggregates: alloc::collections::BTreeMap<usize, CheckedAggregateConditions>,
+        guard: Option<(CheckedBody, usize)>,
+        captures: alloc::vec::Vec<(CheckedBody, usize)>,
+    ) -> CheckedTemporalClauseNode {
+        CheckedTemporalClauseNode::new(
+            clause,
+            identity,
+            claim,
+            over,
+            formula_nodes,
+            conditions,
+            aggregates,
+            guard,
+            captures,
+        )
+    }
 
     /// Construct a checked expression projection.
     pub fn checked_expression(
@@ -120,10 +221,12 @@ pub mod construct {
 
     /// Construct a checked protocol fairness target.
     pub fn checked_protocol_fairness(
+        protocol: alloc::string::String,
         target: CheckedProtocolTarget,
-        weak: bool,
+        kind: filament_semantic_value::fairness::FairnessKind,
+        granularity: filament_semantic_value::fairness::FairnessGranularity,
     ) -> CheckedProtocolFairness {
-        CheckedProtocolFairness::new(target, weak)
+        CheckedProtocolFairness::new(protocol, target, kind, granularity)
     }
 
     /// Construct a checked attempt projection.

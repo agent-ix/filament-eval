@@ -137,9 +137,17 @@ impl ArgumentRead {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum StepRead {
     /// Read the operation label.
-    Operation { trace: String },
+    Operation {
+        /// Trace variable.
+        trace: String,
+    },
     /// Read the receiver key.
-    Receiver { trace: String, object: EffectiveId },
+    Receiver {
+        /// Trace variable.
+        trace: String,
+        /// Admitted receiver object type.
+        object: EffectiveId,
+    },
     /// Read one operation argument.
     Argument(ArgumentRead),
     /// Match the stutter label.
@@ -204,6 +212,7 @@ impl CopyGroup {
 
 /// The classified evaluator form of a hyperproperty.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[allow(missing_docs)]
 pub enum HyperForm {
     /// A relation over executions.
     StepRelation,
@@ -215,6 +224,17 @@ pub enum HyperForm {
     SingleExistential,
     /// Universals aligned on a projection.
     ProjectionAligned,
+    /// Negotiation classified the clause outside supported forms.
+    Other { reason: HyperUnsupported },
+}
+
+/// Why a hyperproperty did not classify into a supported evaluator form.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[allow(missing_docs)]
+pub enum HyperUnsupported {
+    ExistentialBeforeUniversal,
+    ExistentialOutsideSafety,
+    ProjectionOutsideSafety,
 }
 
 /// A checked hyperproperty's source-free evaluator payload.

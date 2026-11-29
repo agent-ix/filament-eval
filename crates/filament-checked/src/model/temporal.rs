@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checked temporal formula values read by evaluators (FR-400).
 
+use super::protocol::CheckedProtocolFairness;
+use crate::node::CheckedBody;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 use filament_exact::Rational;
+use filament_exact::{NodeKey, Origin, ValueType};
 use filament_semantic_value::bound::{DomainKind, TemporalInterval, TemporalUpper, TimedInterval};
+use filament_semantic_value::fairness::FairnessConstraint;
 use filament_semantic_value::fairness::FairnessKind;
 
 use super::capability::Capability;
@@ -336,6 +340,245 @@ impl TemporalClaim {
     /// Return whether the claim is over a model subject.
     pub const fn model_subject(&self) -> bool {
         self.model_subject
+    }
+}
+
+/// When checked capture initializers are evaluated.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[allow(missing_docs)]
+pub enum CaptureSite {
+    Never,
+    Origin,
+    Activations,
+}
+
+/// One formula aggregate's checked expressions and evaluation slot counts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckedAggregateConditions {
+    value: Option<(CheckedBody, usize)>,
+    filter: Option<(CheckedBody, usize)>,
+    predicate: Option<(CheckedBody, usize)>,
+    threshold: (CheckedBody, usize),
+}
+impl CheckedAggregateConditions {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        value: Option<(CheckedBody, usize)>,
+        filter: Option<(CheckedBody, usize)>,
+        predicate: Option<(CheckedBody, usize)>,
+        threshold: (CheckedBody, usize),
+    ) -> Self {
+        Self {
+            value,
+            filter,
+            predicate,
+            threshold,
+        }
+    }
+    /// Aggregate value expression when present.
+    pub fn value(&self) -> Option<(&CheckedBody, usize)> {
+        self.value.as_ref().map(|(body, slots)| (body, *slots))
+    }
+    /// Window filter expression when present.
+    pub fn filter(&self) -> Option<(&CheckedBody, usize)> {
+        self.filter.as_ref().map(|(body, slots)| (body, *slots))
+    }
+    /// Fraction predicate when present.
+    pub fn predicate(&self) -> Option<(&CheckedBody, usize)> {
+        self.predicate.as_ref().map(|(body, slots)| (body, *slots))
+    }
+    /// Threshold expression.
+    pub fn threshold(&self) -> (&CheckedBody, usize) {
+        (&self.threshold.0, self.threshold.1)
+    }
+}
+
+/// A checked temporal clause with its evaluator-readable expressions.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckedTemporalClause {
+    name: String,
+    profile: TemporalProfile,
+    over: (String, ValueType),
+    clock: String,
+    clock_binding: NodeKey,
+    horizon: Option<u64>,
+    formula: CheckedFormula,
+    activation: Activation,
+    trigger: Option<(String, ValueType)>,
+    captures: Vec<(String, ValueType)>,
+    fairness: Vec<FairnessConstraint>,
+    protocol_fairness: Vec<CheckedProtocolFairness>,
+    claim: TemporalClaim,
+    capture_site: CaptureSite,
+}
+impl CheckedTemporalClause {
+    #[cfg(feature = "construct")]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
+        name: String,
+        profile: TemporalProfile,
+        over: (String, ValueType),
+        clock: String,
+        clock_binding: NodeKey,
+        horizon: Option<u64>,
+        formula: CheckedFormula,
+        activation: Activation,
+        trigger: Option<(String, ValueType)>,
+        captures: Vec<(String, ValueType)>,
+        fairness: Vec<FairnessConstraint>,
+        protocol_fairness: Vec<CheckedProtocolFairness>,
+        claim: TemporalClaim,
+        capture_site: CaptureSite,
+    ) -> Self {
+        Self {
+            name,
+            profile,
+            over,
+            clock,
+            clock_binding,
+            horizon,
+            formula,
+            activation,
+            trigger,
+            captures,
+            fairness,
+            protocol_fairness,
+            claim,
+            capture_site,
+        }
+    }
+    /// Clause name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    /// Admitted temporal profile.
+    pub const fn profile(&self) -> TemporalProfile {
+        self.profile
+    }
+    /// Over parameter and type.
+    pub fn over(&self) -> &(String, ValueType) {
+        &self.over
+    }
+    /// Clock role name.
+    pub fn clock(&self) -> &str {
+        &self.clock
+    }
+    /// Clock binding identity.
+    pub fn clock_binding(&self) -> &NodeKey {
+        &self.clock_binding
+    }
+    /// Finite horizon when present.
+    pub const fn horizon(&self) -> Option<u64> {
+        self.horizon
+    }
+    /// Checked formula arena.
+    pub fn formula(&self) -> &CheckedFormula {
+        &self.formula
+    }
+    /// Activation behavior.
+    pub const fn activation(&self) -> Activation {
+        self.activation
+    }
+    /// Trigger binding when the activation is guarded.
+    pub fn trigger(&self) -> Option<&(String, ValueType)> {
+        self.trigger.as_ref()
+    }
+    /// Captured variables and their types.
+    pub fn captures(&self) -> &[(String, ValueType)] {
+        &self.captures
+    }
+    /// Operation fairness constraints.
+    pub fn fairness(&self) -> &[FairnessConstraint] {
+        &self.fairness
+    }
+    /// Protocol fairness constraints.
+    pub fn protocol_fairness(&self) -> &[CheckedProtocolFairness] {
+        &self.protocol_fairness
+    }
+    /// Claim domain metadata.
+    pub fn claim(&self) -> &TemporalClaim {
+        &self.claim
+    }
+    /// Capture evaluation location class.
+    pub const fn capture_site(&self) -> CaptureSite {
+        self.capture_site
+    }
+}
+
+/// A formula aggregate attached to its owning temporal clause claim.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckedTemporalClauseNode {
+    clause: CheckedTemporalClause,
+    identity: NodeKey,
+    claim: Origin,
+    over: NodeKey,
+    formula_nodes: Vec<NodeKey>,
+    conditions: BTreeMap<usize, (CheckedBody, usize)>,
+    aggregates: BTreeMap<usize, CheckedAggregateConditions>,
+    guard: Option<(CheckedBody, usize)>,
+    captures: Vec<(CheckedBody, usize)>,
+}
+impl CheckedTemporalClauseNode {
+    #[cfg(feature = "construct")]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
+        clause: CheckedTemporalClause,
+        identity: NodeKey,
+        claim: Origin,
+        over: NodeKey,
+        formula_nodes: Vec<NodeKey>,
+        conditions: BTreeMap<usize, (CheckedBody, usize)>,
+        aggregates: BTreeMap<usize, CheckedAggregateConditions>,
+        guard: Option<(CheckedBody, usize)>,
+        captures: Vec<(CheckedBody, usize)>,
+    ) -> Self {
+        Self {
+            clause,
+            identity,
+            claim,
+            over,
+            formula_nodes,
+            conditions,
+            aggregates,
+            guard,
+            captures,
+        }
+    }
+    /// Checked temporal clause.
+    pub fn clause(&self) -> &CheckedTemporalClause {
+        &self.clause
+    }
+    /// Temporal clause node identity.
+    pub fn identity(&self) -> &NodeKey {
+        &self.identity
+    }
+    /// Claim occurrence identity.
+    pub fn claim(&self) -> &Origin {
+        &self.claim
+    }
+    /// Over-parameter node identity.
+    pub fn over(&self) -> &NodeKey {
+        &self.over
+    }
+    /// Formula arena node identities.
+    pub fn formula_nodes(&self) -> &[NodeKey] {
+        &self.formula_nodes
+    }
+    /// Checked holds conditions keyed by formula node index.
+    pub fn conditions(&self) -> &BTreeMap<usize, (CheckedBody, usize)> {
+        &self.conditions
+    }
+    /// Checked aggregate projections keyed by formula node index.
+    pub fn aggregates(&self) -> &BTreeMap<usize, CheckedAggregateConditions> {
+        &self.aggregates
+    }
+    /// Activation guard when present.
+    pub fn guard(&self) -> Option<(&CheckedBody, usize)> {
+        self.guard.as_ref().map(|(body, slots)| (body, *slots))
+    }
+    /// Capture initializers in source order.
+    pub fn captures(&self) -> &[(CheckedBody, usize)] {
+        &self.captures
     }
 }
 

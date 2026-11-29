@@ -6,6 +6,7 @@ use crate::node::CheckedBody;
 use alloc::string::String;
 use alloc::vec::Vec;
 use filament_exact::{EffectiveId, NodeKey};
+use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 
 /// Identity of one control node in a checked protocol tree.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -23,6 +24,7 @@ impl ProtocolNodeId {
 
 /// How a parallel join handles branches it leaves outstanding.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[allow(missing_docs)]
 pub enum CheckedOutstanding {
     Continue,
     Cancel,
@@ -30,6 +32,7 @@ pub enum CheckedOutstanding {
 
 /// Policy for joining parallel protocol branches.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[allow(missing_docs)]
 pub enum CheckedJoinPolicy {
     /// Wait for all branches.
     All,
@@ -43,6 +46,7 @@ pub enum CheckedJoinPolicy {
 
 /// Protocol control kinds the evaluator interprets.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[allow(missing_docs)]
 pub enum ControlKind {
     Sequence,
     Branch,
@@ -63,6 +67,7 @@ pub enum ControlKind {
 
 /// Evaluator action associated with a protocol control kind.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[allow(missing_docs)]
 pub enum ControlStep {
     Sequence,
     Branch,
@@ -214,6 +219,7 @@ impl CheckedRecommendation {
 
 /// A port of one protocol control.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[allow(missing_docs)]
 pub enum Port {
     Enter,
     Exit,
@@ -242,6 +248,7 @@ impl PortRef {
 
 /// Origin rule of one protocol causal edge.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[allow(missing_docs)]
 pub enum EdgeKind {
     Sequence,
     Branch,
@@ -382,6 +389,7 @@ impl CheckedControlTree {
 
 /// Checked protocol fairness target.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[allow(missing_docs)]
 pub enum CheckedProtocolTarget {
     Root,
     AttemptNode {
@@ -389,7 +397,7 @@ pub enum CheckedProtocolTarget {
     },
     Branch {
         parallel: ProtocolNodeId,
-        branch: ProtocolNodeId,
+        branch: String,
     },
     CompensationTemplate {
         index: usize,
@@ -400,19 +408,43 @@ pub enum CheckedProtocolTarget {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CheckedProtocolFairness {
     target: CheckedProtocolTarget,
-    weak: bool,
+    protocol: String,
+    kind: FairnessKind,
+    granularity: FairnessGranularity,
 }
 impl CheckedProtocolFairness {
     #[cfg(feature = "construct")]
-    pub(crate) const fn new(target: CheckedProtocolTarget, weak: bool) -> Self {
-        Self { target, weak }
+    pub(crate) fn new(
+        protocol: String,
+        target: CheckedProtocolTarget,
+        kind: FairnessKind,
+        granularity: FairnessGranularity,
+    ) -> Self {
+        Self {
+            target,
+            protocol,
+            kind,
+            granularity,
+        }
     }
     /// Target of the fairness obligation.
     pub fn target(&self) -> &CheckedProtocolTarget {
         &self.target
     }
     /// Whether this is weak fairness.
+    pub fn protocol(&self) -> &str {
+        &self.protocol
+    }
+    /// Fairness strength.
+    pub const fn kind(&self) -> FairnessKind {
+        self.kind
+    }
+    /// Fairness granularity.
+    pub const fn granularity(&self) -> FairnessGranularity {
+        self.granularity
+    }
+    /// Whether fairness is weak.
     pub const fn is_weak(&self) -> bool {
-        self.weak
+        matches!(self.kind, FairnessKind::Weak)
     }
 }

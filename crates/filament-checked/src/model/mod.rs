@@ -9,6 +9,7 @@ pub mod hyper;
 pub mod observation;
 pub mod occurrence;
 pub mod operation;
+pub mod operation_clause;
 pub mod population;
 pub mod protocol;
 pub mod state_clause;

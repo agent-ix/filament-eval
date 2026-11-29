@@ -8,6 +8,7 @@ use filament_exact::{NodeKey, Rational};
 
 /// A checked periodic or sporadic arrival model.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[allow(missing_docs)]
 pub enum Arrival {
     /// Periodic release interval.
     Periodic { period: Rational },
@@ -17,6 +18,7 @@ pub enum Arrival {
 
 /// A task's checked execution-time budget.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[allow(missing_docs)]
 pub enum Wcet {
     /// Single criticality budget.
     Single(Rational),
@@ -26,6 +28,7 @@ pub enum Wcet {
 
 /// Task criticality.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[allow(missing_docs)]
 pub enum Criticality {
     Lo,
     Hi,
@@ -111,6 +114,7 @@ impl Task {
 
 /// A checked scheduling policy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[allow(missing_docs)]
 pub enum SchedulingPolicy {
     FixedPriority,
     Edf,
@@ -119,6 +123,7 @@ pub enum SchedulingPolicy {
 
 /// A clock comparison operator.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[allow(missing_docs)]
 pub enum ClockOp {
     Less,
     LessOrEqual,
@@ -178,6 +183,7 @@ impl CheckedTaskSet {
 
 /// A task-set schedulability claim.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[allow(missing_docs)]
 pub enum ScheduleClaim {
     /// Analyze the complete task set under one policy.
     Schedulable(SchedulingPolicy),

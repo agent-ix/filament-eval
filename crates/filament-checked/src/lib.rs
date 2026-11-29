@@ -36,7 +36,7 @@ pub mod construct {
     use crate::model::expression::CheckedExpression;
     use crate::model::hyper::{
         ArgumentRead, CheckedHyperClause, CheckedModelRelation, CheckedQuantifier, CopyGenerator,
-        CopyGroup, HyperForm, ObjectParameter, QuantifierKind, RelationExecution, StepRead,
+        CopyGroup, HyperForm, ObjectParameter, QuantifierKind, RelationExecution,
     };
     use crate::model::observation::{Observation, Observations};
     use crate::model::occurrence::OccurrenceMap;
@@ -46,9 +46,9 @@ pub mod construct {
     };
     use crate::model::population::{CheckedPopulationBound, PopulationDomain};
     use crate::model::protocol::{
-        CausalEdge, CheckedAttempt, CheckedControl, CheckedControlTree, CheckedJoinPolicy,
-        CheckedLoopProof, CheckedOutstanding, CheckedProtocolFairness, CheckedProtocolTarget,
-        CheckedRecommendation, ControlKind, EdgeKind, Port, PortRef, ProtocolNodeId,
+        CausalEdge, CheckedAttempt, CheckedControl, CheckedControlTree, CheckedLoopProof,
+        CheckedProtocolFairness, CheckedProtocolTarget, CheckedRecommendation, ControlKind,
+        EdgeKind, Port, PortRef, ProtocolNodeId,
     };
     use crate::model::state_clause::CheckedStateClause;
     use crate::model::state_graph::{
@@ -56,8 +56,8 @@ pub mod construct {
         StateGraphForm,
     };
     use crate::model::task::{
-        Arrival, CheckedScheduleClaim, CheckedTaskSet, Criticality, ScheduleClaim,
-        SchedulingPolicy, Task, Wcet, Workload,
+        Arrival, CheckedScheduleClaim, CheckedTaskSet, Criticality, ScheduleClaim, Task, Wcet,
+        Workload,
     };
     use crate::model::temporal::{
         CheckedFormula, FormulaNode, FormulaNodeId, ModelTimeBinding, TemporalClaim, TimeSourceKind,
@@ -536,7 +536,7 @@ pub mod construct {
 
     /// Construct one checked package state predicate.
     pub fn checked_state_predicate_package(package: PackagePredicate) -> CheckedStatePredicate {
-        CheckedStatePredicate::package(package)
+        CheckedStatePredicate::from_package(package)
     }
 
     /// Construct an admitted `possible` state-graph form.

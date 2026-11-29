@@ -145,7 +145,7 @@ impl CheckedStatePredicate {
     }
 
     #[cfg(feature = "construct")]
-    pub(crate) fn package(package: PackagePredicate) -> Self {
+    pub(crate) fn from_package(package: PackagePredicate) -> Self {
         Self {
             kind: CheckedStatePredicateKind::Package(package),
         }

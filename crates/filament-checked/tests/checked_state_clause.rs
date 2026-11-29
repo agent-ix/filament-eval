@@ -78,6 +78,8 @@ fn checked_state_clause_preserves_evaluator_data_without_source_spans() {
 
     assert_eq!(clause.name(), "post_increment");
     assert_eq!(clause.kind(), StateClauseKind::Postcondition);
+    assert_eq!(clause.observation(), ReadObservation::Post);
+    assert!(!clause.is_invariant());
     assert_eq!(clause.context(), &context);
     assert_eq!(
         clause.operation().unwrap().declaration().name(),
@@ -94,4 +96,51 @@ fn checked_state_clause_preserves_evaluator_data_without_source_spans() {
     assert_eq!(clause.claim(), &claim);
     assert!(clause.binds_result());
     assert_eq!(clause.population_bounds(), bounds);
+}
+
+#[trace("FR-104-AC-1", "FR-146-AC-3")]
+#[test]
+fn checked_state_clause_kind_selects_its_observation_and_invariant_role() {
+    let context = EffectiveId::new(
+        None,
+        OriginalDeclarationKey::new("fixture", "counter"),
+    );
+    for (index, (kind, observation, invariant)) in [
+        (StateClauseKind::Invariant, ReadObservation::Current, true),
+        (StateClauseKind::Constraint, ReadObservation::Current, false),
+        (StateClauseKind::Precondition, ReadObservation::Pre, false),
+        (StateClauseKind::Postcondition, ReadObservation::Post, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let name = format!("clause_{index}");
+        let location = ExpressionLocation::root(ExpressionOwner::StateClause {
+            clause: name.clone(),
+            index,
+        });
+        let body = construct::checked_body(vec![construct::node(
+            NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
+            ValueType::Boolean,
+            location,
+        )])
+        .expect("checked body has a root");
+        let clause: CheckedStateClause = construct::checked_state_clause(
+            name.clone(),
+            kind,
+            context.clone(),
+            None,
+            vec![("self".to_owned(), ValueType::Reference(context.clone()))],
+            body,
+            1,
+            construct::observations(Vec::new()),
+            node_key(&name),
+            Origin::new(Role::new("claim"), index as u64),
+            false,
+            Vec::new(),
+        );
+
+        assert_eq!(clause.observation(), observation);
+        assert_eq!(clause.is_invariant(), invariant);
+    }
 }

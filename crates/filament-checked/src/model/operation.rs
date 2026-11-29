@@ -5,8 +5,10 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use filament_exact::{EffectiveId, ValueType};
+use filament_exact::{EffectiveId, Identifier, NodeKey, Origin, ValueType};
 use filament_semantic_value::declaration::TypeEnvironment;
+
+use crate::key::DeclarationKey;
 
 use super::domain_package::OperationEffect;
 
@@ -105,6 +107,103 @@ impl OperationDeclaration {
     /// The declared effect frame.
     pub fn effect(&self) -> &OperationEffect {
         &self.effect
+    }
+}
+
+/// An operation named by a checked state clause or protocol attempt.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ClauseOperation {
+    declaring: EffectiveId,
+    declaration: OperationDeclaration,
+}
+
+impl ClauseOperation {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(declaring: EffectiveId, declaration: OperationDeclaration) -> Self {
+        Self {
+            declaring,
+            declaration,
+        }
+    }
+
+    /// The object type that declares the operation.
+    pub fn declaring(&self) -> &EffectiveId {
+        &self.declaring
+    }
+
+    /// The operation declaration.
+    pub fn declaration(&self) -> &OperationDeclaration {
+        &self.declaration
+    }
+}
+
+/// A checked package selection of an object type's operation.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OperationSelection {
+    object: DeclarationKey,
+    operation: Identifier,
+}
+
+impl OperationSelection {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(object: DeclarationKey, operation: Identifier) -> Self {
+        Self { object, operation }
+    }
+
+    /// The object type's declaration key.
+    pub fn object(&self) -> &DeclarationKey {
+        &self.object
+    }
+
+    /// The operation's identifier.
+    pub fn operation(&self) -> &Identifier {
+        &self.operation
+    }
+}
+
+/// The operation frame emitted for a named checked operation.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CheckedOperationFrame {
+    operation: ClauseOperation,
+    anchor: NodeKey,
+    frame: NodeKey,
+    frame_origin: Origin,
+}
+
+impl CheckedOperationFrame {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        operation: ClauseOperation,
+        anchor: NodeKey,
+        frame: NodeKey,
+        frame_origin: Origin,
+    ) -> Self {
+        Self {
+            operation,
+            anchor,
+            frame,
+            frame_origin,
+        }
+    }
+
+    /// The resolved operation.
+    pub fn operation(&self) -> &ClauseOperation {
+        &self.operation
+    }
+
+    /// The operation's `state`/`operation_anchor` node identity.
+    pub fn anchor(&self) -> NodeKey {
+        self.anchor.clone()
+    }
+
+    /// The operation's `state`/`frame` node identity.
+    pub fn frame(&self) -> NodeKey {
+        self.frame.clone()
+    }
+
+    /// The `Origin` of the frame node's own generated occurrence.
+    pub fn frame_origin(&self) -> &Origin {
+        &self.frame_origin
     }
 }
 

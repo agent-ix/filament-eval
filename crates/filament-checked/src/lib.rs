@@ -27,16 +27,18 @@ pub use node::{CheckedBody, CheckedNode, Node, NodeKind, NodeRead};
 pub mod construct {
     use alloc::vec::Vec;
 
-    use filament_exact::DivisionProfile;
-    use filament_exact::EffectiveId;
-    use filament_exact::ValueType;
+    use filament_exact::{DivisionProfile, EffectiveId, Identifier, NodeKey, Origin, ValueType};
     use filament_semantic_value::location::ExpressionLocation;
 
-    use crate::integer_division::AdmittedIntegerDivision;
-    use crate::model::domain_package::OperationEffect;
-    use crate::model::operation::{OperationDeclaration, OperationTable};
-    use crate::node::{CheckedBody, Node, NodeId};
     use crate::NodeKind;
+    use crate::integer_division::AdmittedIntegerDivision;
+    use crate::key::DeclarationKey;
+    use crate::model::domain_package::OperationEffect;
+    use crate::model::operation::{
+        CheckedOperationFrame, ClauseOperation, OperationDeclaration, OperationSelection,
+        OperationTable,
+    };
+    use crate::node::{CheckedBody, Node, NodeId};
 
     /// A pending reference literal cannot have an empty identity.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -134,5 +136,31 @@ pub mod construct {
         operations: Vec<OperationDeclaration>,
     ) {
         table.declare(owner, operations);
+    }
+
+    /// Construct an operation associated with a checked state clause.
+    pub fn clause_operation(
+        declaring: EffectiveId,
+        declaration: OperationDeclaration,
+    ) -> ClauseOperation {
+        ClauseOperation::new(declaring, declaration)
+    }
+
+    /// Construct a checked operation selection.
+    pub fn operation_selection(
+        object: DeclarationKey,
+        operation: Identifier,
+    ) -> OperationSelection {
+        OperationSelection::new(object, operation)
+    }
+
+    /// Construct the checked frame emitted for one operation.
+    pub fn checked_operation_frame(
+        operation: ClauseOperation,
+        anchor: NodeKey,
+        frame: NodeKey,
+        frame_origin: Origin,
+    ) -> CheckedOperationFrame {
+        CheckedOperationFrame::new(operation, anchor, frame, frame_origin)
     }
 }

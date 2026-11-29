@@ -1,7 +1,7 @@
 use filament_checked::node::{CheckedBody, Node, NodeId, Slot};
 use ix_trace_rs::trace;
 
-#[trace("FR-400-AC-2")]
+#[trace("FR-400-AC-4")]
 #[test]
 fn checked_expression_terms_are_available_from_the_provider_crate() {
     let _ = core::mem::size_of::<CheckedBody>();

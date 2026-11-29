@@ -126,7 +126,7 @@ fn checked_expression_terms_are_readable_but_not_forgeable() {
 }
 
 #[cfg(feature = "construct")]
-#[trace("FR-400-AC-2")]
+#[trace("FR-400-AC-7")]
 #[test]
 fn checked_body_reader_preserves_local_frame_requirements() {
     use filament_checked::{construct, NodeKind};

@@ -88,6 +88,7 @@ The `construct` feature of `filament-checked` exposes the constructors of checke
 make fmt-check       # formatting
 make lint            # clippy, warnings are errors
 make test            # cargo test, default and all features
+make test-construct-disabled # compile-fail doctest with construct off
 make build-no-std    # build for thumbv7em-none-eabi
 make deny            # license and source policy
 make docs            # rustdoc, warnings are errors

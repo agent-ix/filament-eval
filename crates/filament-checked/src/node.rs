@@ -17,6 +17,7 @@ use filament_semantic_value::declaration::{
     CheckedEquality, EqualityOperand, EqualityOperator, FieldRef,
 };
 use filament_semantic_value::location::ExpressionLocation;
+use ix_trace_rs::implements;
 
 use crate::integer_division::AdmittedIntegerDivision;
 use crate::key::DeclarationKey;
@@ -29,6 +30,11 @@ pub type Slot = usize;
 pub struct NodeId(usize);
 
 impl NodeId {
+    #[cfg(feature = "construct")]
+    pub(crate) fn from_index(index: usize) -> Self {
+        Self(index)
+    }
+
     /// The position of this node in its body.
     pub fn index(self) -> usize {
         self.0
@@ -705,6 +711,375 @@ pub enum NodeKind<Child = NodeId, Literal = CheckedLiteral> {
     __SeamProbe,
 }
 
+/// One checked expression node with its admitted operation, type and source
+/// location. Checker-only producer facts and source forms remain in the
+/// checker, keyed by this node's identity.
+///
+/// Its fields are private so downstream code can read checked nodes but only
+/// the checker can construct them through the `construct` feature.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Node {
+    kind: NodeKind<NodeId>,
+    value_type: ValueType,
+    location: ExpressionLocation,
+}
+
+impl Node {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        kind: NodeKind<NodeId>,
+        value_type: ValueType,
+        location: ExpressionLocation,
+    ) -> Self {
+        Self {
+            kind,
+            value_type,
+            location,
+        }
+    }
+
+    /// The checked operation and its child node identities.
+    pub fn kind(&self) -> &NodeKind {
+        &self.kind
+    }
+
+    /// The static value type admitted for this node.
+    pub fn value_type(&self) -> &ValueType {
+        &self.value_type
+    }
+
+    /// The authored expression location retained for this node.
+    pub fn location(&self) -> &ExpressionLocation {
+        &self.location
+    }
+}
+
+/// A checked expression arena whose root is the final node.
+///
+/// Nodes refer to children by arena index, so reading or cloning a deep body
+/// does not recurse through the expression tree. Only the checker constructs
+/// a body; callers can read it through [`CheckedNode`].
+#[derive(Clone, Debug)]
+pub struct CheckedBody {
+    nodes: Vec<Node>,
+}
+
+impl PartialEq for CheckedBody {
+    fn eq(&self, other: &Self) -> bool {
+        self.nodes == other.nodes
+    }
+}
+
+impl CheckedBody {
+    #[cfg(feature = "construct")]
+    pub(crate) fn try_new(nodes: Vec<Node>) -> Option<Self> {
+        if nodes.is_empty() {
+            return None;
+        }
+        Some(Self { nodes })
+    }
+
+    /// The number of nodes stored in this body.
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    /// Whether this body has no nodes. Checked bodies always have a root.
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
+    /// The id of the body root, which is stored last.
+    pub fn root(&self) -> CheckedNode<'_> {
+        CheckedNode {
+            body: self,
+            id: NodeId(self.nodes.len() - 1),
+        }
+    }
+
+    /// The node named by `id`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `id` does not name a node in this body. Checked terms can
+    /// only be constructed by the checker, which validates child identities.
+    pub fn node(&self, id: NodeId) -> CheckedNode<'_> {
+        assert!(id.0 < self.nodes.len(), "{id:?} names no node of this body");
+        CheckedNode { body: self, id }
+    }
+
+    /// Create the node id assigned to one position in a fixture body.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn id_at(index: usize) -> NodeId {
+        NodeId(index)
+    }
+
+    /// Whether any node reads the local `slot`.
+    pub fn reads_local(&self, slot: Slot) -> bool {
+        self.nodes
+            .iter()
+            .any(|node| matches!(&node.kind, NodeKind::Local(read) if *read == slot))
+    }
+
+    /// The number of slots needed when the first `bound` slots are parameters.
+    pub fn frame_slots(&self, bound: usize) -> usize {
+        let mut required = bound;
+        for node in &self.nodes {
+            match &node.kind {
+                NodeKind::Local(slot)
+                | NodeKind::Let { slot, .. }
+                | NodeKind::Query { slot, .. }
+                | NodeKind::Seq { slot, .. } => {
+                    required = required.max(slot.saturating_add(1));
+                }
+                NodeKind::Fold {
+                    accumulator,
+                    binder,
+                    ..
+                } => {
+                    required = required
+                        .max(accumulator.saturating_add(1))
+                        .max(binder.saturating_add(1));
+                }
+                _ => {}
+            }
+        }
+        required
+    }
+}
+
+/// A borrowed node qualified by the checked body that owns its id.
+#[derive(Clone, Copy, Debug)]
+pub struct CheckedNode<'a> {
+    body: &'a CheckedBody,
+    id: NodeId,
+}
+
+impl<'a> CheckedNode<'a> {
+    fn stored(self) -> &'a Node {
+        &self.body.nodes[self.id.0]
+    }
+
+    /// The body's id of this node.
+    pub fn id(self) -> NodeId {
+        self.id
+    }
+
+    /// The checked body that owns this node.
+    pub fn body(self) -> &'a CheckedBody {
+        self.body
+    }
+
+    /// The operation stored at this node.
+    pub fn kind(self) -> &'a NodeKind {
+        self.stored().kind()
+    }
+
+    /// The node's admitted static value type.
+    pub fn value_type(self) -> &'a ValueType {
+        self.stored().value_type()
+    }
+
+    /// The source location of this node.
+    pub fn location(self) -> &'a ExpressionLocation {
+        self.stored().location()
+    }
+
+    /// The node named by `id`, when `id` belongs to this body's arena.
+    pub fn at(self, id: NodeId) -> CheckedNode<'a> {
+        self.body.node(id)
+    }
+
+    /// Read this node with each child qualified by the same owning body.
+    pub fn read(self) -> NodeRead<'a, CheckedNode<'a>> {
+        let node = self.stored();
+        NodeRead::from_stored(&node.kind, &node.value_type, &node.location, |id| {
+            CheckedNode {
+                body: self.body,
+                id: *id,
+            }
+        })
+    }
+
+    /// The direct operands in evaluation order.
+    pub fn children(self) -> Vec<CheckedNode<'a>> {
+        let mut children = Vec::new();
+        match try_for_each_node_child(self.kind(), &mut |id| {
+            children.push(self.at(id));
+            Ok::<(), core::convert::Infallible>(())
+        }) {
+            Ok(()) => children,
+            Err(never) => match never {},
+        }
+    }
+
+    /// Visit direct operands in evaluation order without allocating a list.
+    pub fn try_for_each_child<E>(
+        self,
+        child: &mut impl FnMut(CheckedNode<'a>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        try_for_each_node_child(self.kind(), &mut |id| child(self.at(id)))
+    }
+}
+
+fn try_for_each_node_child<E>(
+    kind: &NodeKind<NodeId>,
+    child: &mut impl FnMut(NodeId) -> Result<(), E>,
+) -> Result<(), E> {
+    match kind {
+        NodeKind::Literal(_)
+        | NodeKind::ReferenceLiteral { .. }
+        | NodeKind::Local(_)
+        | NodeKind::ProtocolReference { .. }
+        | NodeKind::PopulationObjects { .. }
+        | NodeKind::NamedPopulation { .. } => Ok(()),
+        NodeKind::Seq {
+            low, high, body, ..
+        } => [*low, *high, *body].into_iter().try_for_each(child),
+        NodeKind::Coerce(operand, _)
+        | NodeKind::Negate(operand)
+        | NodeKind::QuantityNegate(operand)
+        | NodeKind::Not(operand)
+        | NodeKind::Field { operand, .. }
+        | NodeKind::Attribute {
+            reference: operand, ..
+        }
+        | NodeKind::History {
+            reference: operand, ..
+        }
+        | NodeKind::Navigate {
+            reference: operand, ..
+        }
+        | NodeKind::Present(operand)
+        | NodeKind::PlacePresence {
+            reference: operand, ..
+        }
+        | NodeKind::SlotPresence {
+            reference: operand, ..
+        }
+        | NodeKind::Value(operand)
+        | NodeKind::OptionSome(operand)
+        | NodeKind::ConvertCollection { operand, .. }
+        | NodeKind::ConvertScalar(_, operand)
+        | NodeKind::ConvertText(_, operand)
+        | NodeKind::IeeeToRational(operand, _)
+        | NodeKind::RationalNegate(operand, _)
+        | NodeKind::DecimalNegate(operand, _)
+        | NodeKind::ConvertDecimal(operand, _)
+        | NodeKind::Flatten(operand)
+        | NodeKind::Size(operand)
+        | NodeKind::BytesLength(operand)
+        | NodeKind::DropFirst(operand)
+        | NodeKind::Pre(operand) => [*operand].into_iter().try_for_each(child),
+        NodeKind::PlaceReference {
+            reference, slots, ..
+        } => {
+            child(*reference)?;
+            slots.iter().copied().try_for_each(child)
+        }
+        NodeKind::Let { value, body, .. } => [*value, *body].into_iter().try_for_each(child),
+        NodeKind::If {
+            condition,
+            then,
+            otherwise,
+        } => [*condition, *then, *otherwise]
+            .into_iter()
+            .try_for_each(child),
+        NodeKind::Arithmetic(_, left, right)
+        | NodeKind::IntegerDivision { left, right, .. }
+        | NodeKind::Divide { left, right, .. }
+        | NodeKind::Rational { left, right, .. }
+        | NodeKind::Decimal { left, right, .. }
+        | NodeKind::Ieee(_, _, left, right)
+        | NodeKind::Quantity(_, left, right)
+        | NodeKind::QuantityScale {
+            quantity: left,
+            factor: right,
+        }
+        | NodeKind::QuantityScaleDiv {
+            quantity: left,
+            factor: right,
+        }
+        | NodeKind::Index {
+            collection: left,
+            index: right,
+            ..
+        }
+        | NodeKind::QuantityPower(left, right)
+        | NodeKind::Order(_, _, left, right)
+        | NodeKind::Equality(_, _, left, right)
+        | NodeKind::IeeeNumericEquality(left, right)
+        | NodeKind::IeeeTotalOrder(_, left, right)
+        | NodeKind::IeeeBitIdentical(left, right)
+        | NodeKind::BytesConcat(left, right)
+        | NodeKind::Connective(_, _, left, right)
+        | NodeKind::Contains(left, right)
+        | NodeKind::RemoveOne(left, right)
+        | NodeKind::Reaches {
+            source: left,
+            target: right,
+            ..
+        }
+        | NodeKind::ReachesEnd {
+            source: left,
+            target: right,
+            ..
+        } => [*left, *right].into_iter().try_for_each(child),
+        NodeKind::TupleProject { operand, .. } => [*operand].into_iter().try_for_each(child),
+        NodeKind::IeeeSquareRoot(_, operand) => [*operand].into_iter().try_for_each(child),
+        NodeKind::IeeeFloat32Fma(_, first, second, third)
+        | NodeKind::IeeeFloat64Fma(_, first, second, third) => {
+            [*first, *second, *third].into_iter().try_for_each(child)
+        }
+        NodeKind::Call { arguments, .. }
+        | NodeKind::ImportedCall { arguments, .. }
+        | NodeKind::Tuple { arguments, .. }
+        | NodeKind::UnionValue { arguments, .. } => arguments.iter().copied().try_for_each(child),
+        NodeKind::Record { slots, .. } => slots
+            .iter()
+            .filter_map(|slot| match slot {
+                RecordSlot::<NodeId>::Present(node) => Some(*node),
+                RecordSlot::<NodeId>::Absent | RecordSlot::<NodeId>::Null => None,
+            })
+            .try_for_each(child),
+        NodeKind::Collection { elements, .. } => elements.iter().copied().try_for_each(child),
+        NodeKind::Query { source, body, .. } => [*source, *body].into_iter().try_for_each(child),
+        NodeKind::Fold {
+            source,
+            step,
+            identity,
+            ..
+        } => {
+            child(*source)?;
+            if let Some(identity) = identity {
+                child(*identity)?;
+            }
+            child(*step)
+        }
+        NodeKind::AllInstances { population } => [*population].into_iter().try_for_each(child),
+        NodeKind::Case {
+            scrutinee, arms, ..
+        } => core::iter::once(*scrutinee)
+            .chain(arms.iter().map(|arm| arm.body))
+            .try_for_each(child),
+        NodeKind::Lookup {
+            population,
+            reference,
+            ..
+        } => [*population, *reference].into_iter().try_for_each(child),
+        NodeKind::Dispatch {
+            receiver,
+            arguments,
+            ..
+        } => {
+            child(*receiver)?;
+            arguments.iter().copied().try_for_each(child)
+        }
+        #[cfg(seam_probe)]
+        NodeKind::__SeamProbe => unreachable!("never constructed outside the probe build"),
+    }
+}
+
 /// A borrowed node read from an admitted, owner-qualified source.
 ///
 /// This descriptor alone carries no admission authority.
@@ -751,6 +1126,20 @@ impl<'a, Child> NodeRead<'a, Child> {
     /// descriptor. `child` supplies handles from the same owning view; the
     /// caller remains responsible for that ownership guarantee. The result
     /// is plain data and grants no evaluation authority.
+    #[implements(
+        "FR-001-AC-1",
+        "FR-001-AC-2",
+        "FR-001-AC-3",
+        "FR-001-AC-4",
+        "FR-001-AC-5",
+        "FR-001-AC-6",
+        "FR-002-AC-1",
+        "FR-002-AC-2",
+        "FR-002-AC-3",
+        "FR-002-AC-4",
+        "FR-002-AC-5",
+        "FR-002-AC-6"
+    )]
     pub fn from_stored(
         operation: &'a NodeKind,
         value_type: &'a ValueType,
@@ -1180,8 +1569,9 @@ mod tests {
     use super::{Connective, ConnectiveOrigin, NodeId, NodeKind, NodeRead, OrderedKind};
     use filament_exact::{FloatType, IeeeWidth, RoundingMode, ValueType};
     use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
+    use ix_trace_rs::trace;
 
-    /// Trace: FR-001-AC-1, FR-001-AC-6
+    #[trace("FR-001-AC-1", "FR-001-AC-6")]
     #[test]
     fn float32_fma_read_retains_rounding_and_three_operand_order() {
         let operation = NodeKind::IeeeFloat32Fma(
@@ -1203,7 +1593,7 @@ mod tests {
         assert_eq!((first, second, third), (11, 12, 13));
     }
 
-    /// Trace: FR-001-AC-2, FR-001-AC-6
+    #[trace("FR-001-AC-2", "FR-001-AC-6")]
     #[test]
     fn float64_fma_read_has_distinct_identity_and_operand_order() {
         let operation = NodeKind::IeeeFloat64Fma(
@@ -1225,7 +1615,7 @@ mod tests {
         assert_eq!((first, second, third), (14, 15, 16));
     }
 
-    /// Trace: FR-001-AC-3, FR-001-AC-5, FR-001-AC-6
+    #[trace("FR-001-AC-3", "FR-001-AC-5", "FR-001-AC-6")]
     #[test]
     fn total_order_read_retains_float_domain_without_ordinary_order() {
         let operation = NodeKind::IeeeTotalOrder(OrderedKind::Float, NodeId(7), NodeId(8));
@@ -1239,7 +1629,7 @@ mod tests {
         assert_eq!((left, right), (17, 18));
     }
 
-    /// Trace: FR-001-AC-4, FR-001-AC-6
+    #[trace("FR-001-AC-4", "FR-001-AC-6")]
     #[test]
     fn bit_identity_read_retains_distinct_identity_and_operand_order() {
         let operation = NodeKind::IeeeBitIdentical(NodeId(9), NodeId(10));
@@ -1252,7 +1642,7 @@ mod tests {
         assert_eq!((left, right), (19, 20));
     }
 
-    /// Trace: FR-002-AC-1, FR-002-AC-2
+    #[trace("FR-002-AC-1", "FR-002-AC-2")]
     #[test]
     fn connective_read_retains_operator_and_operand_order() {
         let value_type = ValueType::Boolean;
@@ -1284,7 +1674,7 @@ mod tests {
         read_origin
     }
 
-    /// Trace: FR-002-AC-3
+    #[trace("FR-002-AC-3")]
     #[test]
     fn authored_connective_reads_authored() {
         let location = ExpressionLocation::root(ExpressionOwner::Expression);
@@ -1294,7 +1684,7 @@ mod tests {
         );
     }
 
-    /// Trace: FR-002-AC-4
+    #[trace("FR-002-AC-4")]
     #[test]
     fn synthesized_connective_reads_synthesized() {
         let location = ExpressionLocation::root(ExpressionOwner::Expression);
@@ -1304,7 +1694,7 @@ mod tests {
         );
     }
 
-    /// Trace: FR-002-AC-5
+    #[trace("FR-002-AC-5")]
     #[test]
     fn connective_origin_does_not_depend_on_read_location() {
         let root = ExpressionLocation::root(ExpressionOwner::Expression);
@@ -1317,7 +1707,7 @@ mod tests {
         }
     }
 
-    /// Trace: FR-002-AC-6
+    #[trace("FR-002-AC-6")]
     #[test]
     fn authored_and_synthesized_connectives_are_distinct_nodes() {
         let authored: NodeKind = NodeKind::Connective(

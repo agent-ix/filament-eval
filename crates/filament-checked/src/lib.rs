@@ -30,13 +30,14 @@ pub mod construct {
     use filament_exact::{DivisionProfile, EffectiveId, Identifier, NodeKey, Origin, ValueType};
     use filament_semantic_value::location::ExpressionLocation;
 
+    use crate::NodeKind;
     use crate::integer_division::AdmittedIntegerDivision;
     use crate::key::DeclarationKey;
     use crate::model::domain_package::OperationEffect;
     use crate::model::expression::CheckedExpression;
     use crate::model::hyper::{
         ArgumentRead, CheckedHyperClause, CheckedModelRelation, CheckedQuantifier, CopyGenerator,
-        CopyGroup, HyperForm, HyperUnsupported, ObjectParameter, QuantifierKind, RelationExecution,
+        CopyGroup, HyperForm, ObjectParameter, QuantifierKind, RelationExecution,
     };
     use crate::model::observation::{Observation, Observations};
     use crate::model::occurrence::OccurrenceMap;
@@ -72,7 +73,6 @@ pub mod construct {
     };
     use crate::node::AuthoredBound;
     use crate::node::{CheckedBody, Node, NodeId};
-    use crate::NodeKind;
     use filament_semantic_value::temporal::StateClauseKind;
 
     /// Construct an evaluator-facing checked operation clause.

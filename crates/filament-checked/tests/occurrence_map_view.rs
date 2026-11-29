@@ -2,9 +2,9 @@
 //! FR-400's occurrence read view preserves evaluation-visible keys and locations.
 
 use filament_checked::construct;
+use filament_exact::{NodeKey, Origin, PathSegment, Role};
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use filament_semantic_value::provenance::OccurrenceKey;
-use filament_exact::{NodeKey, Origin, PathSegment, Role};
 use ix_trace_rs::trace;
 
 fn node(name: &str) -> NodeKey {
@@ -26,14 +26,8 @@ fn location(index: usize) -> ExpressionLocation {
 #[trace("FR-400-AC-8")]
 #[test]
 fn occurrence_read_view_preserves_keys_and_locations() {
-    let first_key = OccurrenceKey::new(
-        node("z-body"),
-        Origin::new(Role::new("expression"), 0),
-    );
-    let second_key = OccurrenceKey::new(
-        node("a-body"),
-        Origin::new(Role::new("expression"), 1),
-    );
+    let first_key = OccurrenceKey::new(node("z-body"), Origin::new(Role::new("expression"), 0));
+    let second_key = OccurrenceKey::new(node("a-body"), Origin::new(Role::new("expression"), 1));
     let first_location = location(0);
     let second_location = location(1);
     let occurrences = construct::occurrence_map(vec![
@@ -41,9 +35,7 @@ fn occurrence_read_view_preserves_keys_and_locations() {
         (second_key.clone(), second_location.clone()),
     ]);
 
-    let read: Vec<_> = occurrences
-        .iter_role(&Role::new("expression"))
-        .collect();
+    let read: Vec<_> = occurrences.iter_role(&Role::new("expression")).collect();
     assert_eq!(
         read,
         vec![

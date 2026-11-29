@@ -41,6 +41,7 @@ pub mod construct {
         OperationTable,
     };
     use crate::model::population::{CheckedPopulationBound, PopulationDomain};
+    use crate::model::state_clause::CheckedStateClause;
     use crate::model::temporal::{
         CheckedFormula, FormulaNode, FormulaNodeId, ModelTimeBinding, TemporalClaim, TimeSourceKind,
     };
@@ -48,7 +49,9 @@ pub mod construct {
     use crate::model::type_node::{
         CheckedTypeNode, CompositeForm, ScalarShape, SumVariant, SumVariants,
     };
+    use crate::node::AuthoredBound;
     use crate::node::{CheckedBody, Node, NodeId};
+    use filament_semantic_value::temporal::StateClauseKind;
 
     /// A pending reference literal cannot have an empty identity.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -213,6 +216,38 @@ pub mod construct {
         maximum: u64,
     ) -> CheckedPopulationBound {
         CheckedPopulationBound::new(label, model, population, maximum)
+    }
+
+    /// Construct one admitted state clause without its checker-side declaration spans.
+    #[allow(clippy::too_many_arguments)]
+    pub fn checked_state_clause(
+        name: alloc::string::String,
+        kind: StateClauseKind,
+        context: EffectiveId,
+        operation: Option<ClauseOperation>,
+        parameters: alloc::vec::Vec<(alloc::string::String, ValueType)>,
+        body: CheckedBody,
+        slots: usize,
+        observations: Observations,
+        identity: NodeKey,
+        claim: Origin,
+        has_result: bool,
+        bounds: alloc::vec::Vec<AuthoredBound>,
+    ) -> CheckedStateClause {
+        CheckedStateClause::new(
+            name,
+            kind,
+            context,
+            operation,
+            parameters,
+            body,
+            slots,
+            observations,
+            identity,
+            claim,
+            has_result,
+            bounds,
+        )
     }
 
     /// Construct a temporal-satisfaction claim without its checker-side punctual span.

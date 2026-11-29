@@ -395,7 +395,7 @@ fn normalize_path_source(source: &str, _version: &str) -> String {
     let source = source.strip_prefix("file://").unwrap_or(source);
     let source = source.replace("%23", "#").replace("%20", " ");
     let source = source.trim_start_matches("//");
-    source.split('#').next().unwrap_or(&source).to_owned()
+    source.split('#').next().unwrap_or(source).to_owned()
 }
 
 #[implements("NFR-016-AC-7")]

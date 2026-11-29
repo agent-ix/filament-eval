@@ -825,6 +825,10 @@ pub struct CheckedTimedModel {
 }
 impl CheckedTimedModel {
     #[cfg(feature = "construct")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "field-for-field checked projection constructor; grouping would duplicate the record schema"
+    )]
     pub(crate) fn new(
         model: String,
         model_node: NodeKey,

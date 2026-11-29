@@ -182,6 +182,48 @@ pub enum ControlStep {
     CompensationTemplate,
 }
 
+/// Evaluator-readable FIFO ordering premise for a protocol channel.
+#[derive(Clone, Debug, PartialEq)]
+#[allow(missing_docs)]
+pub struct CheckedFifoOrdering {
+    binder: String,
+    value_type: ValueType,
+    key: CheckedBody,
+    slots: usize,
+}
+impl CheckedFifoOrdering {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        binder: String,
+        value_type: ValueType,
+        key: CheckedBody,
+        slots: usize,
+    ) -> Self {
+        Self {
+            binder,
+            value_type,
+            key,
+            slots,
+        }
+    }
+    /// FIFO binder name.
+    pub fn binder(&self) -> &str {
+        &self.binder
+    }
+    /// FIFO binder value type.
+    pub const fn value_type(&self) -> &ValueType {
+        &self.value_type
+    }
+    /// Checked key expression.
+    pub const fn key(&self) -> &CheckedBody {
+        &self.key
+    }
+    /// Checked key slot count.
+    pub const fn slots(&self) -> usize {
+        self.slots
+    }
+}
+
 /// Evaluator-readable ordering premise for a protocol channel.
 #[derive(Clone, Debug, PartialEq)]
 #[allow(missing_docs)]
@@ -189,12 +231,7 @@ pub enum CheckedOrdering {
     /// Messages have no declared ordering guarantee.
     Unordered,
     /// FIFO ordering by a checked key expression.
-    Fifo {
-        binder: String,
-        value_type: ValueType,
-        key: Box<CheckedBody>,
-        slots: usize,
-    },
+    Fifo(Box<CheckedFifoOrdering>),
 }
 
 /// One source-free checked protocol channel.
@@ -212,6 +249,10 @@ pub struct CheckedChannel {
 }
 impl CheckedChannel {
     #[cfg(feature = "construct")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "field-for-field checked projection constructor; grouping would duplicate the record schema"
+    )]
     pub(crate) fn new(
         name: String,
         from: String,
@@ -1228,6 +1269,10 @@ pub struct CheckedProtocol {
 }
 impl CheckedProtocol {
     #[cfg(feature = "construct")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "field-for-field checked projection constructor; grouping would duplicate the record schema"
+    )]
     pub(crate) fn new(
         name: String,
         resolved_anchors: Vec<ProtocolNodeId>,

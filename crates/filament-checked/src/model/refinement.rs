@@ -407,6 +407,10 @@ pub struct CheckedRefinement {
 }
 impl CheckedRefinement {
     #[cfg(feature = "construct")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "field-for-field checked projection constructor; grouping would duplicate the record schema"
+    )]
     pub(crate) fn new(
         name: String,
         abstract_model: String,

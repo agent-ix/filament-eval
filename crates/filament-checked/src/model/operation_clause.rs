@@ -25,6 +25,10 @@ pub struct CheckedOperationClause {
 }
 impl CheckedOperationClause {
     #[cfg(feature = "construct")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "field-for-field checked projection constructor; grouping would duplicate the record schema"
+    )]
     pub(crate) fn new(
         operation: DeclarationKey,
         declaring: EffectiveId,

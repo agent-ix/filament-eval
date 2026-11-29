@@ -649,6 +649,10 @@ pub struct CheckedProbabilisticClaim {
 }
 impl CheckedProbabilisticClaim {
     #[cfg(feature = "construct")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "field-for-field checked projection constructor; grouping would duplicate the record schema"
+    )]
     pub(crate) fn new(
         name: String,
         subject: String,

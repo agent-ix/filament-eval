@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-400-AC-5's checked type-node data family.
+#![cfg(feature = "construct")]
 
 use filament_checked::construct;
 use filament_checked::model::type_node::{CheckedTypeNode, CompositeForm, ScalarShape};

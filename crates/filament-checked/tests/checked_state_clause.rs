@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-400's evaluator-facing checked state clause record.
+#![cfg(feature = "construct")]
 
 use filament_checked::construct;
 use filament_checked::key::DeclarationKey;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-400's span-free temporal clause values.
+#![cfg(feature = "construct")]
 
 use std::collections::{BTreeMap, BTreeSet};
 

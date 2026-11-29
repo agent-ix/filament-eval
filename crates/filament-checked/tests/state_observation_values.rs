@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-400's state observation and population-bound read values.
+#![cfg(feature = "construct")]
 
 use filament_checked::construct;
 use filament_checked::model::observation::{Observation as ReadObservation, Observations};

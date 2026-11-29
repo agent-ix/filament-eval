@@ -30,6 +30,7 @@ pub mod construct {
     use filament_exact::{DivisionProfile, EffectiveId, Identifier, NodeKey, Origin, ValueType};
     use filament_semantic_value::location::ExpressionLocation;
 
+    use crate::NodeKind;
     use crate::integer_division::AdmittedIntegerDivision;
     use crate::key::DeclarationKey;
     use crate::model::dispatch::{DispatchCandidate, DispatchTable};
@@ -60,14 +61,15 @@ pub mod construct {
         AccessClass, CaptureOwner, CaptureStage, CausalEdge, CheckedAccess, CheckedActivation,
         CheckedAttempt, CheckedAwait, CheckedBinder, CheckedCapture, CheckedCase, CheckedChannel,
         CheckedChoice, CheckedCommit, CheckedCompensation, CheckedConnection, CheckedControl,
-        CheckedControlTree, CheckedDeadline, CheckedFence, CheckedLifetime, CheckedLoopProof,
-        CheckedMemory, CheckedNodeBody, CheckedObligations, CheckedOperationNodes, CheckedOwner,
-        CheckedParallel, CheckedParallelMemory, CheckedProtocol, CheckedProtocolBinderKey,
-        CheckedProtocolFairness, CheckedProtocolNodeKeys, CheckedProtocolTarget,
-        CheckedRecommendation, CheckedRecovery, CheckedRelated, CheckedRelationship, CheckedRepeat,
-        CheckedReplicatedRole, CheckedRequirement, CheckedRetry, CheckedRole, CheckedScheduling,
-        CheckedSlotBinder, CheckedSlotScopes, CheckedSlots, CheckedTerminalMember, CheckedVia,
-        ConnectionDirection, ControlKind, EdgeKind, Port, PortRef, ProtocolNodeId,
+        CheckedControlTree, CheckedDeadline, CheckedFence, CheckedFifoOrdering, CheckedLifetime,
+        CheckedLoopProof, CheckedMemory, CheckedNodeBody, CheckedObligations,
+        CheckedOperationNodes, CheckedOwner, CheckedParallel, CheckedParallelMemory,
+        CheckedProtocol, CheckedProtocolBinderKey, CheckedProtocolFairness,
+        CheckedProtocolNodeKeys, CheckedProtocolTarget, CheckedRecommendation, CheckedRecovery,
+        CheckedRelated, CheckedRelationship, CheckedRepeat, CheckedReplicatedRole,
+        CheckedRequirement, CheckedRetry, CheckedRole, CheckedScheduling, CheckedSlotBinder,
+        CheckedSlotScopes, CheckedSlots, CheckedTerminalMember, CheckedVia, ConnectionDirection,
+        ControlKind, EdgeKind, Port, PortRef, ProtocolNodeId,
     };
     use crate::model::refinement::{
         CheckedFieldRow, CheckedHistoryRow, CheckedHistoryUpdate, CheckedObjectRow,
@@ -99,7 +101,6 @@ pub mod construct {
     };
     use crate::node::AuthoredBound;
     use crate::node::{CheckedBody, Node, NodeId};
-    use crate::NodeKind;
     use filament_semantic_value::temporal::StateClauseKind;
 
     /// Construct one source-free dispatch candidate.
@@ -356,6 +357,10 @@ pub mod construct {
     }
 
     /// Construct the evaluator-readable outer refinement projection.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "field-for-field checked projection constructor; grouping would duplicate the record schema"
+    )]
     pub fn checked_refinement(
         name: alloc::string::String,
         abstract_model: alloc::string::String,
@@ -462,6 +467,10 @@ pub mod construct {
     }
 
     /// Construct an evaluator-readable probabilistic claim.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "field-for-field checked projection constructor; grouping would duplicate the record schema"
+    )]
     pub fn checked_probabilistic_claim(
         name: alloc::string::String,
         subject: alloc::string::String,
@@ -705,6 +714,20 @@ pub mod construct {
     }
 
     /// Construct a checked protocol channel.
+    pub fn checked_fifo_ordering(
+        binder: alloc::string::String,
+        value_type: ValueType,
+        key: CheckedBody,
+        slots: usize,
+    ) -> CheckedFifoOrdering {
+        CheckedFifoOrdering::new(binder, value_type, key, slots)
+    }
+
+    /// Construct a checked protocol channel.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "field-for-field checked projection constructor; grouping would duplicate the record schema"
+    )]
     pub fn checked_channel(
         name: alloc::string::String,
         from: alloc::string::String,
@@ -1054,6 +1077,10 @@ pub mod construct {
     }
 
     /// Construct an evaluator-readable checked protocol.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "field-for-field checked projection constructor; grouping would duplicate the record schema"
+    )]
     pub fn checked_protocol(
         name: alloc::string::String,
         resolved_anchors: alloc::vec::Vec<ProtocolNodeId>,

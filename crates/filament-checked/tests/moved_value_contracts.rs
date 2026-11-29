@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-400 source-free checked values retain evaluator-readable data.
+#![cfg(feature = "construct")]
 
 use std::collections::BTreeMap;
 
@@ -620,12 +621,16 @@ fn function_collection_preserves_index_identity_body_and_callable_filtering() {
     assert_eq!(callable.result(), &filament_exact::ValueType::Boolean);
     assert!(callable.is_importable());
     assert!(functions.callable("internal").is_none());
-    assert!(functions
-        .callable_by_identity(&node("first-function"))
-        .is_some());
-    assert!(functions
-        .callable_by_identity(&node("second-function"))
-        .is_none());
+    assert!(
+        functions
+            .callable_by_identity(&node("first-function"))
+            .is_some()
+    );
+    assert!(
+        functions
+            .callable_by_identity(&node("second-function"))
+            .is_none()
+    );
 }
 
 #[trace("FR-400-AC-8")]
@@ -1100,7 +1105,7 @@ fn probabilistic_claim_construct_preserves_form_activation_and_identity() {
         ProbForm::Reach {
             bound: Bound::AtLeast(value),
             target: ReachTarget::Always(predicate),
-        } if *value == rational(3)
+        } if value == &rational(3)
             && predicate.package_node() == Some(&node("predicate"))
             && predicate.slots() == 2
     ));
@@ -1264,26 +1269,21 @@ fn boxed_hyper_argument_and_fifo_ordering_preserve_payloads() {
     );
 
     let (key_body, _) = boolean_body("fifo key");
-    let ordering = CheckedOrdering::Fifo {
-        binder: "message".to_owned(),
-        value_type: filament_exact::ValueType::Boolean,
-        key: Box::new(key_body),
-        slots: 2,
-    };
-    let CheckedOrdering::Fifo {
-        binder,
-        value_type,
-        key,
-        slots,
-    } = &ordering
-    else {
+    let fifo = construct::checked_fifo_ordering(
+        "message".to_owned(),
+        filament_exact::ValueType::Boolean,
+        key_body,
+        2,
+    );
+    let ordering = CheckedOrdering::Fifo(Box::new(fifo));
+    let CheckedOrdering::Fifo(fifo) = &ordering else {
         panic!("FIFO ordering retains its variant");
     };
-    assert_eq!(binder, "message");
-    assert_eq!(value_type, &filament_exact::ValueType::Boolean);
-    assert_eq!(*slots, 2);
+    assert_eq!(fifo.binder(), "message");
+    assert_eq!(fifo.value_type(), &filament_exact::ValueType::Boolean);
+    assert_eq!(fifo.slots(), 2);
     assert!(matches!(
-        key.root().kind(),
+        fifo.key().root().kind(),
         NodeKind::Literal(CheckedLiteral(Value::Boolean(true)))
     ));
 }

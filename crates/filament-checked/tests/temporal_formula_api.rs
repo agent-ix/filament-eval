@@ -21,6 +21,7 @@ fn formula_read_preserves_arena_order_and_root_id() {
     );
 
     assert_eq!(formula.root(), root);
+    assert!(formula.is_safety());
     assert_eq!(
         formula.nodes(),
         &[

@@ -9,6 +9,7 @@ pub mod occurrence;
 pub mod operation;
 pub mod population;
 pub mod state_clause;
+pub mod state_graph;
 pub mod temporal;
 pub mod terminal;
 pub mod type_invariant;

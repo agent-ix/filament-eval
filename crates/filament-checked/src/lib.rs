@@ -30,7 +30,6 @@ pub mod construct {
     use filament_exact::{DivisionProfile, EffectiveId, Identifier, NodeKey, Origin, ValueType};
     use filament_semantic_value::location::ExpressionLocation;
 
-    use crate::NodeKind;
     use crate::integer_division::AdmittedIntegerDivision;
     use crate::key::DeclarationKey;
     use crate::model::domain_package::OperationEffect;
@@ -42,16 +41,21 @@ pub mod construct {
     };
     use crate::model::population::{CheckedPopulationBound, PopulationDomain};
     use crate::model::state_clause::CheckedStateClause;
-    use crate::model::terminal::{CheckedTerminal, CheckedTerminalPredicate, TerminalDeclaration};
+    use crate::model::state_graph::{
+        CheckedPredicateBody, CheckedStatePredicate, OverParameter, PackagePredicate,
+        StateGraphForm,
+    };
     use crate::model::temporal::{
         CheckedFormula, FormulaNode, FormulaNodeId, ModelTimeBinding, TemporalClaim, TimeSourceKind,
     };
+    use crate::model::terminal::{CheckedTerminal, CheckedTerminalPredicate, TerminalDeclaration};
     use crate::model::type_invariant::{CheckedTypeInvariant, TypeSlot};
     use crate::model::type_node::{
         CheckedTypeNode, CompositeForm, ScalarShape, SumVariant, SumVariants,
     };
     use crate::node::AuthoredBound;
     use crate::node::{CheckedBody, Node, NodeId};
+    use crate::NodeKind;
     use filament_semantic_value::temporal::StateClauseKind;
 
     /// A pending reference literal cannot have an empty identity.
@@ -249,6 +253,73 @@ pub mod construct {
             has_result,
             bounds,
         )
+    }
+
+    /// Construct the checked body and evaluation slots of a state predicate.
+    pub fn checked_predicate_body(
+        parameters: alloc::vec::Vec<(alloc::string::String, ValueType)>,
+        body: CheckedBody,
+        slots: usize,
+    ) -> CheckedPredicateBody {
+        CheckedPredicateBody::new(parameters, body, slots)
+    }
+
+    /// Construct a package predicate with its admitted node and binding view.
+    pub fn package_predicate(
+        node: NodeKey,
+        slots: usize,
+        binders: alloc::vec::Vec<NodeKey>,
+        state_clause_owner: Option<(alloc::string::String, usize)>,
+        type_declaration_owner: Option<alloc::string::String>,
+    ) -> PackagePredicate {
+        PackagePredicate::new(
+            node,
+            slots,
+            binders,
+            state_clause_owner,
+            type_declaration_owner,
+        )
+    }
+
+    /// Construct the admitted constant-true state predicate.
+    pub fn checked_state_predicate_constant_true() -> CheckedStatePredicate {
+        CheckedStatePredicate::constant_true()
+    }
+
+    /// Construct one checked source state predicate.
+    pub fn checked_state_predicate_checked(body: CheckedPredicateBody) -> CheckedStatePredicate {
+        CheckedStatePredicate::checked(body)
+    }
+
+    /// Construct one checked package state predicate.
+    pub fn checked_state_predicate_package(package: PackagePredicate) -> CheckedStatePredicate {
+        CheckedStatePredicate::package(package)
+    }
+
+    /// Construct an admitted `possible` state-graph form.
+    pub fn state_graph_form_possible(target: CheckedStatePredicate) -> StateGraphForm {
+        StateGraphForm::possible(target)
+    }
+
+    /// Construct an admitted `always possible` state-graph form.
+    pub fn state_graph_form_always_possible(
+        from: CheckedStatePredicate,
+        target: CheckedStatePredicate,
+    ) -> StateGraphForm {
+        StateGraphForm::always_possible(from, target)
+    }
+
+    /// Construct an admitted `unique path` state-graph form.
+    pub fn state_graph_form_unique_path(
+        from: CheckedStatePredicate,
+        to: CheckedStatePredicate,
+    ) -> StateGraphForm {
+        StateGraphForm::unique_path(from, to)
+    }
+
+    /// Construct the admitted `over` parameter for a state-graph claim.
+    pub fn over_parameter(name: alloc::string::String, object: EffectiveId) -> OverParameter {
+        OverParameter::new(name, object)
     }
 
     /// Construct one admitted terminal predicate without checker-side source metadata.

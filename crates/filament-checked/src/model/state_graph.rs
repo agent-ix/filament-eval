@@ -117,6 +117,13 @@ pub enum CheckedStatePredicateView<'a> {
 }
 
 #[derive(Debug)]
+#[cfg_attr(
+    not(feature = "construct"),
+    allow(
+        dead_code,
+        reason = "checker-only variants are populated through the construct API"
+    )
+)]
 enum CheckedStatePredicateKind {
     ConstantTrue,
     Checked(CheckedPredicateBody),
@@ -255,6 +262,13 @@ impl StatePredicate for PackagePredicate {
 }
 
 #[derive(Debug)]
+#[cfg_attr(
+    not(feature = "construct"),
+    allow(
+        dead_code,
+        reason = "checker-only variants are populated through the construct API"
+    )
+)]
 enum StateGraphFormKind {
     Possible {
         target: CheckedStatePredicate,

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Source-free checked hyperproperty values read by evaluators (FR-400).
 
+use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -153,7 +154,7 @@ pub enum StepRead {
         object: EffectiveId,
     },
     /// Read one operation argument.
-    Argument(ArgumentRead),
+    Argument(Box<ArgumentRead>),
     /// Match the stutter label.
     Stutter,
 }

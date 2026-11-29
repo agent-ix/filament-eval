@@ -192,7 +192,7 @@ pub enum CheckedOrdering {
     Fifo {
         binder: String,
         value_type: ValueType,
-        key: CheckedBody,
+        key: Box<CheckedBody>,
         slots: usize,
     },
 }

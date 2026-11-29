@@ -9,7 +9,7 @@ use filament_checked::model::capability::Capability;
 use filament_checked::model::expression::CheckedExpression;
 use filament_checked::model::function::CheckedFunctions;
 use filament_checked::model::hyper::{
-    CheckedHyperClause, CheckedModelRelation, HyperForm, HyperIdentity, QuantifierKind,
+    CheckedHyperClause, CheckedModelRelation, HyperForm, HyperIdentity, QuantifierKind, StepRead,
 };
 use filament_checked::model::observation::Observation;
 use filament_checked::model::operation::OperationKey;
@@ -1238,6 +1238,54 @@ fn hyper_clause_construct_preserves_formula_identity_and_evaluator_order() {
     assert_eq!(clause.node(), Some(&node("hyper")));
     assert!(clause.occurrence().is_none());
     assert_eq!(clause.claim(), &claim);
+}
+
+#[trace("FR-400-AC-8")]
+#[test]
+fn boxed_hyper_argument_and_fifo_ordering_preserve_payloads() {
+    let argument = construct::argument_read(
+        "left".to_owned(),
+        operation("advance"),
+        "amount".to_owned(),
+        1,
+        filament_exact::ValueType::Integer,
+    );
+    let read = StepRead::Argument(Box::new(argument));
+    let StepRead::Argument(argument) = &read else {
+        panic!("argument reads retain their variant");
+    };
+    assert_eq!(argument.trace(), "left");
+    assert_eq!(argument.operation(), &operation("advance"));
+    assert_eq!(argument.parameter(), "amount");
+    assert_eq!(argument.index(), 1);
+    assert_eq!(
+        argument.parameter_type(),
+        &filament_exact::ValueType::Integer
+    );
+
+    let (key_body, _) = boolean_body("fifo key");
+    let ordering = CheckedOrdering::Fifo {
+        binder: "message".to_owned(),
+        value_type: filament_exact::ValueType::Boolean,
+        key: Box::new(key_body),
+        slots: 2,
+    };
+    let CheckedOrdering::Fifo {
+        binder,
+        value_type,
+        key,
+        slots,
+    } = &ordering
+    else {
+        panic!("FIFO ordering retains its variant");
+    };
+    assert_eq!(binder, "message");
+    assert_eq!(value_type, &filament_exact::ValueType::Boolean);
+    assert_eq!(*slots, 2);
+    assert!(matches!(
+        key.root().kind(),
+        NodeKind::Literal(CheckedLiteral(Value::Boolean(true)))
+    ));
 }
 
 #[trace("FR-400-AC-8")]

@@ -887,7 +887,7 @@ fn a_stop_in_the_selected_frames_own_transition_has_depth_zero() {
     assert_eq!(stopped.frame_depth, 0);
 }
 
-#[trace("TC-005", "FR-013-AC-1")]
+#[trace("TC-004", "FR-012-AC-4")]
 #[test]
 fn a_stop_below_two_host_frames_has_depth_two() {
     let (p, _reads, p_resumes) = host_factory(HostAction::Call {

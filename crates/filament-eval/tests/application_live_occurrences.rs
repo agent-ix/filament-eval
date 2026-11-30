@@ -604,7 +604,8 @@ fn interpreted_and_registry_paths_agree_for_three_occurrence_child_frames() {
     assert_eq!(native_record.next_charge, registry_record.next_charge);
     assert_eq!(native_record.charge_point, registry_record.charge_point);
     assert_eq!(native_stopped.location, registry_stopped.location);
-    assert_eq!(native_stopped.frame_depth, registry_stopped.frame_depth);
+    assert_eq!(native_stopped.frame_depth, 1);
+    assert_eq!(registry_stopped.frame_depth, 1);
     assert_eq!(
         native_stopped.peak_live_occurrences,
         registry_stopped.peak_live_occurrences
@@ -864,4 +865,24 @@ fn interpreted_nested_sessions_inherit_in_transition_frames() {
     assert_eq!(record.consumed, 7);
     assert_eq!(record.next_charge, Integer::from(4_u64));
     assert_eq!(stopped.peak_live_occurrences, 7);
+}
+
+#[trace("TC-005", "FR-012-AC-4")]
+#[test]
+fn a_stop_in_the_selected_frames_own_transition_has_depth_zero() {
+    let mut registry = Registry::new(Toy::default());
+    let mut fuel = meter(u64::MAX);
+    let stopped = registry
+        .begin_call(
+            live_child_two(),
+            vec![int(0), int(0)],
+            limit(6, 0),
+            &(),
+            &mut fuel,
+        )
+        .expect("interpreted root is admitted")
+        .run()
+        .expect("a live stop is an evaluation");
+    assert_eq!(incomplete(&stopped).consumed, 3);
+    assert_eq!(stopped.frame_depth, 0);
 }

@@ -14,14 +14,14 @@ name = "filament_eval"
 path = "src/lib.rs"
 
 [dependencies]
-filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "1e8240c5afe765c01427e62456df4c7985887ac2", default-features = false }
-filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "0a44072dbbeb86cd9fef004b1dbbd1294bc1e254", default-features = false }
+filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "6b19436fe1f63516963330ab328c80ab4a16af93", default-features = false }
+filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "2123da1768598d3f8476afb547f60ca019b36b31", default-features = false }
 thiserror = { version = "2.0.20", default-features = false }
 
 [dev-dependencies]
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
 # The ordered charge log, to assert the exact charge sequence of a run.
-filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "0a44072dbbeb86cd9fef004b1dbbd1294bc1e254", default-features = false, features = ["test-support"] }
+filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "2123da1768598d3f8476afb547f60ca019b36b31", default-features = false, features = ["test-support"] }
 
 [lints]
 workspace = true

@@ -14,7 +14,7 @@ name = "filament_eval"
 path = "src/lib.rs"
 
 [dependencies]
-filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "6b19436fe1f63516963330ab328c80ab4a16af93", default-features = false }
+filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "5c57349c34152ad7989f45be5b0f806678a29ed1", default-features = false }
 filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "2123da1768598d3f8476afb547f60ca019b36b31", default-features = false }
 thiserror = { version = "2.0.20", default-features = false }
 

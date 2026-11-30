@@ -12,8 +12,8 @@ use filament_eval::{
 use filament_exact::{Charge, ChargePoint, Incomplete, Integer, LimitKind, Meter, Outcome, Value};
 use ix_trace_rs::trace;
 use support::{
-    add, completed_int, int, live_child_three, live_child_two, live_done_three, live_done_two,
-    meter, native_carry_call, native_chain, native_nested_fit, native_nested_over,
+    add, completed_int, host_b, int, live_child_three, live_child_two, live_done_three,
+    live_done_two, meter, native_carry_call, native_chain, native_nested_fit, native_nested_over,
     native_peak_then_call, nested_fit_child, nested_over_child, signature_of_arity, site, spent,
     Toy,
 };
@@ -604,7 +604,8 @@ fn interpreted_and_registry_paths_agree_for_three_occurrence_child_frames() {
     assert_eq!(native_record.next_charge, registry_record.next_charge);
     assert_eq!(native_record.charge_point, registry_record.charge_point);
     assert_eq!(native_stopped.location, registry_stopped.location);
-    assert_eq!(native_stopped.frame_depth, registry_stopped.frame_depth);
+    assert_eq!(native_stopped.frame_depth, 1);
+    assert_eq!(registry_stopped.frame_depth, 1);
     assert_eq!(
         native_stopped.peak_live_occurrences,
         registry_stopped.peak_live_occurrences
@@ -864,4 +865,61 @@ fn interpreted_nested_sessions_inherit_in_transition_frames() {
     assert_eq!(record.consumed, 7);
     assert_eq!(record.next_charge, Integer::from(4_u64));
     assert_eq!(stopped.peak_live_occurrences, 7);
+}
+
+#[trace("TC-004", "FR-012-AC-4")]
+#[test]
+fn a_stop_in_the_selected_frames_own_transition_has_depth_zero() {
+    let mut registry = Registry::new(Toy::default());
+    let mut fuel = meter(u64::MAX);
+    let stopped = registry
+        .begin_call(
+            live_child_two(),
+            vec![int(0), int(0)],
+            limit(6, 0),
+            &(),
+            &mut fuel,
+        )
+        .expect("interpreted root is admitted")
+        .run()
+        .expect("a live stop is an evaluation");
+    assert_eq!(incomplete(&stopped).consumed, 3);
+    assert_eq!(stopped.frame_depth, 0);
+}
+
+#[trace("TC-004", "FR-012-AC-4")]
+#[test]
+fn a_stop_below_two_host_frames_has_depth_two() {
+    let (p, _reads, p_resumes) = host_factory(HostAction::Call {
+        callable: host_b(),
+        arguments: vec![int(0)],
+    });
+    let (q, _reads, q_resumes) = host_factory(HostAction::Call {
+        callable: live_child_two(),
+        arguments: vec![int(0), int(0)],
+    });
+    let mut registry = Registry::new(Toy::default());
+    assert_eq!(
+        registry.register(add(), &signature_of_arity(2), p),
+        Admission::Accepted
+    );
+    assert_eq!(
+        registry.register(host_b(), &signature_of_arity(1), q),
+        Admission::Accepted
+    );
+    let mut fuel = meter(u64::MAX);
+    let stopped = registry
+        .begin_call(add(), vec![int(0), int(0)], limit(10, 0), &(), &mut fuel)
+        .expect("root is admitted")
+        .run()
+        .expect("a live stop is an evaluation");
+    // P (3), Q (2) and C (3) are session frames; C is refused opening N (4).
+    // Q and C are above P, and C holds no frame open (FR-013 item 9).
+    let record = incomplete(&stopped);
+    assert_eq!(record.limit_kind, LimitKind::LiveOccurrences);
+    assert_eq!(record.consumed, 8);
+    assert_eq!(record.next_charge, Integer::from(4_u64));
+    assert_eq!(stopped.frame_depth, 2);
+    assert_eq!(*p_resumes.lock().expect("resume log"), vec!["start"]);
+    assert_eq!(*q_resumes.lock().expect("resume log"), vec!["start"]);
 }

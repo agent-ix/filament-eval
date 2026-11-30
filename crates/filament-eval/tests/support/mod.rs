@@ -683,7 +683,8 @@ impl CheckedClosure for Toy {
                             outcome: FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)),
                             location: Some(site()),
                             losses: Vec::new(),
-                            frame_depth: 0,
+                            // C is still open where N is refused (FR-013 item 8).
+                            frame_depth: 1,
                             peak_live_occurrences: 0,
                         }));
                     }

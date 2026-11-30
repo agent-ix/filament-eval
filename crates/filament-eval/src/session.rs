@@ -230,7 +230,14 @@ impl<'a, C: CheckedClosure> Session<'a, C> {
             }
             Transition::Done(mut evaluation) => {
                 if is_live_occurrence_incomplete(&evaluation) {
-                    evaluation.frame_depth = evaluation.frame_depth.saturating_add(1);
+                    // FR-013 item 9: add the session frames above the
+                    // selected frame, the returning one included. The frames
+                    // the returning one holds open are already in its depth.
+                    if let Some(returning) = self.frames.last_mut() {
+                        returning.carried_frames = 0;
+                    }
+                    evaluation.frame_depth =
+                        evaluation.frame_depth.saturating_add(self.caller_depth());
                     evaluation.peak_live_occurrences = self.peak;
                     return Ok(Some(evaluation));
                 }
@@ -384,7 +391,8 @@ impl<'a, C: CheckedClosure> Session<'a, C> {
         }
     }
 
-    /// The number of caller frames above the call being entered.
+    /// The number of call frames open above the selected application's frame,
+    /// carried in-transition frames included.
     fn caller_depth(&self) -> u32 {
         let depth = u64::try_from(self.frames.len().saturating_sub(1))
             .unwrap_or(u64::MAX)

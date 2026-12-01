@@ -4,16 +4,16 @@
 mod support;
 
 use filament_eval::{CallFailure, EvalOutcome, FamilyOutcome, FamilyResult};
-use filament_semantic_value::catalog::CatalogCode;
-use filament_semantic_value::incomplete::UnavailableObservation;
-use ix_trace_rs::trace;
 use filament_exact::{CancelCause, Outcome, Value};
 use filament_semantic_value::call::InputRefusal;
+use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::{Category, InternalFault};
+use filament_semantic_value::incomplete::UnavailableObservation;
 use filament_semantic_value::supplied_stop::{
     AttemptedCount, SuppliedCause, SuppliedContext, SuppliedFailure, SuppliedLimit,
     SuppliedLimitKind, SuppliedPhase, SuppliedStop,
 };
+use ix_trace_rs::trace;
 
 fn stop(cause: SuppliedCause) -> SuppliedStop {
     SuppliedStop {
@@ -98,7 +98,6 @@ fn a_kernel_outcome_passes_through_the_seam_unchanged() {
     ));
 }
 
-
 #[trace("FR-014-AC-1")]
 #[test]
 fn a_semantic_incomplete_cause_passes_through_the_family_arm() {
@@ -111,7 +110,10 @@ fn a_semantic_incomplete_cause_passes_through_the_family_arm() {
     let FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(carried)) = result else {
         panic!("semantic incomplete remains in its own family arm: {result:?}");
     };
-    assert_eq!(carried.catalog_code(), CatalogCode::new("unavailable_observation", "missing-required-valuation"));
+    assert_eq!(
+        carried.catalog_code(),
+        CatalogCode::new("unavailable_observation", "missing-required-valuation")
+    );
     assert_eq!(carried.catalog_fields(), None);
 }
 
@@ -120,10 +122,14 @@ fn a_semantic_incomplete_cause_passes_through_the_family_arm() {
 fn a_genuine_kernel_denial_retains_its_original_meter_record() {
     let mut meter = support::meter(0);
     let outcome = filament_eval::modulo(
-        &1_i64.into(), &2_i64.into(), &filament_exact::IntegerDomain::Mathematical,
+        &1_i64.into(),
+        &2_i64.into(),
+        &filament_exact::IntegerDomain::Mathematical,
         &mut meter,
     );
-    let Outcome::Incomplete(expected) = &outcome else { panic!("zero work denies the real kernel operation: {outcome:?}"); };
+    let Outcome::Incomplete(expected) = &outcome else {
+        panic!("zero work denies the real kernel operation: {outcome:?}");
+    };
     let expected = expected.clone();
     let result = FamilyOutcome::from(EvalOutcome::Kernel(outcome));
     let FamilyOutcome::Evaluated(Outcome::Incomplete(carried)) = result else {

@@ -12,13 +12,13 @@ use filament_semantic_value::admission::AdmissionRecord;
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::{CatalogCoded, Category, InternalFault, UndefinedCoded};
 use filament_semantic_value::declaration::EnvironmentFailure;
+use filament_semantic_value::incomplete::IncompleteCoded;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::loss::LocatedLoss;
-use filament_semantic_value::incomplete::IncompleteCoded;
-use ix_trace_rs::implements;
 use filament_semantic_value::supplied_stop::{
     SuppliedCause, SuppliedFailure, SuppliedStop, UnsupportedHelperStop,
 };
+use ix_trace_rs::implements;
 
 use crate::body::BodyFailure;
 use crate::prepare_limit::PrepareLimitReached;

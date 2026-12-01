@@ -14,6 +14,8 @@ use filament_semantic_value::catalog::{CatalogCoded, Category, InternalFault, Un
 use filament_semantic_value::declaration::EnvironmentFailure;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::loss::LocatedLoss;
+use filament_semantic_value::incomplete::IncompleteCoded;
+use ix_trace_rs::implements;
 use filament_semantic_value::supplied_stop::{
     SuppliedCause, SuppliedFailure, SuppliedStop, UnsupportedHelperStop,
 };
@@ -24,28 +26,31 @@ use crate::unsupported::UnsupportedEntry;
 
 /// ADR-013 O-16: a family's own evaluation-time result. `Refused`, category
 /// `refusal`, holds a family-owned refusal cause; `Undefined`, category
-/// `undefined`, holds a family-owned undefined cause. Both are trait objects,
+/// `undefined`, holds a family-owned undefined cause. `Incomplete` holds a
+/// semantic incomplete cause, independently of a kernel charge. All are trait objects,
 /// not a shared enum: each family owns its own cause enum and no shared enum
 /// lists every family's causes (FR-090 Behavior).
 ///
 /// There is no `Clone`, `PartialEq` or `Eq`: a consumer matches the arm and
-/// compares `catalog_code()` or `undefined_record()`.
+/// compares `catalog_code()`, `catalog_fields()` or `undefined_record()`.
 #[derive(Debug)]
 pub enum FamilyResult {
     /// Category `refusal`.
     Refused(Box<dyn CatalogCoded>),
     /// Category `undefined`.
     Undefined(Box<dyn UndefinedCoded>),
+    /// Category `incomplete`, without a fabricated kernel meter record.
+    Incomplete(Box<dyn IncompleteCoded>),
 }
 
 /// What a family's `evaluate` hook returns inside `Ok`. `Err` is reserved for
-/// a broken S6a invariant ([`InternalFault`]): refusal and undefined are
+/// a broken S6a invariant ([`InternalFault`]): family results are
 /// outcome categories, so a hook never returns them in `Err` (FR-090).
 #[derive(Debug)]
 pub enum EvalOutcome<T> {
     /// The kernel evaluation outcome, unchanged.
     Kernel(Outcome<T>),
-    /// A family-owned evaluation-time refusal or undefined result.
+    /// A family-owned refusal, undefined or semantic incomplete result.
     Family(FamilyResult),
 }
 
@@ -68,6 +73,7 @@ pub enum FamilyOutcome<T> {
 /// The S6a seam's pass-through (FR-090): `Kernel(o)` becomes `Evaluated(o)`
 /// and `Family(r)` becomes `FamilyEvaluated(r)`, each unchanged.
 impl<T> From<EvalOutcome<T>> for FamilyOutcome<T> {
+    #[implements("FR-014-AC-1", "FR-014-AC-2")]
     fn from(outcome: EvalOutcome<T>) -> Self {
         match outcome {
             EvalOutcome::Kernel(outcome) => Self::Evaluated(outcome),

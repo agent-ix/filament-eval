@@ -73,7 +73,6 @@ requirement does not claim that qualification from descriptor tests.
 | FR-003-AC-5 | A wrong-type removal probe refuses before charges; canonical type-environment admission remains authoritative. | Test |
 | FR-003-AC-6 | Drop charges exactly survivor formation; remove charges the contains scan then formation, with a bag's distinct-member visiting rule and no Boolean result retain. | Test |
 | FR-003-AC-7 | A denied scan or formation charge preserves the admitted charge prefix and exposes no partial result. | Test |
-
 | FR-003-AC-8 | On a sequence `[u, 1]`, where `u` is an unavailable occurrence, removing `1` returns `RemovalOutcome::Incomplete` with index 0 and the provider's missing-required-valuation cause, without membership or formation charges. On `[1, u]`, removing `2` retains the admitted comparison prefix and reports index 1, without charging membership for `u` or forming a partial result. | Test |
 | FR-003-AC-9 | Removing `1` from `[1, u]` succeeds with `[u]`; dropping the first occurrence of `[u, 1]` returns `[1]`, and dropping it from `[1, u]` returns `[u]`. Removal charges the matching member then survivor formation; drop charges survivor formation only. | Test |
 | FR-003-AC-10 | Denying any actual membership or survivor-formation charge on these sequences returns the original kernel incomplete record in `RemovalOutcome::Kernel` (or drop's kernel result), preserving the exact admitted prefix and exposing no partial result. | Test |

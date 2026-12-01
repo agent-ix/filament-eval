@@ -41,8 +41,8 @@ cause, without a membership charge for that occurrence, survivor formation or
 partial result. The evaluator owning the source path can append that index
 before carrying the cause in `FamilyResult::Incomplete` (FR-014).
 
-A match before an unavailable occurrence SHALL stop the scan and retain the
-later unavailable occurrence in the result. `drop_first` SHALL remove an
+`remove_one` SHALL stop the scan at a match before an unavailable occurrence
+and retain the later unavailable occurrence in the result. `drop_first` SHALL remove an
 unavailable leading occurrence or retain an unavailable survivor without
 reading it; its result type remains the kernel outcome.
 

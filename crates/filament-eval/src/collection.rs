@@ -37,6 +37,7 @@ pub enum RemovalOutcome {
     Incomplete(UnavailableObservation),
 }
 
+#[implements("FR-003-AC-4")]
 fn result_type(
     source: &CollectionType,
     shrink_maximum: bool,

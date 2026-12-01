@@ -35,9 +35,9 @@ member, and remove only that occurrence. A miss preserves every occurrence.
 
 `remove_one` SHALL return `RemovalOutcome::Kernel` for a kernel result and
 `RemovalOutcome::Incomplete(UnavailableObservation)` when its contains-order
-scan reaches an unavailable sequence occurrence before a match. The latter
-SHALL retain the zero-based occurrence index and the Semantic Value catalog
-cause, without a membership charge for that occurrence, survivor formation or
+scan reaches an unavailable sequence occurrence before a match.
+`RemovalOutcome::Incomplete` SHALL retain the zero-based occurrence index and
+the Semantic Value catalog cause, without a membership charge for that occurrence, survivor formation or
 partial result. The evaluator owning the source path can append that index
 before carrying the cause in `FamilyResult::Incomplete` (FR-014).
 

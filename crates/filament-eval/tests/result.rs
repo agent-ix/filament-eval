@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The evaluation result vocabulary through the public API (FR-090, FR-285).
 
-use filament_eval::{CallFailure, EvalOutcome, FamilyOutcome};
+mod support;
+
+use filament_eval::{CallFailure, EvalOutcome, FamilyOutcome, FamilyResult};
 use filament_exact::{CancelCause, Outcome, Value};
 use filament_semantic_value::call::InputRefusal;
+use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::{Category, InternalFault};
+use filament_semantic_value::incomplete::UnavailableObservation;
 use filament_semantic_value::supplied_stop::{
     AttemptedCount, SuppliedCause, SuppliedContext, SuppliedFailure, SuppliedLimit,
     SuppliedLimitKind, SuppliedPhase, SuppliedStop,
 };
+use ix_trace_rs::trace;
 
 fn stop(cause: SuppliedCause) -> SuppliedStop {
     SuppliedStop {
@@ -91,4 +96,44 @@ fn a_kernel_outcome_passes_through_the_seam_unchanged() {
         outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
     ));
+}
+
+#[trace("FR-014-AC-1")]
+#[test]
+fn a_semantic_incomplete_cause_passes_through_the_family_arm() {
+    let cause = UnavailableObservation::new(3);
+    assert_eq!(cause.index(), 3);
+    assert_eq!(cause.category(), Category::Incomplete);
+    let result = FamilyOutcome::<Value>::from(EvalOutcome::Family(FamilyResult::Incomplete(
+        Box::new(cause),
+    )));
+    let FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(carried)) = result else {
+        panic!("semantic incomplete remains in its own family arm: {result:?}");
+    };
+    assert_eq!(
+        carried.catalog_code(),
+        CatalogCode::new("unavailable_observation", "missing-required-valuation")
+    );
+    assert_eq!(carried.catalog_fields(), None);
+}
+
+#[trace("FR-014-AC-2")]
+#[test]
+fn a_genuine_kernel_denial_retains_its_original_meter_record() {
+    let mut meter = support::meter(0);
+    let outcome = filament_eval::modulo(
+        &1_i64.into(),
+        &2_i64.into(),
+        &filament_exact::IntegerDomain::Mathematical,
+        &mut meter,
+    );
+    let Outcome::Incomplete(expected) = &outcome else {
+        panic!("zero work denies the real kernel operation: {outcome:?}");
+    };
+    let expected = expected.clone();
+    let result = FamilyOutcome::from(EvalOutcome::Kernel(outcome));
+    let FamilyOutcome::Evaluated(Outcome::Incomplete(carried)) = result else {
+        panic!("kernel incomplete remains a kernel result: {result:?}");
+    };
+    assert_eq!(carried, expected);
 }

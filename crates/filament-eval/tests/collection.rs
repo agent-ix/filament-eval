@@ -3,7 +3,7 @@
 
 mod support;
 
-use filament_eval::collection::{drop_first, remove_one, CollectionFailure};
+use filament_eval::collection::{drop_first, remove_one, CollectionFailure, RemovalOutcome};
 use filament_exact::{
     form_collection, form_grouped, member_equal, CardinalityBound, ChargePoint, CollectionKind,
     CollectionType, CollectionValue, FloatType, IeeeValue, IeeeWidth, IllTyped, IllTypedCause,
@@ -47,6 +47,13 @@ fn completed(result: Result<Outcome<Value>, CollectionFailure>) -> Value {
     match result.expect("operation admits") {
         Outcome::Completed(value) => value,
         other => panic!("operation completes, got {other:?}"),
+    }
+}
+
+fn completed_removal(result: Result<RemovalOutcome, CollectionFailure>) -> Value {
+    match result.expect("removal admits") {
+        RemovalOutcome::Kernel(outcome) => completed(Ok(outcome)),
+        other => panic!("removal completes, got {other:?}"),
     }
 }
 
@@ -119,7 +126,7 @@ fn remove_drops_only_one_match_and_preserves_misses_and_empty_inputs() {
         (CollectionKind::Bag, vec![false, true]),
     ] {
         let input = source(kind, None, &[true, false, true]);
-        let result = completed(remove_one(
+        let result = completed_removal(remove_one(
             collection(&input),
             &Value::Boolean(true),
             &environment,
@@ -129,7 +136,7 @@ fn remove_drops_only_one_match_and_preserves_misses_and_empty_inputs() {
         assert_eq!(collection(&result).collection_type().kind(), kind);
         for values in [&[true, true][..], &[][..]] {
             let input = source(kind, None, values);
-            let result = completed(remove_one(
+            let result = completed_removal(remove_one(
                 collection(&input),
                 &Value::Boolean(false),
                 &environment,
@@ -154,7 +161,7 @@ fn result_bounds_follow_the_operation_and_preserve_unboundedness() {
             (Some(CardinalityBound::at_most(u64::MAX)), &[][..]),
         ] {
             let input = source(kind, bound, values);
-            let result = completed(remove_one(
+            let result = completed_removal(remove_one(
                 collection(&input),
                 &Value::Boolean(true),
                 &TypeEnvironment::default(),
@@ -239,7 +246,7 @@ fn removal_uses_schema_conformance_instead_of_exact_leaf_membership() {
     let input = form_grouped(&ty, vec![value.clone()], &mut support::meter(10_000))
         .completed()
         .unwrap();
-    let result = completed(remove_one(
+    let result = completed_removal(remove_one(
         collection(&input),
         &value,
         &environment,
@@ -254,7 +261,7 @@ fn removal_uses_schema_conformance_instead_of_exact_leaf_membership() {
 fn a_bag_miss_scans_one_distinct_member_then_forms_without_recomparison() {
     let input = source(CollectionKind::Bag, None, &[true, true, true]);
     let mut meter = support::meter(10_000);
-    let result = completed(remove_one(
+    let result = completed_removal(remove_one(
         collection(&input),
         &Value::Boolean(false),
         &TypeEnvironment::default(),
@@ -313,7 +320,7 @@ fn floating_membership_removes_the_matching_nan_payload_only() {
     .unwrap()
     .completed()
     .unwrap();
-    let result = completed(remove_one(
+    let result = completed_removal(remove_one(
         collection(&input),
         &first,
         &TypeEnvironment::default(),
@@ -339,7 +346,7 @@ fn every_denied_charge_keeps_the_prefix_and_exposes_no_partial_result() {
     for drop in [true, false] {
         let run = |meter: &mut Meter| {
             if drop {
-                drop_first(collection(&input), meter)
+                drop_first(collection(&input), meter).map(RemovalOutcome::Kernel)
             } else {
                 remove_one(
                     collection(&input),
@@ -350,7 +357,7 @@ fn every_denied_charge_keeps_the_prefix_and_exposes_no_partial_result() {
             }
         };
         let mut complete = support::meter(10_000);
-        completed(run(&mut complete));
+        completed_removal(run(&mut complete));
         let charges = complete.admitted_charges();
         for (index, charge) in charges.iter().enumerate() {
             let occurrence = charges[..=index]
@@ -361,11 +368,192 @@ fn every_denied_charge_keeps_the_prefix_and_exposes_no_partial_result() {
                 point: charge.point,
                 occurrence: u64::try_from(occurrence).unwrap().try_into().unwrap(),
             });
-            let Outcome::Incomplete(stopped) = run(&mut meter).unwrap() else {
+            let RemovalOutcome::Kernel(Outcome::Incomplete(stopped)) = run(&mut meter).unwrap()
+            else {
                 panic!("denied operation completed");
             };
             assert_eq!(stopped.charge_point, charge.point);
             assert_eq!(meter.admitted_charges(), &charges[..index]);
+        }
+    }
+}
+
+fn observed_sequence(values: Vec<Value>) -> Value {
+    form_collection(
+        &CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None),
+        values,
+        &mut support::meter(10_000),
+    )
+    .expect("observed sequence admits")
+    .completed()
+    .expect("observed sequence forms")
+}
+
+#[trace("FR-003-AC-8", "FR-003-AC-10")]
+#[test]
+fn removal_preserves_the_unavailable_index_and_only_the_paid_comparison_prefix() {
+    use filament_semantic_value::catalog::CatalogCode;
+    use filament_semantic_value::incomplete::IncompleteCoded;
+    for (values, expected_index, probe) in [
+        (
+            vec![
+                Value::unavailable_sequence_occurrence(),
+                Value::Integer(1_i64.into()),
+            ],
+            0,
+            1_i64,
+        ),
+        (
+            vec![
+                Value::Integer(1_i64.into()),
+                Value::unavailable_sequence_occurrence(),
+            ],
+            1,
+            2_i64,
+        ),
+    ] {
+        let input = observed_sequence(values);
+        let run = |meter: &mut Meter| {
+            remove_one(
+                collection(&input),
+                &Value::Integer(probe.into()),
+                &TypeEnvironment::default(),
+                meter,
+            )
+        };
+        let mut meter = support::meter(10_000);
+        let RemovalOutcome::Incomplete(cause) = run(&mut meter).expect("operation admits") else {
+            panic!("required valuation remains unavailable");
+        };
+        assert_eq!(cause.index(), expected_index);
+        assert_eq!(
+            cause.catalog_code(),
+            CatalogCode::new("unavailable_observation", "missing-required-valuation")
+        );
+        let mut expected = support::meter(10_000);
+        if expected_index == 1 {
+            assert_eq!(
+                member_equal(
+                    &Value::Integer(probe.into()),
+                    &Value::Integer(1_i64.into()),
+                    &mut expected
+                ),
+                Outcome::Completed(false)
+            );
+        }
+        assert_eq!(meter.admitted_charges(), expected.admitted_charges());
+        for (index, charge) in expected.admitted_charges().iter().enumerate() {
+            let mut denied = support::meter(10_000).with_injected_denial(InjectedDenial {
+                point: charge.point,
+                occurrence: 1_u64.try_into().unwrap(),
+            });
+            let RemovalOutcome::Kernel(Outcome::Incomplete(record)) =
+                run(&mut denied).expect("typed kernel outcome")
+            else {
+                panic!("real denial precedes the unavailable occurrence");
+            };
+            assert_eq!(record.charge_point, charge.point);
+            assert_eq!(
+                denied.admitted_charges(),
+                &expected.admitted_charges()[..index]
+            );
+        }
+    }
+}
+
+#[trace("FR-003-AC-9", "FR-003-AC-10")]
+#[test]
+fn removal_and_drop_preserve_unread_unavailable_survivors_and_formation_charges() {
+    for leading_unavailable in [false, true] {
+        let values = if leading_unavailable {
+            vec![
+                Value::unavailable_sequence_occurrence(),
+                Value::Integer(1_i64.into()),
+            ]
+        } else {
+            vec![
+                Value::Integer(1_i64.into()),
+                Value::unavailable_sequence_occurrence(),
+            ]
+        };
+        let input = observed_sequence(values);
+        let run = |meter: &mut Meter| {
+            if leading_unavailable {
+                drop_first(collection(&input), meter).map(RemovalOutcome::Kernel)
+            } else {
+                remove_one(
+                    collection(&input),
+                    &Value::Integer(1_i64.into()),
+                    &TypeEnvironment::default(),
+                    meter,
+                )
+            }
+        };
+        let mut meter = support::meter(10_000);
+        let result = completed_removal(run(&mut meter));
+        let survivors = collection(&result).elements();
+        assert_eq!(survivors.len(), 1);
+        assert!(if leading_unavailable {
+            matches!(&survivors[0], Value::Integer(value) if value == &1_i64.into())
+        } else {
+            matches!(&survivors[0], Value::UnavailableSequenceOccurrence)
+        });
+        let mut expected = support::meter(10_000);
+        if !leading_unavailable {
+            assert_eq!(
+                member_equal(
+                    &Value::Integer(1_i64.into()),
+                    &Value::Integer(1_i64.into()),
+                    &mut expected
+                ),
+                Outcome::Completed(true)
+            );
+        }
+        let expected_survivor = if leading_unavailable {
+            Value::Integer(1_i64.into())
+        } else {
+            Value::unavailable_sequence_occurrence()
+        };
+        assert!(matches!(
+            form_grouped(
+                &CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None),
+                vec![expected_survivor],
+                &mut expected
+            ),
+            Outcome::Completed(_)
+        ));
+        assert_eq!(meter.admitted_charges(), expected.admitted_charges());
+        for (index, charge) in expected.admitted_charges().iter().enumerate() {
+            let occurrence = expected.admitted_charges()[..=index]
+                .iter()
+                .filter(|seen| seen.point == charge.point)
+                .count();
+            let mut denied = support::meter(10_000).with_injected_denial(InjectedDenial {
+                point: charge.point,
+                occurrence: u64::try_from(occurrence).unwrap().try_into().unwrap(),
+            });
+            let RemovalOutcome::Kernel(Outcome::Incomplete(record)) =
+                run(&mut denied).expect("typed kernel outcome")
+            else {
+                panic!("formation denial cannot expose a partial result");
+            };
+            assert_eq!(record.charge_point, charge.point);
+            assert_eq!(
+                denied.admitted_charges(),
+                &expected.admitted_charges()[..index]
+            );
+        }
+        if !leading_unavailable {
+            let mut drop_meter = support::meter(10_000);
+            let dropped = completed(drop_first(collection(&input), &mut drop_meter));
+            assert!(matches!(
+                collection(&dropped).elements(),
+                [Value::UnavailableSequenceOccurrence]
+            ));
+            assert!(drop_meter.admitted_charges().iter().all(|charge| matches!(
+                charge.point,
+                ChargePoint::CollectionBound | ChargePoint::CollectionResultRetain
+            )));
         }
     }
 }

@@ -58,6 +58,8 @@ The live-occurrence count across a frame's transition and a nested session
 is specified in
 [FR-013](functional/FR-013-aggregate-live-occurrences-across-nested-evaluation.md).
 Test cases TC-001 to TC-005 under `test-cases/` verify FR-009 to FR-013.
+Family semantic incomplete results are specified in
+[FR-014](functional/FR-014-family-semantic-incomplete.md).
 Other crate behavior remains outside this requirement inventory.
 
 The IEEE arithmetic, comparison, rounding, and diagnostic semantics remain

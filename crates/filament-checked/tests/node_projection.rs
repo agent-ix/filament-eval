@@ -9,7 +9,7 @@ use filament_checked::node::{
 use filament_checked::{NodeKind, NodeRead};
 use filament_exact::{
     ArithmeticOperator, CollectionKind, CollectionType, DecimalType, EffectiveId, Integer,
-    IntegerInterval, NodeKey, OrderingOperator, OriginalDeclarationKey, PathSegment,
+    IntegerInterval, MapType, NodeKey, OrderingOperator, OriginalDeclarationKey, PathSegment,
     RationalDomain, RoundingMode, Value, ValueType,
 };
 use filament_semantic_value::absence::AbsenceMode;
@@ -44,6 +44,7 @@ fn every_operation_projects_all_children_and_retains_metadata() {
     )
     .unwrap();
     let collection = CollectionType::new(CollectionKind::Sequence, ValueType::Boolean, None);
+    let map_type = MapType::new(ValueType::Integer, ValueType::Boolean, None).unwrap();
     let operand = EqualityOperand::typed(ValueType::Boolean);
     let equality = TypeEnvironment::default()
         .check_equality(
@@ -293,6 +294,13 @@ fn every_operation_projects_all_children_and_retains_metadata() {
             vec![1, 2],
         ),
         (
+            NodeKind::Map {
+                map_type,
+                entries: vec![(1, 2), (3, 4)],
+            },
+            vec![1, 2, 3, 4],
+        ),
+        (
             NodeKind::ConvertCollection {
                 target: collection,
                 operand: 1,
@@ -430,7 +438,7 @@ fn every_operation_projects_all_children_and_retains_metadata() {
         ),
     ];
 
-    assert_eq!(cases.len(), 71, "a canonical variant was omitted");
+    assert_eq!(cases.len(), 72, "a canonical variant was omitted");
     for (stored, expected_children) in cases {
         let mut seen = Vec::new();
         let mut literal_reads = 0;

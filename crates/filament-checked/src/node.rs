@@ -10,7 +10,7 @@ use core::fmt;
 
 use filament_exact::{
     ArithmeticOperator, CollectionType, DecimalType, EffectiveId, FieldValue, IntegerInterval,
-    NodeKey, OrderingOperator, RationalDomain, RoundingMode, Value, ValueType,
+    MapType, NodeKey, OrderingOperator, RationalDomain, RoundingMode, Value, ValueType,
 };
 use filament_semantic_value::absence::AbsenceMode;
 use filament_semantic_value::declaration::{
@@ -541,6 +541,13 @@ pub enum NodeKind<Child = NodeId, Literal = CheckedLiteral> {
         /// The element operands in source order.
         elements: Vec<Child>,
     },
+    /// Construct a map from checked key/value expressions in source order.
+    Map {
+        /// The declared key, value and cardinality types.
+        map_type: MapType,
+        /// Map entries in source order, each key before its value.
+        entries: Vec<(Child, Child)>,
+    },
     /// Convert a collection kind.
     ConvertCollection {
         /// The target type or operand.
@@ -1043,6 +1050,10 @@ fn try_for_each_node_child<E>(
             })
             .try_for_each(child),
         NodeKind::Collection { elements, .. } => elements.iter().copied().try_for_each(child),
+        NodeKind::Map { entries, .. } => entries
+            .iter()
+            .flat_map(|(key, value)| [*key, *value])
+            .try_for_each(child),
         NodeKind::Query { source, body, .. } => [*source, *body].into_iter().try_for_each(child),
         NodeKind::Fold {
             source,
@@ -1399,6 +1410,13 @@ impl<Child, Literal> NodeKind<Child, Literal> {
             } => K::Collection {
                 collection_type: collection_type.clone(),
                 elements: elements.iter().map(&mut child).collect(),
+            },
+            K::Map { map_type, entries } => K::Map {
+                map_type: map_type.clone(),
+                entries: entries
+                    .iter()
+                    .map(|(key, value)| (child(key), child(value)))
+                    .collect(),
             },
             K::ConvertCollection { target, operand } => K::ConvertCollection {
                 target: target.clone(),

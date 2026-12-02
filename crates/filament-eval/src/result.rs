@@ -39,7 +39,8 @@ pub enum FamilyResult {
     Refused(Box<dyn CatalogCoded>),
     /// Category `undefined`.
     Undefined(Box<dyn UndefinedCoded>),
-    /// Category `incomplete`, without a fabricated kernel meter record.
+    /// Category `incomplete`, without a fabricated kernel meter record. The
+    /// shared cause retains its occurrence index when the source identifies one.
     Incomplete(Box<dyn IncompleteCoded>),
 }
 

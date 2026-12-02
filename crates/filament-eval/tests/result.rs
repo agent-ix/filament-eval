@@ -115,6 +115,7 @@ fn a_semantic_incomplete_cause_passes_through_the_family_arm() {
         CatalogCode::new("unavailable_observation", "missing-required-valuation")
     );
     assert_eq!(carried.catalog_fields(), None);
+    assert_eq!(carried.occurrence_index(), Some(3));
 }
 
 #[trace("FR-014-AC-2")]

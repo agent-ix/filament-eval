@@ -1121,6 +1121,26 @@ fn probabilistic_claim_construct_preserves_form_activation_and_identity() {
     );
 }
 
+#[trace("FR-186-AC-8")]
+#[test]
+fn probabilistic_claim_activation_preserves_package_guard_and_slots() {
+    let guard = construct::checked_probabilistic_predicate(None, Some(node("activation_guard")), 3);
+    let activation = construct::claim_activation(
+        Some("item".to_owned()),
+        Some(Box::new(filament_exact::ValueType::Integer)),
+        Some(guard),
+    );
+
+    assert_eq!(activation.binder(), Some("item"));
+    assert_eq!(
+        activation
+            .guard()
+            .and_then(|predicate| predicate.package_node()),
+        Some(&node("activation_guard"))
+    );
+    assert_eq!(activation.guard_slots(), 3);
+}
+
 #[trace("FR-400-AC-8")]
 #[test]
 fn state_graph_claim_construct_preserves_form_variant_and_outer_claim() {

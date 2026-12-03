@@ -77,7 +77,7 @@ dependencies = [
  "filament-exact",
  "filament-semantic-value",
  "ix-trace-rs",
- "quire-canonical 0.3.3 (git+https://github.com/agent-ix/quire-canonical?tag=quire-canonical-v0.3.3)",
+ "quire-canonical",
  "serde",
  "thiserror",
 ]
@@ -118,7 +118,7 @@ source = "git+https://github.com/agent-ix/filament-semantic-value?rev=2ad7452330
 dependencies = [
  "filament-exact",
  "ix-trace-rs",
- "quire-canonical 0.3.3 (git+https://github.com/agent-ix/quire-canonical?rev=cfa18d4abcd14bf944d7c99e8eec8be5ccf0c860)",
+ "quire-canonical",
  "thiserror",
  "triomphe",
  "trybox",
@@ -219,35 +219,13 @@ dependencies = [
 [[package]]
 name = "quire-canonical"
 version = "0.3.3"
-source = "git+https://github.com/agent-ix/quire-canonical?tag=quire-canonical-v0.3.3#9e6c3002a71944899c532b727dd05957d3c97265"
-dependencies = [
- "quire-canonical-derive 0.3.0 (git+https://github.com/agent-ix/quire-canonical?tag=quire-canonical-v0.3.3)",
- "ryu-js",
- "serde",
- "sha2",
- "thiserror",
-]
-
-[[package]]
-name = "quire-canonical"
-version = "0.3.3"
 source = "git+https://github.com/agent-ix/quire-canonical?rev=cfa18d4abcd14bf944d7c99e8eec8be5ccf0c860#cfa18d4abcd14bf944d7c99e8eec8be5ccf0c860"
 dependencies = [
- "quire-canonical-derive 0.3.0 (git+https://github.com/agent-ix/quire-canonical?rev=cfa18d4abcd14bf944d7c99e8eec8be5ccf0c860)",
+ "quire-canonical-derive",
  "ryu-js",
  "serde",
  "sha2",
  "thiserror",
-]
-
-[[package]]
-name = "quire-canonical-derive"
-version = "0.3.0"
-source = "git+https://github.com/agent-ix/quire-canonical?tag=quire-canonical-v0.3.3#9e6c3002a71944899c532b727dd05957d3c97265"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.9",
 ]
 
 [[package]]

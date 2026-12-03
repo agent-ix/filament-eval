@@ -10,6 +10,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use filament_exact::{Identifier, NodeKey, Rational, ValueType};
 use filament_semantic_value::fairness::FairnessConstraint;
+use ix_trace_rs::implements;
 
 /// One value and exact probability in a checked random support.
 #[derive(Clone, Debug, PartialEq)]
@@ -594,22 +595,19 @@ impl Confidence {
 pub struct ClaimActivation {
     binder: Option<String>,
     value_type: Option<Box<ValueType>>,
-    guard: Option<CheckedBody>,
-    guard_slots: usize,
+    guard: Option<CheckedPredicate>,
 }
 impl ClaimActivation {
     #[cfg(feature = "construct")]
     pub(crate) fn new(
         binder: Option<String>,
         value_type: Option<Box<ValueType>>,
-        guard: Option<CheckedBody>,
-        guard_slots: usize,
+        guard: Option<CheckedPredicate>,
     ) -> Self {
         Self {
             binder,
             value_type,
             guard,
-            guard_slots,
         }
     }
     /// Whether this claim activates on each population member.
@@ -624,13 +622,15 @@ impl ClaimActivation {
     pub fn value_type(&self) -> Option<&ValueType> {
         self.value_type.as_deref()
     }
-    /// Guard body when present.
-    pub fn guard(&self) -> Option<&CheckedBody> {
+    /// Checked source or package guard when present.
+    #[implements("FR-186-AC-8")]
+    pub fn guard(&self) -> Option<&CheckedPredicate> {
         self.guard.as_ref()
     }
-    /// Guard slot count.
-    pub const fn guard_slots(&self) -> usize {
-        self.guard_slots
+    /// Guard slot count, or zero when no guard is present.
+    #[implements("FR-186-AC-8")]
+    pub fn guard_slots(&self) -> usize {
+        self.guard.as_ref().map_or(0, CheckedPredicate::slots)
     }
 }
 

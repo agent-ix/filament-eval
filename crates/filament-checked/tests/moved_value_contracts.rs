@@ -1059,7 +1059,6 @@ fn probabilistic_claim_construct_preserves_form_activation_and_identity() {
         Some("item".to_owned()),
         Some(Box::new(filament_exact::ValueType::Integer)),
         None,
-        2,
     );
     let claim = construct::checked_probabilistic_claim(
         "eventually_empty".to_owned(),
@@ -1095,7 +1094,7 @@ fn probabilistic_claim_construct_preserves_form_activation_and_identity() {
         Some(&filament_exact::ValueType::Integer)
     );
     assert_eq!(claim.activation().guard(), None);
-    assert_eq!(claim.activation().guard_slots(), 2);
+    assert_eq!(claim.activation().guard_slots(), 0);
     assert!(matches!(
         claim.form(),
         ProbForm::Reach {

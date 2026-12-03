@@ -1059,7 +1059,6 @@ fn probabilistic_claim_construct_preserves_form_activation_and_identity() {
         Some("item".to_owned()),
         Some(Box::new(filament_exact::ValueType::Integer)),
         None,
-        2,
     );
     let claim = construct::checked_probabilistic_claim(
         "eventually_empty".to_owned(),
@@ -1094,8 +1093,6 @@ fn probabilistic_claim_construct_preserves_form_activation_and_identity() {
         claim.activation().value_type(),
         Some(&filament_exact::ValueType::Integer)
     );
-    assert_eq!(claim.activation().guard(), None);
-    assert_eq!(claim.activation().guard_slots(), 2);
     assert!(matches!(
         claim.form(),
         ProbForm::Reach {
@@ -1119,6 +1116,58 @@ fn probabilistic_claim_construct_preserves_form_activation_and_identity() {
             Some(&node("item"))
         ))
     );
+}
+
+#[trace("FR-186-AC-8")]
+#[test]
+fn probabilistic_claim_activation_preserves_absent_guard() {
+    let activation = construct::claim_activation(
+        Some("item".to_owned()),
+        Some(Box::new(filament_exact::ValueType::Integer)),
+        None,
+    );
+
+    assert_eq!(activation.guard(), None);
+    assert_eq!(activation.guard_slots(), 0);
+}
+
+#[trace("FR-186-AC-8")]
+#[test]
+fn probabilistic_claim_activation_preserves_package_guard_and_slots() {
+    let guard = construct::checked_probabilistic_predicate(None, Some(node("activation_guard")), 3);
+    let activation = construct::claim_activation(
+        Some("item".to_owned()),
+        Some(Box::new(filament_exact::ValueType::Integer)),
+        Some(guard),
+    );
+
+    assert_eq!(activation.binder(), Some("item"));
+    assert_eq!(
+        activation
+            .guard()
+            .and_then(|predicate| predicate.package_node()),
+        Some(&node("activation_guard"))
+    );
+    assert_eq!(activation.guard_slots(), 3);
+}
+
+#[trace("FR-186-AC-8")]
+#[test]
+fn probabilistic_claim_activation_preserves_source_guard_body_and_slots() {
+    let (guard_body, _) = boolean_body("activation_guard");
+    let expected_body = guard_body.clone();
+    let guard = construct::checked_probabilistic_predicate(Some(guard_body), None, 4);
+    let activation = construct::claim_activation(
+        Some("item".to_owned()),
+        Some(Box::new(filament_exact::ValueType::Integer)),
+        Some(guard),
+    );
+
+    assert_eq!(
+        activation.guard().and_then(|predicate| predicate.body()),
+        Some(&expected_body)
+    );
+    assert_eq!(activation.guard_slots(), 4);
 }
 
 #[trace("FR-400-AC-8")]

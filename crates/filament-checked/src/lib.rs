@@ -460,10 +460,9 @@ pub mod construct {
     pub fn claim_activation(
         binder: Option<alloc::string::String>,
         value_type: Option<alloc::boxed::Box<ValueType>>,
-        guard: Option<CheckedBody>,
-        guard_slots: usize,
+        guard: Option<CheckedPredicate>,
     ) -> ClaimActivation {
-        ClaimActivation::new(binder, value_type, guard, guard_slots)
+        ClaimActivation::new(binder, value_type, guard)
     }
 
     /// Construct an evaluator-readable probabilistic claim.

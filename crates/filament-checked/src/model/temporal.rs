@@ -2,7 +2,7 @@
 //! Checked temporal formula values read by evaluators (FR-400).
 
 use super::protocol::CheckedProtocolFairness;
-use crate::node::{CheckedBody, CheckedNode};
+use crate::node::{CheckedBody, CheckedNode, StepIdentityRead};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -611,6 +611,38 @@ impl CheckedTemporalClauseNode {
     /// Capture initializers in source order.
     pub fn captures(&self) -> &[(CheckedBody, usize)] {
         &self.captures
+    }
+
+    /// The step-identity reads held by this clause's own expression bodies:
+    /// holds conditions, aggregate expressions, activation guard and capture
+    /// initializers.
+    ///
+    /// This does not follow `Call`, `ImportedCall` or `Dispatch` into callee
+    /// bodies. It is complete only because FR-828 refuses a step read in a
+    /// predicate or an operation body, so a read can only sit in the clause's
+    /// own bodies. The FSL checker enforces that rule; `construct::step_read`
+    /// does not, so a consumer that cannot rule it out must treat every node
+    /// as read.
+    pub fn step_reads(&self) -> BTreeSet<StepIdentityRead> {
+        let aggregates = self.aggregates.values().flat_map(|aggregate| {
+            [
+                aggregate.value(),
+                aggregate.filter(),
+                aggregate.predicate(),
+                Some(aggregate.threshold()),
+            ]
+            .into_iter()
+            .flatten()
+            .map(|(body, _)| body)
+        });
+        self.conditions
+            .values()
+            .map(|(body, _)| body)
+            .chain(aggregates)
+            .chain(self.guard.as_ref().map(|(body, _)| body))
+            .chain(self.captures.iter().map(|(body, _)| body))
+            .flat_map(CheckedBody::step_reads)
+            .collect()
     }
 }
 

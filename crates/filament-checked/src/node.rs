@@ -21,6 +21,37 @@ use ix_trace_rs::implements;
 
 use crate::integer_division::AdmittedIntegerDivision;
 use crate::key::DeclarationKey;
+use crate::model::protocol::ProtocolNodeId;
+
+/// Which identity of a protocol step a [`NodeKind::StepRead`] reads (FR-828).
+///
+/// Mirrors the contract IR's step identity field; this crate does not depend
+/// on the IR.
+///
+/// It must stay in the same variant order as `filament-contract-ir`'s
+/// `StepIdentityField`. A consumer converts between the two with an
+/// exhaustive `match`, with no wildcard arm and no `as` cast, so a new IR
+/// variant fails to compile.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum StepIdentityField {
+    /// The message sent or received at the step.
+    Message,
+    /// The delivery of a message at a receive step.
+    Delivery,
+    /// The effect occurrence established at an effect step.
+    Effect,
+}
+
+/// One typed step-identity read: what is read and the protocol node it reads.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct StepIdentityRead {
+    /// Which identity is read.
+    pub field: StepIdentityField,
+    /// The protocol declaration index.
+    pub protocol: usize,
+    /// The protocol control node whose step is read.
+    pub node: ProtocolNodeId,
+}
 
 /// A local slot of one function frame or expression.
 pub type Slot = usize;
@@ -661,6 +692,17 @@ pub enum NodeKind<Child = NodeId, Literal = CheckedLiteral> {
         /// The protocol declaration index.
         protocol: usize,
     },
+    /// Read one identity of a protocol step: an `Option` of the step's
+    /// message, delivery or effect identity (FR-828). Present only at a
+    /// protocol position whose step is a step of `node`.
+    StepRead {
+        /// Which identity is read.
+        field: StepIdentityField,
+        /// The protocol declaration index.
+        protocol: usize,
+        /// The protocol control node whose step is read.
+        node: ProtocolNodeId,
+    },
     /// Select a union case arm.
     Case {
         /// The union value being selected.
@@ -828,6 +870,31 @@ impl CheckedBody {
             .any(|node| matches!(&node.kind, NodeKind::Local(read) if *read == slot))
     }
 
+    /// The step-identity reads held by the nodes of this body.
+    ///
+    /// A read is held inline by the node that carries it. This does not
+    /// follow `Call`, `ImportedCall` or `Dispatch` into callee bodies; that is
+    /// sound only because FR-828 refuses a step read in a predicate or an
+    /// operation body, a rule the FSL checker enforces and
+    /// `construct::step_read` does not.
+    pub fn step_reads(&self) -> alloc::collections::BTreeSet<StepIdentityRead> {
+        self.nodes
+            .iter()
+            .filter_map(|node| match &node.kind {
+                NodeKind::StepRead {
+                    field,
+                    protocol,
+                    node,
+                } => Some(StepIdentityRead {
+                    field: *field,
+                    protocol: *protocol,
+                    node: *node,
+                }),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// The number of slots needed when the first `bound` slots are parameters.
     pub fn frame_slots(&self, bound: usize) -> usize {
         let mut required = bound;
@@ -938,6 +1005,7 @@ fn try_for_each_node_child<E>(
         | NodeKind::ReferenceLiteral { .. }
         | NodeKind::Local(_)
         | NodeKind::ProtocolReference { .. }
+        | NodeKind::StepRead { .. }
         | NodeKind::PopulationObjects { .. }
         | NodeKind::NamedPopulation { .. } => Ok(()),
         NodeKind::Seq {
@@ -1517,6 +1585,15 @@ impl<Child, Literal> NodeKind<Child, Literal> {
             },
             K::ProtocolReference { protocol } => K::ProtocolReference {
                 protocol: *protocol,
+            },
+            K::StepRead {
+                field,
+                protocol,
+                node,
+            } => K::StepRead {
+                field: *field,
+                protocol: *protocol,
+                node: *node,
             },
             K::Case {
                 scrutinee,

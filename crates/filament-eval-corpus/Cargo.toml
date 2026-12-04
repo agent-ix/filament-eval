@@ -1,0 +1,35 @@
+[package]
+name = "filament-eval-corpus"
+description = "The evaluator corpus (FR-018): case records, their loader, the admission contract, the compared record and the differential runner. It evaluates nothing."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+name = "filament_eval_corpus"
+path = "src/lib.rs"
+
+[features]
+# The ordered charge log of the compared record. Enables
+# `filament-exact/test-support` and nothing else; only a dev-dependency
+# enables it.
+charge-log = ["filament-exact/test-support"]
+
+[dependencies]
+filament-eval = { path = "../filament-eval" }
+filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "745d57477e04fc77aad49f4ff01151b1d9716ef4", default-features = false }
+filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "2c22cfdc71c7506c6f1a75019cb1240281dd642c", default-features = false }
+quire-canonical = { git = "https://github.com/agent-ix/quire-canonical", rev = "cfa18d4abcd14bf944d7c99e8eec8be5ccf0c860", features = ["serde_json"] }
+serde_json = "1"
+
+[dev-dependencies]
+# The tests assert the charge log, so they build the crate with `charge-log`.
+filament-eval-corpus = { path = ".", features = ["charge-log"] }
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+
+[lints]
+workspace = true

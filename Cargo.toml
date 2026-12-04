@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/filament-checked", "crates/filament-eval", "crates/unsafe-audit"]
+members = ["crates/*"]
 
 [workspace.package]
 version = "0.1.6"

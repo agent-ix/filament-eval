@@ -1119,3 +1119,403 @@ fn a_quantity_converts_between_units_along_its_root_paths() {
         ]
     );
 }
+
+// ---- every numeric kind -------------------------------------------------------
+
+use ix_trace_rs::trace;
+
+/// One numeric node kind, its builder, the check of its value and its ordered
+/// charge list. Each list is derived by hand from `filament.value.accounting/v1`
+/// in the test above that names the same kind, or below.
+struct KindCase {
+    kind: &'static str,
+    build: fn(&mut Body),
+    value: fn(&filament_eval::Evaluation) -> bool,
+    rows: fn() -> Vec<numeric::Row>,
+}
+
+fn quantity_is(
+    evaluation: &filament_eval::Evaluation,
+    n: i64,
+    d: i64,
+    unit: filament_exact::UnitId,
+) -> bool {
+    quantity_result(evaluation).is_some_and(|q| q.magnitude() == &rat(n, d) && q.unit() == &unit)
+}
+
+fn two_floats(
+    body: &mut Body,
+    a: f64,
+    b: f64,
+) -> (
+    filament_checked::node::NodeId,
+    filament_checked::node::NodeId,
+) {
+    (f64_literal(body, a), f64_literal(body, b))
+}
+
+fn kind_cases() -> Vec<KindCase> {
+    vec![
+        KindCase {
+            kind: "divide",
+            build: |body| {
+                let (six, four) = (body.int(6), body.int(4));
+                divide(body, six, four, wide_domain());
+            },
+            value: |e| rational_result(e) == Some(rat(3, 2)),
+            rows: || {
+                vec![
+                    bits_occ(OPERANDS, 3, 2),
+                    bits(ARITHMETIC, 4),
+                    bits(NORMALIZE, 3),
+                    bare(RETAIN),
+                ]
+            },
+        },
+        KindCase {
+            kind: "rational",
+            build: |body| {
+                let l = rational_literal(body, rat(3, 4), wide_domain());
+                let r = rational_literal(body, rat(1, 6), wide_domain());
+                rational_op(body, ArithmeticOperator::Add, l, r, wide_domain());
+            },
+            value: |e| rational_result(e) == Some(rat(11, 12)),
+            rows: || {
+                vec![
+                    bits_occ(OPERANDS, 3, 2),
+                    bits(ARITHMETIC, 6),
+                    bits(NORMALIZE, 5),
+                    bare(RETAIN),
+                ]
+            },
+        },
+        KindCase {
+            kind: "rational_negate",
+            build: |body| {
+                let operand = rational_literal(body, rat(3, 4), wide_domain());
+                rational_negate(body, operand, wide_domain());
+            },
+            value: |e| rational_result(e) == Some(rat(-3, 4)),
+            rows: || {
+                vec![
+                    bits_occ(OPERANDS, 3, 1),
+                    bits(ARITHMETIC, 3),
+                    bits(NORMALIZE, 3),
+                    bare(RETAIN),
+                ]
+            },
+        },
+        KindCase {
+            kind: "decimal",
+            build: |body| {
+                let target = scale_two(RoundingMode::Exact);
+                let l = decimal_literal(body, dec(125, 2), target.clone());
+                let r = decimal_literal(body, dec(5, 1), target.clone());
+                decimal_op(body, ArithmeticOperator::Add, l, r, target);
+            },
+            value: |e| decimal_result(e) == Some((big(175), 2)),
+            rows: || {
+                vec![
+                    row(D_OPERANDS, some(7), some(3), None, None, some(2)),
+                    row(D_EXPANSION, some(7), some(2), some(1), None, None),
+                    row(D_ARITHMETIC, some(8), some(4), None, None, None),
+                    row(D_RETAIN, some(8), some(3), some(0), None, some(1)),
+                ]
+            },
+        },
+        KindCase {
+            // -(1.25) into scale 3. operands: bits(125) = 7, digits 3, one operand.
+            // scale-expansion: negation aligns no operand, so no coefficient is expanded: scale_expansion 0 and no size amount.
+            // arithmetic (negation): bits(c) = 7, digits(c) = 3.
+            // retain: c = -125 at s = 2, k = 3 - 2 = 1: scale_expansion 1, sbits(125, 1) = 11,
+            // sdigits 4, one occurrence.
+            kind: "decimal_negate",
+            build: |body| {
+                let target = decimal_type(-10_000, 10_000, 3, 3, RoundingMode::Exact);
+                let operand = decimal_literal(body, dec(125, 2), target.clone());
+                decimal_negate(body, operand, target);
+            },
+            value: |e| decimal_result(e) == Some((big(-1250), 3)),
+            rows: || {
+                vec![
+                    row(D_OPERANDS, some(7), some(3), None, None, some(1)),
+                    row(D_EXPANSION, None, None, some(0), None, None),
+                    row(D_ARITHMETIC, some(7), some(3), None, None, None),
+                    row(D_RETAIN, some(11), some(4), some(1), None, some(1)),
+                ]
+            },
+        },
+        KindCase {
+            kind: "convert_decimal",
+            build: |body| {
+                let seven = body.int(7);
+                convert_decimal(body, seven, scale_two(RoundingMode::Exact));
+            },
+            value: |e| decimal_result(e) == Some((big(700), 2)),
+            rows: || {
+                vec![
+                    row(D_OPERANDS, some(3), some(1), None, None, some(1)),
+                    row(D_EXPANSION, some(10), some(3), some(2), None, None),
+                    row(D_ARITHMETIC, some(10), some(3), None, None, None),
+                    row(D_RETAIN, some(10), some(3), some(2), None, some(1)),
+                ]
+            },
+        },
+        KindCase {
+            kind: "ieee",
+            build: |body| {
+                let (l, r) = two_floats(body, 1.5, 2.25);
+                ieee_op(body, ArithmeticOperator::Add, RoundingMode::Exact, l, r);
+            },
+            value: |e| f64_value(e) == Some(3.75),
+            rows: || {
+                vec![
+                    bits_occ(I_OPERANDS, 64, 2),
+                    bits(I_EXACT, 64),
+                    bits(I_ROUND, 64),
+                    bare(I_RETAIN),
+                ]
+            },
+        },
+        KindCase {
+            kind: "ieee_square_root",
+            build: |body| {
+                let four = f64_literal(body, 4.0);
+                ieee_sqrt(body, RoundingMode::Exact, four);
+            },
+            value: |e| f64_value(e) == Some(2.0),
+            rows: || {
+                vec![
+                    bits_occ(I_OPERANDS, 64, 1),
+                    bits(I_EXACT, 64),
+                    bits(I_ROUND, 64),
+                    bare(I_RETAIN),
+                ]
+            },
+        },
+        KindCase {
+            kind: "ieee_fma (binary64)",
+            build: |body| {
+                let (a, b, c) = (
+                    f64_literal(body, 2.0),
+                    f64_literal(body, 3.0),
+                    f64_literal(body, 1.0),
+                );
+                body.add(
+                    filament_checked::NodeKind::IeeeFloat64Fma(RoundingMode::Exact, a, b, c),
+                    numeric::f64_type(),
+                );
+            },
+            value: |e| f64_value(e) == Some(7.0),
+            rows: || {
+                vec![
+                    bits_occ(I_OPERANDS, 64, 3),
+                    bits(I_EXACT, 64),
+                    bits(I_ROUND, 64),
+                    bare(I_RETAIN),
+                ]
+            },
+        },
+        KindCase {
+            kind: "ieee_fma (binary32)",
+            build: |body| {
+                let (a, b, c) = (
+                    f32_literal(body, 2.0),
+                    f32_literal(body, 3.0),
+                    f32_literal(body, 1.0),
+                );
+                body.add(
+                    filament_checked::NodeKind::IeeeFloat32Fma(RoundingMode::Exact, a, b, c),
+                    numeric::f32_type(),
+                );
+            },
+            value: |e| float_result(e) == Some(IeeeValue::binary32(7.0_f32.to_bits())),
+            rows: || {
+                vec![
+                    bits_occ(I_OPERANDS, 32, 3),
+                    bits(I_EXACT, 32),
+                    bits(I_ROUND, 32),
+                    bare(I_RETAIN),
+                ]
+            },
+        },
+        KindCase {
+            kind: "ieee_numeric_equality",
+            build: |body| {
+                let (l, r) = two_floats(body, 0.0, -0.0);
+                ieee_equal(body, l, r);
+            },
+            value: |e| bool_result(e) == Some(true),
+            rows: || vec![bits_occ(I_OPERANDS, 64, 2), bare(I_RETAIN)],
+        },
+        KindCase {
+            kind: "ieee_total_order",
+            build: |body| {
+                let (l, r) = two_floats(body, -0.0, 0.0);
+                ieee_total_order(body, l, r);
+            },
+            value: |e| bool_result(e) == Some(true),
+            rows: || vec![bits_occ(I_OPERANDS, 64, 2), bare(I_RETAIN)],
+        },
+        KindCase {
+            kind: "ieee_bit_identical",
+            build: |body| {
+                let (l, r) = two_floats(body, 0.0, -0.0);
+                ieee_bit_identical(body, l, r);
+            },
+            value: |e| bool_result(e) == Some(false),
+            rows: || vec![bits_occ(I_OPERANDS, 64, 2), bare(I_RETAIN)],
+        },
+        KindCase {
+            kind: "ieee_to_rational",
+            build: |body| {
+                let operand = f64_literal(body, 0.75);
+                numeric::ieee_to_rational(body, operand, wide_domain());
+            },
+            value: |e| rational_result(e) == Some(rat(3, 4)),
+            rows: || {
+                vec![
+                    bits_occ(I_OPERANDS, 64, 1),
+                    bits(I_EXACT, 3),
+                    bare(I_RETAIN),
+                ]
+            },
+        },
+        KindCase {
+            kind: "quantity",
+            build: |body| {
+                let l = quantity_literal(body, 3, 1, millisecond());
+                let r = quantity_literal(body, 4, 1, millisecond());
+                quantity_node(
+                    body,
+                    NodeKind::Quantity(ArithmeticOperator::Add, l, r),
+                    millisecond(),
+                );
+            },
+            value: |e| quantity_is(e, 7, 1, millisecond()),
+            rows: || {
+                vec![
+                    read(2, 1),
+                    read(3, 2),
+                    bits(U_ARITHMETIC, 5),
+                    bare(U_DOMAIN),
+                    retain_one(),
+                ]
+            },
+        },
+        KindCase {
+            kind: "quantity_scale",
+            build: |body| {
+                let q = quantity_literal(body, 3, 1, millisecond());
+                let factor = body.int(2);
+                quantity_node(
+                    body,
+                    NodeKind::QuantityScale {
+                        quantity: q,
+                        factor,
+                    },
+                    millisecond(),
+                );
+            },
+            value: |e| quantity_is(e, 6, 1, millisecond()),
+            rows: || vec![read(2, 1), bits(U_ARITHMETIC, 4), retain_one()],
+        },
+        KindCase {
+            kind: "quantity_scale_div",
+            build: |body| {
+                let q = quantity_literal(body, 3, 1, millisecond());
+                let factor = body.int(2);
+                quantity_node(
+                    body,
+                    NodeKind::QuantityScaleDiv {
+                        quantity: q,
+                        factor,
+                    },
+                    millisecond(),
+                );
+            },
+            value: |e| quantity_is(e, 3, 2, millisecond()),
+            rows: || vec![read(2, 1), bits(U_ARITHMETIC, 3), retain_one()],
+        },
+        KindCase {
+            kind: "quantity_negate",
+            build: |body| {
+                let operand = quantity_literal(body, 3, 1, millisecond());
+                quantity_node(body, NodeKind::QuantityNegate(operand), millisecond());
+            },
+            value: |e| quantity_is(e, -3, 1, millisecond()),
+            rows: || {
+                vec![
+                    read(2, 1),
+                    bits(U_ARITHMETIC, 2),
+                    bare(U_DOMAIN),
+                    retain_one(),
+                ]
+            },
+        },
+        KindCase {
+            // (3 ms)^2: read maxparts(3/1) = 2; one edge; the edge's scale event
+            // 3/1 * 1/1000 has N = 2 + 1 = 3, D = 1 + 10 = 11, so 11; its offset event
+            // 3/1000 + 0/1 has N = max(2 + 1, 1 + 10) + 1 = 12, D = 10 + 1 = 11, so 12;
+            // the power event max(1, 2 * maxparts(3/1000) = 2 * 10) = 20.
+            kind: "quantity_power",
+            build: |body| {
+                let base = quantity_literal(body, 3, 1, millisecond());
+                let exponent = body.int(2);
+                quantity_node(body, NodeKind::QuantityPower(base, exponent), millisecond());
+            },
+            value: |e| quantity_result(e).is_some_and(|q| q.magnitude() == &rat(9, 1_000_000)),
+            rows: || {
+                vec![
+                    read(2, 1),
+                    numeric::row(U_EDGE, None, None, None, Some(1), None),
+                    bits(U_ARITHMETIC, 11),
+                    bits(U_ARITHMETIC, 12),
+                    bits(U_ARITHMETIC, 20),
+                    bare(U_DOMAIN),
+                    retain_one(),
+                ]
+            },
+        },
+        KindCase {
+            kind: "convert_scalar",
+            build: |body| {
+                let source = scale_two(RoundingMode::Exact);
+                let operand = decimal_literal(body, dec(125, 2), source.clone());
+                convert_scalar(
+                    body,
+                    operand,
+                    ValueType::Decimal(source),
+                    ValueType::Rational(wide_domain()),
+                );
+            },
+            value: |e| rational_result(e) == Some(rat(5, 4)),
+            rows: || {
+                vec![
+                    row(D_OPERANDS, some(7), some(3), None, None, some(1)),
+                    row(D_EXPANSION, some(7), None, some(2), None, None),
+                    row(D_ARITHMETIC, some(7), some(3), None, None, None),
+                    row(D_RETAIN, some(3), None, None, None, some(1)),
+                ]
+            },
+        },
+    ]
+}
+
+#[trace("FR-015-AC-9")]
+#[test]
+fn every_numeric_kind_completes_with_its_value_and_its_ordered_charge_list() {
+    // One table case per numeric node kind (both IEEE fma widths separately). Each
+    // asserts the completed value and the full ordered list of charge points with
+    // their size amounts, all derived by hand; the narrowing decimal conversion,
+    // whose zero-shift charges the accounting definition leaves open, is not in
+    // this table and is asserted by value and loss only above.
+    for case in kind_cases() {
+        let mut body = Body::new();
+        (case.build)(&mut body);
+        let (result, meter) = run_units(body);
+        let evaluation = result.unwrap_or_else(|_| panic!("{} evaluates", case.kind));
+        assert!((case.value)(&evaluation), "{}: wrong value", case.kind);
+        assert_eq!(rows(&meter), (case.rows)(), "{}: charge list", case.kind);
+    }
+}

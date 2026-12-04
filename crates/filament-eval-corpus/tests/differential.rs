@@ -154,3 +154,14 @@ fn a_missing_corpus_fails_through_load() {
     let refused = Bundle::load("checked-in", empty.path()).expect_err("no cases.jsonl");
     assert_eq!(refused.code, LoadCode::MissingBundle);
 }
+
+#[test]
+fn a_run_of_zero_cases_does_not_pass() {
+    let none = run_differential(&[], &Fixed, &Fixed);
+    assert_eq!(none.cases_run, 0);
+    assert!(none.divergences.is_empty());
+    assert!(!none.passed());
+
+    let empty = [bundle("checked-in", &[])];
+    assert!(!run_differential(&empty, &Fixed, &Fixed).passed());
+}

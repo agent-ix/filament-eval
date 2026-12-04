@@ -159,10 +159,11 @@ pub struct Report {
 }
 
 impl Report {
-    /// Whether the run had zero divergences.
+    /// Whether the run passed: at least one case ran and none diverged. A run
+    /// of zero cases proves nothing, so it does not pass.
     #[must_use]
     pub fn passed(&self) -> bool {
-        self.divergences.is_empty()
+        self.cases_run > 0 && self.divergences.is_empty()
     }
 
     /// The first divergent case in run order.

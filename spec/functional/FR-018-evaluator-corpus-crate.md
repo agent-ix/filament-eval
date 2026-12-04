@@ -35,7 +35,7 @@ the crate itself is verified to do, with no evaluator of its own.
    side as `&dyn CaseEvaluator`, runs every case of every bundle, and reports
    each divergent case by bundle and `case_id` with its pair and first
    differing RFC 6901 pointer. A case for which a side yields no record is a
-   divergence. No option skips or tolerates a case.
+   divergence. No option skips or tolerates a case, and a run of zero cases does not pass.
 5. **Forms beyond FSL FR-402.** FR-402 lists no arm for a family's semantic
    incomplete result or for the `Admission`, `Body` and `Limit` call failures,
    so the compared record encodes them as follows. A `FamilyResult::Incomplete`
@@ -56,7 +56,7 @@ the crate itself is verified to do, with no evaluator of its own.
 | FR-018-AC-5 | A run that completes with a value that is neither `Boolean` nor `Integer` is refused `unencodable_value` naming the value's kind. | Test (TC-008) |
 | FR-018-AC-6 | `charges` is `null` in a build without `charge-log` and in a run whose charge log was truncated, and is the ordered charge list otherwise. | Test (TC-008) |
 | FR-018-AC-7 | Two compared records that differ report the RFC 6901 pointer of the first differing member in JCS member order with both values, and equal records report none. | Test (TC-008) |
-| FR-018-AC-8 | A test-only `CaseEvaluator` that wraps a correct side and changes one `charges` entry's `sizes` makes `run_differential` report pair `std/no_std`, that case's `case_id`, and the first differing pointer under `/charges`, while every other case is still run; a side that yields no record for a case is reported as a divergence naming that side. | Test (TC-008) |
+| FR-018-AC-8 | A test-only `CaseEvaluator` that wraps a correct side and changes one `charges` entry's `sizes` makes `run_differential` report pair `std/no_std`, that case's `case_id`, and the first differing pointer under `/charges`, while every other case is still run; a side that yields no record for a case is reported as a divergence naming that side. A report of zero cases run is not a pass. | Test (TC-008) |
 | FR-018-AC-9 | `load` of a directory with no `cases.jsonl` returns `missing_bundle`, and no differential run starts from it. | Test (TC-008) |
 
 ## Dependencies

@@ -613,9 +613,16 @@ impl CheckedTemporalClauseNode {
         &self.captures
     }
 
-    /// Every step-identity read reachable from this clause's holds
-    /// conditions, aggregate expressions, activation guard and capture
+    /// The step-identity reads held by this clause's own expression bodies:
+    /// holds conditions, aggregate expressions, activation guard and capture
     /// initializers.
+    ///
+    /// This does not follow `Call`, `ImportedCall` or `Dispatch` into callee
+    /// bodies. It is complete only because FR-828 refuses a step read in a
+    /// predicate or an operation body, so a read can only sit in the clause's
+    /// own bodies. The FSL checker enforces that rule; `construct::step_read`
+    /// does not, so a consumer that cannot rule it out must treat every node
+    /// as read.
     pub fn step_reads(&self) -> BTreeSet<StepIdentityRead> {
         let aggregates = self.aggregates.values().flat_map(|aggregate| {
             [

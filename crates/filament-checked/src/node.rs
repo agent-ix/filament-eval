@@ -27,6 +27,11 @@ use crate::model::protocol::ProtocolNodeId;
 ///
 /// Mirrors the contract IR's step identity field; this crate does not depend
 /// on the IR.
+///
+/// It must stay in the same variant order as `filament-contract-ir`'s
+/// `StepIdentityField`. A consumer converts between the two with an
+/// exhaustive `match`, with no wildcard arm and no `as` cast, so a new IR
+/// variant fails to compile.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum StepIdentityField {
     /// The message sent or received at the step.
@@ -865,10 +870,13 @@ impl CheckedBody {
             .any(|node| matches!(&node.kind, NodeKind::Local(read) if *read == slot))
     }
 
-    /// Every step-identity read held by a node of this body.
+    /// The step-identity reads held by the nodes of this body.
     ///
-    /// A read is held inline by the node that carries it, so the set is exact
-    /// for this body.
+    /// A read is held inline by the node that carries it. This does not
+    /// follow `Call`, `ImportedCall` or `Dispatch` into callee bodies; that is
+    /// sound only because FR-828 refuses a step read in a predicate or an
+    /// operation body, a rule the FSL checker enforces and
+    /// `construct::step_read` does not.
     pub fn step_reads(&self) -> alloc::collections::BTreeSet<StepIdentityRead> {
         self.nodes
             .iter()

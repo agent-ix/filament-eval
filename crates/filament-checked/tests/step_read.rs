@@ -7,7 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::construct;
 use filament_checked::model::temporal::{
-    Activation, CaptureSite, CheckedTemporalClauseNode, FormulaNode, FormulaNodeId, TemporalProfile,
+    Activation, CaptureSite, CheckedAggregateConditions, CheckedTemporalClauseNode, FormulaNode,
+    FormulaNodeId, TemporalProfile,
 };
 use filament_checked::node::{CheckedBody, StepIdentityField, StepIdentityRead};
 use filament_checked::NodeKind;
@@ -58,6 +59,15 @@ fn clause_node(
     guard: Option<(CheckedBody, usize)>,
     captures: Vec<(CheckedBody, usize)>,
 ) -> CheckedTemporalClauseNode {
+    clause_node_with_aggregates(conditions, BTreeMap::new(), guard, captures)
+}
+
+fn clause_node_with_aggregates(
+    conditions: BTreeMap<usize, (CheckedBody, usize)>,
+    aggregates: BTreeMap<usize, CheckedAggregateConditions>,
+    guard: Option<(CheckedBody, usize)>,
+    captures: Vec<(CheckedBody, usize)>,
+) -> CheckedTemporalClauseNode {
     let formula = construct::checked_formula(
         vec![FormulaNode::Constant(true)],
         FormulaNodeId::from_arena_index(0),
@@ -86,13 +96,13 @@ fn clause_node(
         key("over"),
         vec![],
         conditions,
-        BTreeMap::new(),
+        aggregates,
         guard,
         captures,
     )
 }
 
-#[trace("FR-828-AC-7")]
+#[trace("FR-205-AC-17")]
 #[test]
 fn a_step_read_node_keeps_its_field_protocol_and_target() {
     let step = read(StepIdentityField::Effect, 3, 5);
@@ -151,7 +161,7 @@ fn a_clause_without_step_reads_yields_none() {
         .is_empty());
 }
 
-#[trace("FR-828-AC-7")]
+#[trace("FR-205-AC-17")]
 #[test]
 fn reads_differing_in_field_or_target_are_distinct() {
     let one = read(StepIdentityField::Delivery, 0, 2);
@@ -171,4 +181,35 @@ fn reads_differing_in_field_or_target_are_distinct() {
         clause.step_reads(),
         BTreeSet::from([one, other_field, other_node])
     );
+}
+
+#[trace("FR-205-AC-17")]
+#[test]
+fn a_clause_enumerates_the_read_in_each_aggregate_body() {
+    let value = read(StepIdentityField::Effect, 0, 1);
+    let filter = read(StepIdentityField::Effect, 0, 2);
+    let predicate = read(StepIdentityField::Delivery, 0, 3);
+    let threshold = read(StepIdentityField::Message, 0, 4);
+    let all = construct::checked_aggregate_conditions(
+        Some((read_body(value), 0)),
+        Some((read_body(filter), 0)),
+        Some((read_body(predicate), 0)),
+        (read_body(threshold), 0),
+    );
+    let clause =
+        clause_node_with_aggregates(BTreeMap::new(), BTreeMap::from([(0, all)]), None, vec![]);
+    assert_eq!(
+        clause.step_reads(),
+        BTreeSet::from([value, filter, predicate, threshold])
+    );
+
+    let only_threshold =
+        construct::checked_aggregate_conditions(None, None, None, (read_body(threshold), 0));
+    let clause = clause_node_with_aggregates(
+        BTreeMap::new(),
+        BTreeMap::from([(0, only_threshold)]),
+        None,
+        vec![],
+    );
+    assert_eq!(clause.step_reads(), BTreeSet::from([threshold]));
 }

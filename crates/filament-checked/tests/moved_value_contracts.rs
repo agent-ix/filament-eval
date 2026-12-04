@@ -1292,6 +1292,47 @@ fn hyper_clause_construct_preserves_formula_identity_and_evaluator_order() {
 
 #[trace("FR-400-AC-8")]
 #[test]
+fn package_step_predicates_and_align_skip_build_read_and_affect_identity_equality() {
+    let build = |skip: &str| {
+        let predicate = construct::package_step_predicate(
+            vec!["left".to_owned()],
+            vec![StepRead::Stutter],
+            vec![StepRead::Operation {
+                trace: "left".to_owned(),
+            }],
+            node("mu-condition"),
+            2,
+        );
+        construct::hyper_identity_with_package_steps(
+            vec!["left".to_owned()],
+            vec![],
+            vec![],
+            vec![],
+            vec![1],
+            vec![predicate],
+            vec![],
+            vec![node(skip)],
+        )
+    };
+    let identity = build("advance");
+    let steps = identity.package_steps();
+    assert_eq!(steps.mu_universal().len(), 1);
+    assert!(steps.mu_existential().is_empty());
+    let predicate = &steps.mu_universal()[0];
+    assert_eq!(predicate.variables(), ["left".to_owned()]);
+    assert_eq!(predicate.reads(), [StepRead::Stutter]);
+    assert_eq!(predicate.slots().len(), 1);
+    assert_eq!(predicate.condition(), (&node("mu-condition"), 2));
+    assert_eq!(steps.align_skip(), [node("advance")]);
+    assert_eq!(identity, build("advance"));
+    assert_ne!(identity, build("other"));
+    let plain = construct::hyper_identity(vec!["left".to_owned()], vec![], vec![], vec![], vec![1]);
+    assert_ne!(identity, plain);
+    assert!(plain.package_steps().mu_universal().is_empty());
+}
+
+#[trace("FR-400-AC-8")]
+#[test]
 fn boxed_hyper_argument_and_fifo_ordering_preserve_payloads() {
     let argument = construct::argument_read(
         "left".to_owned(),

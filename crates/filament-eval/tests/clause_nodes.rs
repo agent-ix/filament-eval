@@ -387,6 +387,121 @@ fn history_without_a_value_is_refused_naming_the_field() {
 }
 
 #[test]
+fn history_reads_follow_the_read_map_and_report_once_in_evaluation_order() {
+    let first_object = reference("first");
+    let second_object = reference("second");
+    let mut body = Body::new();
+    let first_ref = body.literal(
+        Value::Reference(first_object.clone()),
+        ValueType::Reference(object_type()),
+    );
+    let first = body.add(
+        NodeKind::History {
+            reference: first_ref,
+            object_type: object_type(),
+            field: "first".into(),
+        },
+        ValueType::Integer,
+    );
+    let second_ref = body.literal(
+        Value::Reference(second_object.clone()),
+        ValueType::Reference(object_type()),
+    );
+    let second = body.add(
+        NodeKind::History {
+            reference: second_ref,
+            object_type: object_type(),
+            field: "second".into(),
+        },
+        ValueType::Integer,
+    );
+    let sum = body.arithmetic(Arithmetic::Add, first, second);
+    let expression = expression(Vec::new(), body.finish());
+    let read_map: ReadMap = [
+        (location(first.index()), Observation::Pre),
+        (location(second.index()), Observation::Pre),
+    ]
+    .into_iter()
+    .collect();
+    let environment = Arc::new(
+        StubEnvironment::default()
+            .own_history(first_object.clone(), "first", int(10))
+            .own_history(second_object.clone(), "second", int(20))
+            .pre_history(first_object.clone(), "first", int(1))
+            .pre_history(second_object.clone(), "second", int(2)),
+    );
+
+    let clause_run = run_with(
+        expression_request(&expression, Regime::Clause)
+            .with_read_map(read_map.clone())
+            .with_environment(environment.clone()),
+        10_000,
+    );
+    assert_eq!(completed_int(clause_run.evaluation()), Some(term::big(3)));
+    assert_eq!(
+        environment.reports(),
+        vec![
+            (
+                Side::Pre,
+                Observation::Pre,
+                ObservedRead::Field {
+                    object: first_object.clone(),
+                    owner: object_type(),
+                    attribute: "first".into(),
+                },
+            ),
+            (
+                Side::Pre,
+                Observation::Pre,
+                ObservedRead::Field {
+                    object: second_object.clone(),
+                    owner: object_type(),
+                    attribute: "second".into(),
+                },
+            ),
+        ]
+    );
+
+    let value_environment = Arc::new(
+        StubEnvironment::default()
+            .own_history(first_object.clone(), "first", int(10))
+            .own_history(second_object.clone(), "second", int(20))
+            .pre_history(first_object.clone(), "first", int(1))
+            .pre_history(second_object.clone(), "second", int(2)),
+    );
+    let value_run = run_with(
+        expression_request(&expression, Regime::Value)
+            .with_read_map(read_map)
+            .with_environment(value_environment.clone()),
+        10_000,
+    );
+    assert_eq!(completed_int(value_run.evaluation()), Some(term::big(30)));
+    assert_eq!(
+        value_environment.reports(),
+        vec![
+            (
+                Side::Own,
+                Observation::Current,
+                ObservedRead::Field {
+                    object: first_object,
+                    owner: object_type(),
+                    attribute: "first".into(),
+                },
+            ),
+            (
+                Side::Own,
+                Observation::Current,
+                ObservedRead::Field {
+                    object: second_object,
+                    owner: object_type(),
+                    attribute: "second".into(),
+                },
+            ),
+        ]
+    );
+}
+
+#[test]
 fn the_value_entry_still_faults_for_every_clause_only_node_with_no_charge() {
     // `pre(allInstances<T>(p))` through the value entry, as FSL FR-406-AC-2
     // names, and each other clause-only node.

@@ -17,7 +17,7 @@ use filament_semantic_value::location::ExpressionLocation;
 use crate::interp::machine::fault;
 
 use super::contract::{ClauseEnvironment, Side};
-use super::request::{ClauseForm, ClauseRequest, ReadMap};
+use super::request::{ClauseForm, ClauseRequest, ReadMap, Regime};
 
 /// The population anchor a population read observes: `Post` by default, and
 /// `Pre` inside `pre(...)`.
@@ -46,6 +46,7 @@ impl Anchor {
 /// starts with the anchor at `post`.
 #[derive(Debug)]
 pub(crate) struct ClauseState {
+    regime: Regime,
     read_map: ReadMap,
     environment: Option<Arc<dyn ClauseEnvironment>>,
     anchors: Vec<Anchor>,
@@ -55,6 +56,7 @@ impl ClauseState {
     /// The context of a frame that evaluates `request`.
     pub(crate) fn new(request: &ClauseRequest) -> Self {
         Self {
+            regime: request.regime,
             read_map: request.read_map.clone(),
             environment: request.environment.clone(),
             anchors: Vec::new(),
@@ -84,9 +86,13 @@ impl ClauseState {
     }
 
     /// The observation the read map gives the node at `location`; `Current`
-    /// when the map has no entry.
+    /// when the map has no entry. The value regime always observes the current
+    /// side and does not consult the map.
     pub(crate) fn observation_of(&self, location: &ExpressionLocation) -> Observation {
-        self.read_map.of(location).unwrap_or(Observation::Current)
+        match self.regime {
+            Regime::Value => Observation::Current,
+            Regime::Clause => self.read_map.of(location).unwrap_or(Observation::Current),
+        }
     }
 
     /// The side the read map gives the node at `location`.

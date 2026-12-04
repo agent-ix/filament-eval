@@ -21,7 +21,7 @@ use crate::interp::machine::{fault, Flow, Machine, Stop};
 use crate::result::{FamilyOutcome, FamilyResult};
 
 use super::causes::HistoryUnresolved;
-use super::contract::PopulationRead;
+use super::contract::{PopulationRead, Side};
 use super::state::ClauseState;
 use crate::interp::dispatch::{control_kinds, integer_kinds, record_kinds};
 
@@ -171,7 +171,9 @@ pub(super) fn step(
             Ok(machine.finish(node, outcome))
         }
         NodeKind::History {
-            reference, field, ..
+            reference,
+            object_type,
+            field,
         } => match phase {
             0 => {
                 machine.schedule_operands(node.id(), 1, &[node.at(*reference)]);
@@ -182,11 +184,21 @@ pub(super) fn step(
                     return Err(fault("history-operand-not-a-reference"));
                 };
                 let clause = context(&mut machine.clause)?;
-                let side = clause.read_side(node.location());
+                let observation = clause.observation_of(node.location());
+                let side = Side::of(observation);
                 let environment = clause
                     .environment()
                     .ok_or_else(|| fault("clause-environment-absent"))?;
                 if let Some(value) = environment.history(side, &object, field) {
+                    environment.report(
+                        side,
+                        observation,
+                        ObservedRead::Field {
+                            object: object.clone(),
+                            owner: object_type.clone(),
+                            attribute: field.clone(),
+                        },
+                    );
                     machine.push(value);
                     return Ok(Flow::Continue);
                 }

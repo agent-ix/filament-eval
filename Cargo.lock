@@ -96,7 +96,6 @@ dependencies = [
 name = "filament-checked"
 version = "0.1.6"
 dependencies = [
- "filament-canonical",
  "filament-exact",
  "filament-semantic-value",
  "ix-trace-rs",

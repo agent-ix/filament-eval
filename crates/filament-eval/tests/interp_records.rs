@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+//! Test case TC-006 (trace: TC-006).
+//!
 //! Record and option construction (S2a), including the 100,000-long recursive
 //! list of the deep-value criterion.
 //!
@@ -26,6 +28,7 @@ use filament_exact::{DivisionProfile, FieldValue, Presence, Value, ValueType};
 use filament_semantic_value::declaration::{
     CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
 };
+use ix_trace_rs::trace;
 use term::{
     call, evaluate, expression, function, int, int_type, interval, key, on_small_stack, Body,
     Package,
@@ -111,6 +114,7 @@ fn length(value: &Value) -> usize {
 }
 
 #[test]
+#[trace("FR-015-AC-5")]
 fn record_list_100000_built_by_recursion_on_512kib() {
     on_small_stack(|| {
         let package = Package::with_types(vec![build_function()], types());

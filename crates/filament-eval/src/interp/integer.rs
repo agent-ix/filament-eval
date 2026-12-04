@@ -15,20 +15,18 @@ use filament_exact::{
 };
 use filament_semantic_value::catalog::InternalFault;
 
+use super::dispatch::{control_kinds, integer_kinds, later_family_kinds, record_kinds};
 use super::machine::{fault, map_outcome, Flow, Machine};
 
 /// Whether this family evaluates `kind`.
 pub(crate) fn handles(kind: &NodeKind) -> bool {
     match kind {
-        NodeKind::Arithmetic(..)
-        | NodeKind::IntegerDivision { .. }
-        | NodeKind::Negate(_)
-        | NodeKind::Equality(..) => true,
+        integer_kinds!() => true,
         NodeKind::Order(_, ordered, ..) => matches!(
             ordered,
             OrderedKind::Integers | OrderedKind::Rationals | OrderedKind::Decimals
         ),
-        _ => false,
+        control_kinds!() | record_kinds!() | later_family_kinds!() => false,
     }
 }
 
@@ -40,7 +38,7 @@ pub(crate) fn form_name(kind: &NodeKind) -> &'static str {
         | NodeKind::Negate(_)
         | NodeKind::Order(..)
         | NodeKind::Equality(..) => "operator",
-        _ => "integer",
+        control_kinds!() | record_kinds!() | later_family_kinds!() => "integer",
     }
 }
 

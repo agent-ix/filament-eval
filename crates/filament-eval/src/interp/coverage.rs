@@ -17,7 +17,7 @@ use alloc::vec::Vec;
 
 use filament_checked::node::CheckedNode;
 use filament_checked::{CheckedBody, NodeKind};
-use filament_semantic_value::location::ExpressionLocation;
+use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 
 use crate::unsupported::{
     ExecutionBackendChoice, UnsupportedCause, UnsupportedEntry, UntranslatableConstruct,
@@ -57,8 +57,15 @@ pub(crate) enum Entry<'a> {
 }
 
 enum Item<'a> {
-    Node { unit: usize, node: CheckedNode<'a> },
-    Callee { unit: usize, function: usize },
+    Node {
+        unit: usize,
+        node: CheckedNode<'a>,
+    },
+    Callee {
+        unit: usize,
+        function: usize,
+        site: ExpressionLocation,
+    },
 }
 
 /// The first node of `entry`, in clause-node order, whose kind the evaluator
@@ -71,7 +78,11 @@ pub(crate) fn first_unhandled(
     let mut entered = BTreeSet::new();
     let mut pending = Vec::new();
     match entry {
-        Entry::Function { unit, function } => pending.push(Item::Callee { unit, function }),
+        Entry::Function { unit, function } => pending.push(Item::Callee {
+            unit,
+            function,
+            site: ExpressionLocation::root(ExpressionOwner::Expression),
+        }),
         Entry::Body { unit, body } => pending.push(Item::Node {
             unit,
             node: body.root(),
@@ -79,11 +90,20 @@ pub(crate) fn first_unhandled(
     }
     while let Some(item) = pending.pop() {
         match item {
-            Item::Callee { unit, function } => {
+            Item::Callee {
+                unit,
+                function,
+                site,
+            } => {
                 if !entered.insert((unit, function)) {
                     continue;
                 }
-                let state = units.get(unit)?.functions.function_state(function)?;
+                let Some(state) = units
+                    .get(unit)
+                    .and_then(|view| view.functions.function_state(function))
+                else {
+                    return Some(unresolved(site));
+                };
                 pending.push(Item::Node {
                     unit,
                     node: state.body(),
@@ -102,16 +122,17 @@ pub(crate) fn first_unhandled(
                         pending.push(Item::Callee {
                             unit,
                             function: *function,
+                            site: node.location().clone(),
                         });
                     }
-                    NodeKind::ImportedCall { callee, .. } => {
-                        if let Some(located) = callables.resolve(callee) {
-                            pending.push(Item::Callee {
-                                unit: located.unit,
-                                function: located.function,
-                            });
-                        }
-                    }
+                    NodeKind::ImportedCall { callee, .. } => match callables.resolve(callee) {
+                        Some(located) => pending.push(Item::Callee {
+                            unit: located.unit,
+                            function: located.function,
+                            site: node.location().clone(),
+                        }),
+                        None => return Some(unresolved(node.location().clone())),
+                    },
                     _ => {}
                 }
                 pending.extend(
@@ -138,4 +159,14 @@ pub(crate) fn outside_value_family(body: &CheckedBody) -> bool {
         pending.extend(node.children());
     }
     false
+}
+
+/// A callee or function that resolves to no function of the closure. It is
+/// refused before any charge like an unhandled kind, so an unresolvable callee
+/// never counts as covered.
+fn unresolved(site: ExpressionLocation) -> Unhandled {
+    Unhandled {
+        form: "call",
+        location: site,
+    }
 }

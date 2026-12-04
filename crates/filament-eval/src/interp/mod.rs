@@ -12,8 +12,6 @@
 //! match over every checked node kind and delegates to the family that
 //! evaluates it.
 
-// The machine interface is complete before every family uses it.
-#![allow(dead_code)]
 
 pub mod clause;
 pub mod env;

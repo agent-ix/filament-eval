@@ -174,7 +174,7 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
     ) -> Result<(), RequestRefusal> {
         let located = self
             .callables
-            .callable(callable)
+            .resolve(callable)
             .ok_or(RequestRefusal::NotAdmitted)?;
         let state = self
             .state_of(located)
@@ -232,7 +232,7 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
     ) -> Result<Task, InternalFault> {
         let located = self
             .callables
-            .callable(callable)
+            .resolve(callable)
             .ok_or_else(|| fault("callable-outside-closure"))?;
         let state = self.state_of(located)?;
         Ok(Task {
@@ -277,8 +277,8 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
         &self,
         task: &mut Task,
         delivered: Option<Evaluation>,
-        context: &mut LiveContext,
-        environment: &E,
+        _context: &mut LiveContext,
+        _environment: &E,
         meter: &mut Meter,
     ) -> Result<Transition, InternalFault> {
         let Task { source, state } = task;
@@ -315,11 +315,8 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
         let mut machine = Machine {
             body,
             unit,
-            callables: &self.callables,
             state,
             meter,
-            context,
-            environment,
             clause,
         };
         machine::run(&mut machine, delivered)

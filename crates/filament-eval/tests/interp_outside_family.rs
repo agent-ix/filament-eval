@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+//! Test case TC-006 (trace: TC-006).
+//!
 //! A `Value`-family `Begin` over a node only the clause entry evaluates
 //! faults before any charge.
 

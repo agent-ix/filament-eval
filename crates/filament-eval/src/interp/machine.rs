@@ -20,12 +20,10 @@ use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::loss::LocatedLoss;
 
 use crate::body::{ChildRequest, Transition};
-use crate::live_context::LiveContext;
 use crate::result::{Evaluation, FamilyOutcome};
 
 use super::clause::{ClauseState, ClauseTask};
 use super::dispatch;
-use super::env::ValueEnvironment;
 use super::view::UnitView;
 
 /// What a body was bound from.
@@ -88,22 +86,13 @@ pub(crate) struct Machine<'m> {
     pub(crate) body: &'m CheckedBody,
     /// The checked views of the package that declares this body.
     pub(crate) unit: UnitView<'m>,
-    /// The closure's callables, for a call that resolves its callee.
-    pub(crate) callables: &'m super::closure::Callables,
     pub(crate) state: &'m mut State,
     pub(crate) meter: &'m mut Meter,
-    pub(crate) context: &'m mut LiveContext,
-    pub(crate) environment: &'m dyn ValueEnvironment,
     /// The clause context, present only in a clause entry.
     pub(crate) clause: Option<&'m mut ClauseState>,
 }
 
 impl<'m> Machine<'m> {
-    /// The checked node `id` of this frame's body.
-    pub(crate) fn node(&self, id: NodeId) -> CheckedNode<'m> {
-        self.body.node(id)
-    }
-
     /// Schedule `node` at `phase`, to run after everything scheduled later.
     pub(crate) fn schedule(&mut self, node: NodeId, phase: u32) {
         self.state.work.push(Work { node, phase });

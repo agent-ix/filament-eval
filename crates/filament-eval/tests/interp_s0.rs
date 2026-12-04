@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+//! Test case TC-006 (trace: TC-006).
+//!
 //! The interpreter skeleton (S0): admission through the registry, the
 //! application scheduler over interpreted bodies, and the typed coverage scan.
 
@@ -10,6 +12,7 @@ use filament_checked::NodeKind;
 use filament_eval::{Admission, CallFailure, FamilyOutcome, Signature, UnsupportedCause};
 use filament_exact::{Cancel, CancelCause, ChargePoint, LimitKind, Outcome, ValueType};
 use filament_semantic_value::call::InputRefusal;
+use ix_trace_rs::trace;
 use term::{call, completed_int, count_function, int, int_type, key, points, Body, Package};
 
 const FC: ChargePoint = ChargePoint::FunctionCall;
@@ -349,4 +352,256 @@ fn unhandled_kind_is_typed_unsupported_in_clause_node_order() {
     };
     assert_eq!(construct.name(), "seq");
     assert!(points(&meter).is_empty());
+}
+
+/// A source call names its callee by identity, so a callee that no plain named
+/// call can resolve (`callable_by_name` false) is still applied when a checked
+/// call node names it; only `Begin` and registration are limited to callables.
+#[test]
+fn child_request_applies_a_callee_not_callable_by_name() {
+    let mut helper = Body::new();
+    helper.int(5);
+    let helper = term::function_by_name(
+        key(2),
+        "helper",
+        Vec::new(),
+        ValueType::Integer,
+        helper.finish(),
+        false,
+    );
+    let mut root = Body::new();
+    root.call(1, Vec::new());
+    let root = term::function(
+        key(1),
+        "root",
+        Vec::new(),
+        ValueType::Integer,
+        root.finish(),
+    );
+    let package = Package::new(vec![root, helper]);
+    let (result, meter) = call(&package, &key(1), Vec::new(), 1_000);
+    assert_eq!(
+        completed_int(&result.expect("the callee runs")),
+        Some(term::big(5))
+    );
+    assert_eq!(points(&meter), vec![FC, FC]);
+    // The helper is not a callable of the closure: a caller cannot begin it.
+    let (result, _) = call(&package, &key(2), Vec::new(), 1_000);
+    assert!(matches!(
+        result,
+        Err(CallFailure::Input(InputRefusal::UnknownFunction(_)))
+    ));
+}
+
+/// A supplied sequence may hold an unavailable occurrence (FR-144-AC-29): the
+/// kernel's collection admission accepts it for a sequence type only.
+#[test]
+fn supplied_sequence_with_unavailable_occurrence_is_admitted() {
+    use filament_exact::{from_admitted, CollectionKind, CollectionType, Value};
+    let sequence = CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None);
+    let mut body = Body::new();
+    body.int(1);
+    let identity = function_taking(ValueType::Collection(std::sync::Arc::new(sequence.clone())), body);
+    let package = Package::new(vec![identity]);
+    let supplied = from_admitted(sequence, vec![int(1), Value::UnavailableSequenceOccurrence]);
+    let (result, _) = call(&package, &key(7), vec![supplied], 1_000);
+    assert_eq!(
+        completed_int(&result.expect("admitted")),
+        Some(term::big(1))
+    );
+}
+
+fn function_taking(
+    parameter: ValueType,
+    body: Body,
+) -> filament_checked::model::function::CheckedFunction {
+    term::function(
+        key(7),
+        "takes",
+        vec![parameter],
+        ValueType::Integer,
+        body.finish(),
+    )
+}
+
+/// A registry over unit views holding two functions admits the root call of
+/// each by callable identity and refuses an identity no unit declares, with no
+/// charge.
+#[test]
+#[trace("FR-016-AC-1")]
+fn registry_admits_each_root_call_and_refuses_an_unknown_identity() {
+    let mut second = Body::new();
+    second.int(11);
+    let second = term::function(
+        key(5),
+        "second",
+        Vec::new(),
+        ValueType::Integer,
+        second.finish(),
+    );
+    let mut first = Body::new();
+    first.int(10);
+    let first = term::function(
+        key(6),
+        "first",
+        Vec::new(),
+        ValueType::Integer,
+        first.finish(),
+    );
+    let package = Package::new(vec![first, second]);
+    let (result, _) = call(&package, &key(6), Vec::new(), 100);
+    assert_eq!(
+        completed_int(&result.expect("first runs")),
+        Some(term::big(10))
+    );
+    let (result, _) = call(&package, &key(5), Vec::new(), 100);
+    assert_eq!(
+        completed_int(&result.expect("second runs")),
+        Some(term::big(11))
+    );
+    let (result, meter) = call(&package, &key(77), Vec::new(), 100);
+    assert!(matches!(
+        result,
+        Err(CallFailure::Input(InputRefusal::UnknownFunction(_)))
+    ));
+    assert!(points(&meter).is_empty());
+}
+
+/// A call node whose function index no unit holds is refused before any
+/// charge, never treated as covered.
+#[test]
+fn unresolvable_callee_is_a_typed_refusal_before_any_charge() {
+    let mut root = Body::new();
+    root.call(9, Vec::new());
+    let root = term::function(
+        key(1),
+        "root",
+        Vec::new(),
+        ValueType::Integer,
+        root.finish(),
+    );
+    let package = Package::new(vec![root]);
+    let (result, meter) = call(&package, &key(1), Vec::new(), 1_000);
+    let CallFailure::Unsupported(entry) = result.map(|_| ()).unwrap_err() else {
+        panic!("expected a typed refusal");
+    };
+    assert!(matches!(
+        entry.cause,
+        UnsupportedCause::Untranslatable { .. }
+    ));
+    assert!(points(&meter).is_empty());
+}
+
+/// A program with no object node performs no environment read after admission.
+#[test]
+fn counting_environment_sees_no_reads_for_a_program_with_no_object_node() {
+    use filament_eval::interp::env::{
+        ClosureEnvironment, ObservedRead, PopulationBindingRead, QueryAnswer, ValueEnvironment,
+    };
+    use std::cell::RefCell;
+    struct Counting {
+        inner: ClosureEnvironment,
+        reads: RefCell<Vec<&'static str>>,
+    }
+    impl Counting {
+        fn note(&self, read: &'static str) {
+            self.reads.borrow_mut().push(read);
+        }
+    }
+    impl ValueEnvironment for Counting {
+        fn object_closure(&self) -> &filament_semantic_value::object_closure::ObjectClosure {
+            self.note("object_closure");
+            self.inner.object_closure()
+        }
+        fn references_unresolved(&self) -> bool {
+            self.note("references_unresolved");
+            false
+        }
+        fn witnessed_out_of_range(&self, _: &filament_exact::ObjectReference, _: &str) -> bool {
+            self.note("witnessed_out_of_range");
+            false
+        }
+        fn relationship_complete(&self, _: &filament_checked::key::DeclarationKey) -> bool {
+            self.note("relationship_complete");
+            false
+        }
+        fn relationship_targets(
+            &self,
+            _: &filament_checked::key::DeclarationKey,
+            _: &filament_exact::ObjectReference,
+        ) -> Vec<filament_exact::ObjectReference> {
+            self.note("relationship_targets");
+            Vec::new()
+        }
+        fn relationship_sources(
+            &self,
+            _: &filament_checked::key::DeclarationKey,
+            _: &filament_exact::ObjectReference,
+        ) -> Vec<filament_exact::ObjectReference> {
+            self.note("relationship_sources");
+            Vec::new()
+        }
+        fn resolve_reference(
+            &self,
+            r: &filament_exact::ObjectReference,
+            t: &filament_semantic_value::declaration::TypeEnvironment,
+        ) -> filament_semantic_value::relationship_extent::Resolution {
+            self.note("resolve_reference");
+            self.inner.resolve_reference(r, t)
+        }
+        fn population_bound_size(&self, _: &filament_checked::node::AuthoredBound) -> Option<u64> {
+            self.note("population_bound_size");
+            None
+        }
+        fn population_binding(
+            &self,
+            _: &filament_exact::PopulationId,
+        ) -> Option<PopulationBindingRead> {
+            self.note("population_binding");
+            None
+        }
+        fn all_instances(
+            &self,
+            _: &filament_exact::PopulationId,
+            _: &mut filament_exact::Meter,
+        ) -> QueryAnswer {
+            self.note("all_instances");
+            unreachable!()
+        }
+        fn lookup(
+            &self,
+            _: &filament_exact::PopulationId,
+            _: &filament_exact::ObjectReference,
+            _: filament_semantic_value::absence::AbsenceMode,
+            _: &mut filament_exact::Meter,
+        ) -> QueryAnswer {
+            self.note("lookup");
+            unreachable!()
+        }
+        fn report(&self, _: ObservedRead) {
+            self.note("report");
+        }
+    }
+    let package = count_package();
+    let mut registry = package.registry_for::<Counting>();
+    let environment = Counting {
+        inner: term::environment(),
+        reads: RefCell::new(Vec::new()),
+    };
+    let mut meter = term::meter(10_000);
+    let evaluation = registry
+        .begin_call(
+            key(1),
+            vec![int(3)],
+            filament_eval::SessionLimits::default(),
+            &environment,
+            &mut meter,
+        )
+        .expect("admitted")
+        .run()
+        .expect("runs");
+    assert_eq!(completed_int(&evaluation), Some(term::big(3)));
+    // Admission checks the one Int argument for references once; the nodes of
+    // `count` (locals, literals, arithmetic, equality, calls) read nothing.
+    assert_eq!(*environment.reads.borrow(), vec!["references_unresolved"]);
 }

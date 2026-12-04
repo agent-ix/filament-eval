@@ -390,3 +390,32 @@ pub fn on_small_stack<T: Send + 'static>(body: impl FnOnce() -> T + Send + 'stat
 pub fn big(n: i64) -> Integer {
     Integer::from(n)
 }
+
+/// As [`function`], with the by-name flag chosen: a function no plain named
+/// call resolves, which a checked call node still names by identity.
+pub fn function_by_name(
+    identity: NodeKey,
+    name: &str,
+    parameters: Vec<ValueType>,
+    result: ValueType,
+    body: CheckedBody,
+    callable_by_name: bool,
+) -> CheckedFunction {
+    let slots = body.frame_slots(parameters.len());
+    let parameters = parameters
+        .into_iter()
+        .enumerate()
+        .map(|(index, value_type)| (format!("p{index}"), value_type))
+        .collect();
+    construct::checked_function(
+        identity,
+        name.into(),
+        parameters,
+        result,
+        body,
+        slots,
+        FormedUnits::default(),
+        callable_by_name,
+        true,
+    )
+}

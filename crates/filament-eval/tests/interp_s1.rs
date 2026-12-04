@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+//! Test case TC-006 (trace: TC-006).
+//!
 //! The S1 node set through the scheduler: depth, charge order, short circuit,
 //! live occurrences and stop locations.
 

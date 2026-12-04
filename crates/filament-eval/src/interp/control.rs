@@ -16,20 +16,15 @@ use filament_semantic_value::catalog::InternalFault;
 
 use crate::body::ChildRequest;
 
+use super::dispatch::{control_kinds, integer_kinds, later_family_kinds, record_kinds};
 use super::machine::{fault, map_outcome, stop, Flow, Machine};
 
 /// Whether this family evaluates `kind`.
 pub(crate) fn handles(kind: &NodeKind) -> bool {
-    matches!(
-        kind,
-        NodeKind::Literal(_)
-            | NodeKind::Local(_)
-            | NodeKind::Coerce(..)
-            | NodeKind::If { .. }
-            | NodeKind::Connective(..)
-            | NodeKind::Not(_)
-            | NodeKind::Call { .. }
-    )
+    match kind {
+        control_kinds!() => true,
+        integer_kinds!() | NodeKind::Order(..) | record_kinds!() | later_family_kinds!() => false,
+    }
 }
 
 /// The form name `Unsupported` reports for one of this family's kinds.
@@ -41,7 +36,9 @@ pub(crate) fn form_name(kind: &NodeKind) -> &'static str {
         NodeKind::If { .. } => "if",
         NodeKind::Connective(..) | NodeKind::Not(_) => "operator",
         NodeKind::Call { .. } => "call",
-        _ => "control",
+        integer_kinds!() | NodeKind::Order(..) | record_kinds!() | later_family_kinds!() => {
+            "control"
+        }
     }
 }
 

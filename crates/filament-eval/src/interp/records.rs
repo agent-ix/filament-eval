@@ -15,11 +15,15 @@ use filament_exact::{Meter, OptionValue, Outcome, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{CompositeShape, FieldExpression};
 
+use super::dispatch::{control_kinds, integer_kinds, later_family_kinds, record_kinds};
 use super::machine::{fault, Flow, Machine};
 
 /// Whether this family evaluates `kind`.
 pub(crate) fn handles(kind: &NodeKind) -> bool {
-    matches!(kind, NodeKind::Record { .. } | NodeKind::OptionSome(_))
+    match kind {
+        record_kinds!() => true,
+        control_kinds!() | integer_kinds!() | NodeKind::Order(..) | later_family_kinds!() => false,
+    }
 }
 
 /// The form name `Unsupported` reports for one of this family's kinds.
@@ -27,7 +31,9 @@ pub(crate) fn form_name(kind: &NodeKind) -> &'static str {
     match kind {
         NodeKind::Record { .. } => "record",
         NodeKind::OptionSome(_) => "option_some",
-        _ => "records",
+        control_kinds!() | integer_kinds!() | NodeKind::Order(..) | later_family_kinds!() => {
+            "records"
+        }
     }
 }
 

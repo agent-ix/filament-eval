@@ -13,6 +13,105 @@ use super::machine::{Flow, Machine};
 use super::{
     clause, collections, control, environment_nodes, integer, numeric, records, structured,
 };
+/// The node kinds of the control family.
+macro_rules! control_kinds {
+    () => {
+        NodeKind::Literal(_)
+            | NodeKind::Local(_)
+            | NodeKind::Coerce(..)
+            | NodeKind::If { .. }
+            | NodeKind::Connective(..)
+            | NodeKind::Not(_)
+            | NodeKind::Call { .. }
+    };
+}
+
+/// The node kinds of the integer family other than `Order`.
+macro_rules! integer_kinds {
+    () => {
+        NodeKind::Arithmetic(..)
+            | NodeKind::IntegerDivision { .. }
+            | NodeKind::Negate(_)
+            | NodeKind::Equality(..)
+    };
+}
+
+/// The node kinds of the records family.
+macro_rules! record_kinds {
+    () => {
+        NodeKind::Record { .. } | NodeKind::OptionSome(_)
+    };
+}
+
+/// Every node kind of the families that no `control`, `integer` or `records`
+/// match names: structured, numeric, collections, environment and clause.
+macro_rules! later_family_kinds {
+    () => {
+        NodeKind::Let { .. }
+            | NodeKind::Field { .. }
+            | NodeKind::Tuple { .. }
+            | NodeKind::TupleProject { .. }
+            | NodeKind::Index { .. }
+            | NodeKind::Value(_)
+            | NodeKind::Present(_)
+            | NodeKind::ReferenceLiteral { .. }
+            | NodeKind::Case { .. }
+            | NodeKind::UnionValue { .. }
+            | NodeKind::Seq { .. }
+            | NodeKind::Divide { .. }
+            | NodeKind::Rational { .. }
+            | NodeKind::RationalNegate(..)
+            | NodeKind::Decimal { .. }
+            | NodeKind::DecimalNegate(..)
+            | NodeKind::ConvertDecimal(..)
+            | NodeKind::Ieee(..)
+            | NodeKind::IeeeSquareRoot(..)
+            | NodeKind::IeeeFloat32Fma(..)
+            | NodeKind::IeeeFloat64Fma(..)
+            | NodeKind::IeeeNumericEquality(..)
+            | NodeKind::IeeeTotalOrder(..)
+            | NodeKind::IeeeBitIdentical(..)
+            | NodeKind::IeeeToRational(..)
+            | NodeKind::Quantity(..)
+            | NodeKind::QuantityScale { .. }
+            | NodeKind::QuantityScaleDiv { .. }
+            | NodeKind::QuantityNegate(_)
+            | NodeKind::QuantityPower(..)
+            | NodeKind::ConvertScalar(..)
+            | NodeKind::ConvertText(..)
+            | NodeKind::Collection { .. }
+            | NodeKind::Map { .. }
+            | NodeKind::ConvertCollection { .. }
+            | NodeKind::Query { .. }
+            | NodeKind::Flatten(_)
+            | NodeKind::Fold { .. }
+            | NodeKind::Size(_)
+            | NodeKind::Contains(..)
+            | NodeKind::BytesLength(_)
+            | NodeKind::BytesConcat(..)
+            | NodeKind::DropFirst(_)
+            | NodeKind::RemoveOne(..)
+            | NodeKind::Attribute { .. }
+            | NodeKind::Navigate { .. }
+            | NodeKind::PlaceReference { .. }
+            | NodeKind::PlacePresence { .. }
+            | NodeKind::SlotPresence { .. }
+            | NodeKind::AllInstances { .. }
+            | NodeKind::Lookup { .. }
+            | NodeKind::Reaches { .. }
+            | NodeKind::ReachesEnd { .. }
+            | NodeKind::StepRead { .. }
+            | NodeKind::Dispatch { .. }
+            | NodeKind::ImportedCall { .. }
+            | NodeKind::ProtocolReference { .. }
+            | NodeKind::Pre(_)
+            | NodeKind::NamedPopulation { .. }
+            | NodeKind::PopulationObjects { .. }
+            | NodeKind::History { .. }
+    };
+}
+
+pub(crate) use {control_kinds, integer_kinds, later_family_kinds, record_kinds};
 
 /// The family that evaluates a node kind.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -39,19 +138,9 @@ pub(crate) enum Family {
 /// The family of `kind`.
 pub(crate) fn family(kind: &NodeKind) -> Family {
     match kind {
-        NodeKind::Literal(_)
-        | NodeKind::Local(_)
-        | NodeKind::Coerce(..)
-        | NodeKind::If { .. }
-        | NodeKind::Connective(..)
-        | NodeKind::Not(_)
-        | NodeKind::Call { .. } => Family::Control,
-        NodeKind::Arithmetic(..)
-        | NodeKind::IntegerDivision { .. }
-        | NodeKind::Negate(_)
-        | NodeKind::Order(..)
-        | NodeKind::Equality(..) => Family::Integer,
-        NodeKind::Record { .. } | NodeKind::OptionSome(_) => Family::Records,
+        control_kinds!() => Family::Control,
+        integer_kinds!() | NodeKind::Order(..) => Family::Integer,
+        record_kinds!() => Family::Records,
         NodeKind::Let { .. }
         | NodeKind::Field { .. }
         | NodeKind::Tuple { .. }

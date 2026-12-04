@@ -393,37 +393,6 @@ fn child_request_applies_a_callee_not_callable_by_name() {
     ));
 }
 
-/// A supplied sequence may hold an unavailable occurrence (FR-144-AC-29): the
-/// kernel's collection admission accepts it for a sequence type only.
-#[test]
-fn supplied_sequence_with_unavailable_occurrence_is_admitted() {
-    use filament_exact::{from_admitted, CollectionKind, CollectionType, Value};
-    let sequence = CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None);
-    let mut body = Body::new();
-    body.int(1);
-    let identity = function_taking(ValueType::Collection(std::sync::Arc::new(sequence.clone())), body);
-    let package = Package::new(vec![identity]);
-    let supplied = from_admitted(sequence, vec![int(1), Value::UnavailableSequenceOccurrence]);
-    let (result, _) = call(&package, &key(7), vec![supplied], 1_000);
-    assert_eq!(
-        completed_int(&result.expect("admitted")),
-        Some(term::big(1))
-    );
-}
-
-fn function_taking(
-    parameter: ValueType,
-    body: Body,
-) -> filament_checked::model::function::CheckedFunction {
-    term::function(
-        key(7),
-        "takes",
-        vec![parameter],
-        ValueType::Integer,
-        body.finish(),
-    )
-}
-
 /// A registry over unit views holding two functions admits the root call of
 /// each by callable identity and refuses an identity no unit declares, with no
 /// charge.

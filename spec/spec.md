@@ -60,6 +60,14 @@ is specified in
 Test cases TC-001 to TC-005 under `test-cases/` verify FR-009 to FR-013.
 Family semantic incomplete results are specified in
 [FR-014](functional/FR-014-family-semantic-incomplete.md).
+The independent `no_std` interpreter is specified in
+[FR-015](functional/FR-015-independent-interpreter-behind-the-interface.md),
+its in-process handoff and closure-only environment in
+[FR-016](functional/FR-016-in-process-handoff-and-closure-only-environment.md),
+the clause entry in [FR-017](functional/FR-017-clause-entry.md) and the
+evaluator corpus crate in
+[FR-018](functional/FR-018-evaluator-corpus-crate.md). Test cases TC-006 to
+TC-008 verify FR-015 to FR-018.
 Other crate behavior remains outside this requirement inventory.
 
 The IEEE arithmetic, comparison, rounding, and diagnostic semantics remain

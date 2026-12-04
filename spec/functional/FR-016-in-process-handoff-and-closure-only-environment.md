@@ -1,0 +1,58 @@
+---
+id: FR-016
+title: Hand the interpreter one admitted package in process and read objects only through its environment
+type: FR
+relationships:
+  - target: ix://agent-ix/filament-spec-language/FR-403
+    type: implements
+  - target: ix://agent-ix/filament-spec-language/FR-262
+    type: implements
+---
+# FR-016: Hand the interpreter one admitted package in process and read objects only through its environment
+
+## Description
+
+The interpreter receives the checked terms of one admitted package as borrowed
+views, in the same process, with no second compile and no serialized graph. It
+reads object data only through an environment trait that the host implements,
+and it admits a call's arguments, arity and cancellation before any charge.
+
+## Behavior
+
+1. **Views.** A unit view holds a package unit's checked functions, scope and
+   dispatch tables. The first unit is the root package and the rest are its
+   flattened dependency closure. The host builds the views from the one
+   admitted package; the interpreter copies no checked term out of a view
+   into a form that outlives it.
+2. **Closure.** The interpreter's closure implements `CheckedClosure` over the
+   views and an environment. Its task holds a callable key or an input, an
+   explicit work stack, a value stack and local slots, and no borrowed checked
+   node.
+3. **Environment.** Object state, reference resolution and population
+   contents are read only through the nine reads of the environment trait. The
+   interpreter holds no object data of its own.
+4. **Admission.** Before any charge, `Begin` refuses an unknown callable
+   identity, a wrong argument count, an argument that is not a member of its
+   parameter type, a dangling reference and an already cancelled handle. A
+   `Population<T>[n]` parameter admits a population of at most its declared
+   maximum `n`; a larger or unresolved population faults
+   `child-request-not-admitted`.
+5. **Manifest.** `filament-checked` is a normal dependency with default
+   features off and no `construct` feature; `construct` and `test-support` are
+   enabled by a dev-dependency only.
+
+## Acceptance Criteria
+
+| ID | Criteria | Verification |
+| --- | --- | --- |
+| FR-016-AC-1 | A registry over unit views holding two functions admits the root call of each by callable identity, and refuses an identity no unit declares, with no charge. | Test (TC-006) |
+| FR-016-AC-2 | `Begin` with one argument too few, one too many and one argument of the wrong kind refuses each with the `Input` refusal for that case and consumes nothing; a dangling reference argument refuses `DanglingReference`. | Test (TC-006) |
+| FR-016-AC-3 | A `Begin` with an already cancelled handle returns `Cancelled` before any charge; a handle cancelled at the first charge returns the evaluation `Incomplete` at that charge. | Test (TC-006) |
+| FR-016-AC-4 | A function with a `Population<T>[3]` parameter runs with populations of 0 and 3 members, and with a population of 4 members or an unresolved population faults `child-request-not-admitted`. | Test (TC-006) |
+| FR-016-AC-5 | An evaluation over a counting environment performs exactly the environment reads the program's nodes require, in program order, and a program with no object node performs none. | Test (TC-006) |
+| FR-016-AC-6 | `cargo tree -p filament-eval -e normal,features -i filament-checked` lists no `construct` feature; `filament-checked` is a normal dependency with default features off. | Inspection |
+
+## Dependencies
+
+- [FR-015](FR-015-independent-interpreter-behind-the-interface.md) owns the interpreter that this handoff feeds.
+- FSL FR-403 states the handoff and the environment; the host builds the views from its own checked package.

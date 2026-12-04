@@ -136,11 +136,11 @@ dependencies = [
 [[package]]
 name = "filament-semantic-value"
 version = "0.1.5"
-source = "git+https://github.com/agent-ix/filament-semantic-value?rev=d3cca99db1ceb0b8968758c98cf7dc4ae23ee46e#d3cca99db1ceb0b8968758c98cf7dc4ae23ee46e"
+source = "git+https://github.com/agent-ix/filament-semantic-value?rev=642283e1d5b706f6a638e79c417d5168c526906c#642283e1d5b706f6a638e79c417d5168c526906c"
 dependencies = [
+ "filament-canonical",
  "filament-exact",
  "ix-trace-rs",
- "quire-canonical",
  "thiserror",
  "triomphe",
  "trybox",
@@ -236,28 +236,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
-]
-
-[[package]]
-name = "quire-canonical"
-version = "0.3.3"
-source = "git+https://github.com/agent-ix/quire-canonical?rev=cfa18d4abcd14bf944d7c99e8eec8be5ccf0c860#cfa18d4abcd14bf944d7c99e8eec8be5ccf0c860"
-dependencies = [
- "quire-canonical-derive",
- "ryu-js",
- "serde",
- "sha2",
- "thiserror",
-]
-
-[[package]]
-name = "quire-canonical-derive"
-version = "0.3.0"
-source = "git+https://github.com/agent-ix/quire-canonical?rev=cfa18d4abcd14bf944d7c99e8eec8be5ccf0c860#cfa18d4abcd14bf944d7c99e8eec8be5ccf0c860"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.9",
 ]
 
 [[package]]

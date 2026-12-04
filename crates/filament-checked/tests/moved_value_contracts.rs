@@ -1290,16 +1290,16 @@ fn hyper_clause_construct_preserves_formula_identity_and_evaluator_order() {
     assert_eq!(clause.claim(), &claim);
 }
 
-#[trace("FR-400-AC-8")]
 #[test]
 fn package_step_predicates_and_align_skip_build_read_and_affect_identity_equality() {
     let build = |skip: &str| {
+        let op = StepRead::Operation {
+            trace: "left".to_owned(),
+        };
         let predicate = construct::package_step_predicate(
             vec!["left".to_owned()],
-            vec![StepRead::Stutter],
-            vec![StepRead::Operation {
-                trace: "left".to_owned(),
-            }],
+            vec![op.clone(), StepRead::Stutter],
+            vec![op, StepRead::Stutter],
             node("mu-condition"),
             2,
         );
@@ -1320,10 +1320,35 @@ fn package_step_predicates_and_align_skip_build_read_and_affect_identity_equalit
     assert!(steps.mu_existential().is_empty());
     let predicate = &steps.mu_universal()[0];
     assert_eq!(predicate.variables(), ["left".to_owned()]);
-    assert_eq!(predicate.reads(), [StepRead::Stutter]);
-    assert_eq!(predicate.slots().len(), 1);
+    assert_eq!(predicate.reads().len(), 2);
+    assert_eq!(predicate.slots().len(), 2);
+    assert!(predicate.slots().iter().all(|s| predicate.reads().contains(s)));
     assert_eq!(predicate.condition(), (&node("mu-condition"), 2));
     assert_eq!(steps.align_skip(), [node("advance")]);
+    let clause = construct::checked_hyper_clause(
+        "pkg".to_owned(),
+        TemporalProfile::EventPositionFalseExtension,
+        vec![],
+        vec![],
+        vec![],
+        construct::checked_formula(
+            vec![FormulaNode::Constant(true)],
+            FormulaNodeId::from_arena_index(0),
+        ),
+        Some(HyperForm::Universal),
+        construct::copy_group(vec![], vec![]),
+        vec![],
+        vec![],
+        vec![],
+        BTreeMap::new(),
+        BTreeMap::new(),
+        identity.clone(),
+        None,
+        None,
+        construct::temporal_claim(BTreeMap::new(), false, vec![], Default::default(), true),
+    );
+    assert_eq!(clause.package_steps(), identity.package_steps());
+    assert_eq!(clause.package_steps().align_skip(), [node("advance")]);
     assert_eq!(identity, build("advance"));
     assert_ne!(identity, build("other"));
     let plain = construct::hyper_identity(vec!["left".to_owned()], vec![], vec![], vec![], vec![1]);

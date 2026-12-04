@@ -25,11 +25,13 @@ fn body_with(kind: impl FnOnce(&mut Body) -> NodeKind) -> filament_checked::Chec
 #[test]
 #[trace("FR-015-AC-6")]
 fn pre_history_population_kinds_fault_with_no_charge() {
+    type KindBuilder = Box<dyn FnOnce(&mut Body) -> NodeKind>;
+
     let population = filament_checked::key::DeclarationKey {
         package: "p".into(),
         node: "n".into(),
     };
-    let kinds: [(&str, Box<dyn FnOnce(&mut Body) -> NodeKind>); 4] = [
+    let kinds: [(&str, KindBuilder); 4] = [
         ("pre", Box::new(|body| NodeKind::Pre(body.int(1)))),
         (
             "named population",

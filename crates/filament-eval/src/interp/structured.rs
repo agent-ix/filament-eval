@@ -25,7 +25,68 @@ use filament_exact::{
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::CompositeShape;
 
+use super::dispatch::{control_kinds, integer_kinds, record_kinds};
 use super::machine::{fault, stop, Flow, Machine};
+
+/// Every node kind that another family evaluates.
+macro_rules! outside_structured {
+    () => {
+        control_kinds!()
+            | integer_kinds!()
+            | NodeKind::Order(..)
+            | record_kinds!()
+            | NodeKind::Divide { .. }
+            | NodeKind::Rational { .. }
+            | NodeKind::RationalNegate(..)
+            | NodeKind::Decimal { .. }
+            | NodeKind::DecimalNegate(..)
+            | NodeKind::ConvertDecimal(..)
+            | NodeKind::Ieee(..)
+            | NodeKind::IeeeSquareRoot(..)
+            | NodeKind::IeeeFloat32Fma(..)
+            | NodeKind::IeeeFloat64Fma(..)
+            | NodeKind::IeeeNumericEquality(..)
+            | NodeKind::IeeeTotalOrder(..)
+            | NodeKind::IeeeBitIdentical(..)
+            | NodeKind::IeeeToRational(..)
+            | NodeKind::Quantity(..)
+            | NodeKind::QuantityScale { .. }
+            | NodeKind::QuantityScaleDiv { .. }
+            | NodeKind::QuantityNegate(_)
+            | NodeKind::QuantityPower(..)
+            | NodeKind::ConvertScalar(..)
+            | NodeKind::ConvertText(..)
+            | NodeKind::Collection { .. }
+            | NodeKind::Map { .. }
+            | NodeKind::ConvertCollection { .. }
+            | NodeKind::Query { .. }
+            | NodeKind::Flatten(_)
+            | NodeKind::Fold { .. }
+            | NodeKind::Size(_)
+            | NodeKind::Contains(..)
+            | NodeKind::BytesLength(_)
+            | NodeKind::BytesConcat(..)
+            | NodeKind::DropFirst(_)
+            | NodeKind::RemoveOne(..)
+            | NodeKind::Attribute { .. }
+            | NodeKind::Navigate { .. }
+            | NodeKind::PlaceReference { .. }
+            | NodeKind::PlacePresence { .. }
+            | NodeKind::SlotPresence { .. }
+            | NodeKind::AllInstances { .. }
+            | NodeKind::Lookup { .. }
+            | NodeKind::Reaches { .. }
+            | NodeKind::ReachesEnd { .. }
+            | NodeKind::StepRead { .. }
+            | NodeKind::Dispatch { .. }
+            | NodeKind::ImportedCall { .. }
+            | NodeKind::ProtocolReference { .. }
+            | NodeKind::Pre(_)
+            | NodeKind::NamedPopulation { .. }
+            | NodeKind::PopulationObjects { .. }
+            | NodeKind::History { .. }
+    };
+}
 
 /// Whether this family evaluates `kind`.
 pub(crate) fn handles(kind: &NodeKind) -> bool {
@@ -40,7 +101,7 @@ pub(crate) fn handles(kind: &NodeKind) -> bool {
         | NodeKind::Case { .. }
         | NodeKind::UnionValue { .. } => true,
         NodeKind::ReferenceLiteral { .. } | NodeKind::Seq { .. } => false,
-        _ => false,
+        outside_structured!() => false,
     }
 }
 
@@ -58,7 +119,7 @@ pub(crate) fn form_name(kind: &NodeKind) -> &'static str {
         NodeKind::Case { .. } => "case",
         NodeKind::UnionValue { .. } => "union_value",
         NodeKind::Seq { .. } => "seq",
-        _ => "structured",
+        outside_structured!() => "structured",
     }
 }
 

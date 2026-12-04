@@ -223,7 +223,7 @@ impl Run {
 
     /// The failure, or a panic naming the evaluation.
     pub fn failure(&self) -> &CallFailure {
-        self.result.as_ref().err().expect("the run fails")
+        self.result.as_ref().expect_err("the run fails")
     }
 
     /// A rendering of the result that two equal runs share. An evaluation

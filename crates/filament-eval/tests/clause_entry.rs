@@ -283,3 +283,73 @@ fn value_entry_and_clause_entry_agree_in_both_regimes() {
     assert!(matches!(refused[0].failure(), CallFailure::Input(_)));
     assert_no_charge(&refused[0]);
 }
+
+/// TC-007 step 5: a family of value-entry cases, each run through the value
+/// entry and through the clause entry in both regimes, with the same
+/// evaluation, charges and consumed counters.
+#[test]
+#[trace("FR-017-AC-5")]
+fn clause_entry_leaves_the_value_entry_results_unchanged() {
+    let package = Package::new(vec![count_function(key(1), 3)]);
+    let mut cases: Vec<(&str, CheckedExpression, Vec<Value>)> = Vec::new();
+
+    let mut body = Body::new();
+    let (one, other) = (body.int(1), body.int(1));
+    let condition = body.equal(one, other);
+    let (then, otherwise) = (body.int(2), body.int(3));
+    body.if_(condition, then, otherwise);
+    cases.push(("if", expression(Vec::new(), body.finish()), Vec::new()));
+
+    // `(1 < 2) and (3 = 4)`: the right operand runs, then is false.
+    let mut body = Body::new();
+    let (one, two) = (body.int(1), body.int(2));
+    let left = body.order(filament_exact::OrderingOperator::Less, one, two);
+    let (three, four) = (body.int(3), body.int(4));
+    let right = body.equal(three, four);
+    body.connective(filament_checked::node::Connective::And, left, right);
+    cases.push(("and", expression(Vec::new(), body.finish()), Vec::new()));
+
+    // `false and (3 = 4)`: the right operand is skipped.
+    let mut body = Body::new();
+    let left = body.boolean(false);
+    let (three, four) = (body.int(3), body.int(4));
+    let right = body.equal(three, four);
+    body.connective(filament_checked::node::Connective::And, left, right);
+    cases.push((
+        "and short-circuit",
+        expression(Vec::new(), body.finish()),
+        Vec::new(),
+    ));
+
+    // `-(x - 6)` over `x: Integer`.
+    let mut body = Body::new();
+    let x = body.local(0, ValueType::Integer);
+    let six = body.int(6);
+    let difference = body.arithmetic(Arithmetic::Subtract, x, six);
+    body.negate(difference);
+    cases.push((
+        "negate",
+        expression(vec![ValueType::Integer], body.finish()),
+        vec![int(4)],
+    ));
+
+    // `x` coerced into `Int[0, 3]`, in range and out of range.
+    for argument in [2, 5] {
+        let mut body = Body::new();
+        let x = body.local(0, ValueType::Integer);
+        body.coerce(x, term::interval(0, 3));
+        cases.push((
+            "coerce",
+            expression(vec![ValueType::Integer], body.finish()),
+            vec![int(argument)],
+        ));
+    }
+    cases.push(("count", count_of_parameter(), vec![int(3)]));
+
+    for (name, expression, parameters) in &cases {
+        assert_all_equal(
+            &three_ways(&package, expression, parameters, 1_000_000),
+            name,
+        );
+    }
+}

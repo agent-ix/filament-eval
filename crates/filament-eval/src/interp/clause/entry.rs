@@ -2,12 +2,13 @@
 //! Beginning a clause entry: admission before any charge, binding the first
 //! frame, and `Registry::begin_clause`.
 
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use filament_checked::node::CheckedNode;
 use filament_checked::NodeKind;
-use filament_exact::{Meter, Value};
+use filament_exact::{Meter, NodeKey, Value};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
 
@@ -16,8 +17,8 @@ use crate::result::CallFailure;
 use crate::session::{Session, SessionLimits};
 
 use crate::interp::admit;
-use crate::interp::closure::{Callables, FunctionClosure};
-use crate::interp::coverage::{self, Entry, Unhandled};
+use crate::interp::closure::FunctionClosure;
+use crate::interp::coverage::Unhandled;
 use crate::interp::dispatch;
 use crate::interp::env::ValueEnvironment;
 use crate::interp::input::InterpInput;
@@ -62,11 +63,7 @@ pub(crate) fn admit(
             Ok(())
         }
         ClauseForm::Expression(expression) => {
-            let entry = Entry::Body {
-                unit: 0,
-                body: expression.body(),
-            };
-            if let Some(first) = coverage::first_unhandled(units, &Callables::default(), entry) {
+            if let Some(first) = first_unhandled_from(units, expression.body().root()) {
                 return Err(first.entry().into());
             }
             admit::admit_arguments(
@@ -84,25 +81,42 @@ fn root_in_closure(units: &[UnitView<'_>], form: &ClauseBody) -> bool {
     form.unit == 0 && !units.is_empty() && form.root.index() < form.body.len()
 }
 
-/// The first node at or below `root`, in clause-node order, that the
-/// evaluator does not handle: pre-order, the operands of a call before its
-/// callee's body.
-fn first_unhandled_from(units: &[UnitView<'_>], root: CheckedNode<'_>) -> Option<Unhandled> {
+/// The first node at or below `root` of package 0, in clause-node order, that
+/// the evaluator does not handle: pre-order, the operands of a call before its
+/// callee's body, each callee once. A `Call` enters a function of its own
+/// package, an `ImportedCall` the first function of the closure with its
+/// identity, so an imported callee is scanned before any charge.
+fn first_unhandled_from<'a>(units: &[UnitView<'a>], root: CheckedNode<'a>) -> Option<Unhandled> {
     enum Item<'a> {
-        Node(CheckedNode<'a>),
-        Callee(usize),
+        Node { unit: usize, node: CheckedNode<'a> },
+        Callee { unit: usize, function: usize },
     }
-    let callables = Callables::default();
-    let mut pending = alloc::vec![Item::Node(root)];
+    let mut imported: BTreeMap<NodeKey, (usize, usize)> = BTreeMap::new();
+    for (unit, view) in units.iter().enumerate() {
+        for (function, checked) in view.functions.functions().iter().enumerate() {
+            imported
+                .entry(checked.identity().clone())
+                .or_insert((unit, function));
+        }
+    }
+    let mut entered = BTreeSet::new();
+    let mut pending = alloc::vec![Item::Node {
+        unit: 0,
+        node: root
+    }];
     while let Some(item) = pending.pop() {
         match item {
-            Item::Callee(function) => {
-                let entry = Entry::Function { unit: 0, function };
-                if let Some(first) = coverage::first_unhandled(units, &callables, entry) {
-                    return Some(first);
+            Item::Callee { unit, function } => {
+                if !entered.insert((unit, function)) {
+                    continue;
                 }
+                let state = units.get(unit)?.functions.function_state(function)?;
+                pending.push(Item::Node {
+                    unit,
+                    node: state.body(),
+                });
             }
-            Item::Node(node) => {
+            Item::Node { unit, node } => {
                 let kind = node.kind();
                 if !dispatch::handles(kind) {
                     return Some(Unhandled {
@@ -110,10 +124,29 @@ fn first_unhandled_from(units: &[UnitView<'_>], root: CheckedNode<'_>) -> Option
                         location: node.location().clone(),
                     });
                 }
-                if let NodeKind::Call { function, .. } = kind {
-                    pending.push(Item::Callee(*function));
+                match kind {
+                    NodeKind::Call { function, .. } => {
+                        pending.push(Item::Callee {
+                            unit,
+                            function: *function,
+                        });
+                    }
+                    NodeKind::ImportedCall { callee, .. } => {
+                        if let Some((unit, function)) = imported.get(callee) {
+                            pending.push(Item::Callee {
+                                unit: *unit,
+                                function: *function,
+                            });
+                        }
+                    }
+                    _ => {}
                 }
-                pending.extend(node.children().into_iter().rev().map(Item::Node));
+                pending.extend(
+                    node.children()
+                        .into_iter()
+                        .rev()
+                        .map(|node| Item::Node { unit, node }),
+                );
             }
         }
     }

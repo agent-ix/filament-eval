@@ -23,13 +23,81 @@ use crate::result::{FamilyOutcome, FamilyResult};
 use super::causes::HistoryUnresolved;
 use super::contract::PopulationRead;
 use super::state::ClauseState;
+use crate::interp::dispatch::{control_kinds, integer_kinds, record_kinds};
+
+/// Every node kind that another family evaluates.
+macro_rules! outside_clause {
+    () => {
+        control_kinds!()
+            | integer_kinds!()
+            | NodeKind::Order(..)
+            | record_kinds!()
+            | NodeKind::Let { .. }
+            | NodeKind::Field { .. }
+            | NodeKind::Tuple { .. }
+            | NodeKind::TupleProject { .. }
+            | NodeKind::Index { .. }
+            | NodeKind::Value(_)
+            | NodeKind::Present(_)
+            | NodeKind::ReferenceLiteral { .. }
+            | NodeKind::Case { .. }
+            | NodeKind::UnionValue { .. }
+            | NodeKind::Seq { .. }
+            | NodeKind::Divide { .. }
+            | NodeKind::Rational { .. }
+            | NodeKind::RationalNegate(..)
+            | NodeKind::Decimal { .. }
+            | NodeKind::DecimalNegate(..)
+            | NodeKind::ConvertDecimal(..)
+            | NodeKind::Ieee(..)
+            | NodeKind::IeeeSquareRoot(..)
+            | NodeKind::IeeeFloat32Fma(..)
+            | NodeKind::IeeeFloat64Fma(..)
+            | NodeKind::IeeeNumericEquality(..)
+            | NodeKind::IeeeTotalOrder(..)
+            | NodeKind::IeeeBitIdentical(..)
+            | NodeKind::IeeeToRational(..)
+            | NodeKind::Quantity(..)
+            | NodeKind::QuantityScale { .. }
+            | NodeKind::QuantityScaleDiv { .. }
+            | NodeKind::QuantityNegate(_)
+            | NodeKind::QuantityPower(..)
+            | NodeKind::ConvertScalar(..)
+            | NodeKind::ConvertText(..)
+            | NodeKind::Collection { .. }
+            | NodeKind::Map { .. }
+            | NodeKind::ConvertCollection { .. }
+            | NodeKind::Query { .. }
+            | NodeKind::Flatten(_)
+            | NodeKind::Fold { .. }
+            | NodeKind::Size(_)
+            | NodeKind::Contains(..)
+            | NodeKind::BytesLength(_)
+            | NodeKind::BytesConcat(..)
+            | NodeKind::DropFirst(_)
+            | NodeKind::RemoveOne(..)
+            | NodeKind::Attribute { .. }
+            | NodeKind::Navigate { .. }
+            | NodeKind::PlaceReference { .. }
+            | NodeKind::PlacePresence { .. }
+            | NodeKind::SlotPresence { .. }
+            | NodeKind::AllInstances { .. }
+            | NodeKind::Lookup { .. }
+            | NodeKind::Reaches { .. }
+            | NodeKind::ReachesEnd { .. }
+            | NodeKind::StepRead { .. }
+            | NodeKind::Dispatch { .. }
+            | NodeKind::ImportedCall { .. }
+            | NodeKind::ProtocolReference { .. }
+    };
+}
 
 /// Whether the clause family evaluates `kind`.
 pub(super) fn handles(kind: &NodeKind) -> bool {
     match kind {
         NodeKind::Pre(_) | NodeKind::PopulationObjects { .. } | NodeKind::History { .. } => true,
         NodeKind::NamedPopulation { .. } => false,
-        _ => false,
+        outside_clause!() => false,
     }
 }
 
@@ -40,14 +108,14 @@ pub(super) fn form_name(kind: &NodeKind) -> &'static str {
         NodeKind::NamedPopulation { .. } => "named_population",
         NodeKind::PopulationObjects { .. } => "population_objects",
         NodeKind::History { .. } => "history",
-        _ => "clause",
+        outside_clause!() => "clause",
     }
 }
 
 /// The clause context of the running frame. A clause node reached in a frame
 /// without one is outside the clause entry.
-fn context<'a, 'm>(
-    clause: &'a mut Option<&'m mut ClauseState>,
+fn context<'a>(
+    clause: &'a mut Option<&mut ClauseState>,
 ) -> Result<&'a mut ClauseState, InternalFault> {
     clause
         .as_deref_mut()

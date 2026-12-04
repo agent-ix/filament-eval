@@ -2,6 +2,7 @@
 //! The clause context a clause frame carries between steps, and the saved
 //! frame of a clause entry.
 
+use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
@@ -151,7 +152,7 @@ pub(crate) struct ClauseTask {
     root: NodeId,
     slots: usize,
     frame: Vec<Option<Value>>,
-    state: ClauseState,
+    state: Box<ClauseState>,
 }
 
 impl ClauseTask {
@@ -176,7 +177,7 @@ impl ClauseTask {
             root,
             slots,
             frame,
-            state: ClauseState::new(request),
+            state: Box::new(ClauseState::new(request)),
         }
     }
 
@@ -186,7 +187,7 @@ impl ClauseTask {
             TaskBody::Expression(expression) => expression.body(),
             TaskBody::Body(body) => body,
         };
-        (body, &mut self.state)
+        (body, &mut *self.state)
     }
 
     /// The root node evaluated first.

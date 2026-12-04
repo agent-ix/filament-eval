@@ -572,3 +572,34 @@ fn a_body_form_evaluates_over_its_frame_from_a_subnode() {
     assert!(matches!(run.failure(), CallFailure::Input(_)));
     assert!(run.charges.is_empty());
 }
+
+#[test]
+fn an_unhandled_node_in_an_imported_callee_is_unsupported_before_any_charge() {
+    // The root package applies `imported(x)` through an `ImportedCall`; the
+    // imported package's function holds a `seq`, which no family evaluates.
+    let root = Package::new(Vec::new());
+    let imported = Package::new(vec![callee_with_seq()]);
+    let mut body = Body::new();
+    let x = body.local(0, ValueType::Integer);
+    body.add(
+        NodeKind::ImportedCall {
+            callee: key(2),
+            function: 0,
+            arguments: vec![x],
+        },
+        ValueType::Integer,
+    );
+    let expression = expression(vec![ValueType::Integer], body.finish());
+    for regime in REGIMES {
+        let mut registry = clause_support::two_package_registry(&root, &imported);
+        let run = clause_support::run_clause_in(
+            &mut registry,
+            expression_request(&expression, regime),
+            vec![int(1)],
+            limits(10_000),
+            SessionLimits::default(),
+        );
+        assert_eq!(unsupported_form(&run), "seq", "{regime:?}");
+        assert!(run.charges.is_empty(), "{regime:?}");
+    }
+}

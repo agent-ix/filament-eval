@@ -14,12 +14,18 @@ name = "filament_eval"
 path = "src/lib.rs"
 
 [dependencies]
+# The checked terms the interpreter reads. Never `construct`: the evaluator
+# reads checked terms and builds none (FR-403-AC-1).
+filament-checked = { path = "../filament-checked", default-features = false }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
 filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "2ad74523309f1d4b0dc4d174be9953636f5a23c3", default-features = false }
 filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "cef7f7ba6064067474b9f286a5ec2d3c4f1a933f", default-features = false }
 thiserror = { version = "2.0.20", default-features = false }
 
 [dev-dependencies]
+# Checked-term constructors for test fixtures only: a dev-dependency may enable
+# `construct`, a normal dependency never does.
+filament-checked = { path = "../filament-checked", features = ["construct", "test-support"] }
 # The ordered charge log, to assert the exact charge sequence of a run.
 filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "cef7f7ba6064067474b9f286a5ec2d3c4f1a933f", default-features = false, features = ["test-support"] }
 

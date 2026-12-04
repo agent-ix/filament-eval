@@ -40,6 +40,7 @@ pub mod bytes;
 mod cause;
 mod closure;
 pub mod collection;
+pub mod interp;
 mod integer;
 mod live_context;
 mod prepare_limit;

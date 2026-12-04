@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Record and option construction (S2a), including the 100,000-long recursive
+//! list of the deep-value criterion.
+//!
+//! The recursive builder is the program of FR-262-AC-2:
+//!
+//! ```text
+//! record List { head: Int[0, 9]; tail: List?; }
+//! function build(n: Int[0, 100000]): List {
+//!   if n = 1 then List { head: n mod 10, tail: null }
+//!   else List { head: n mod 10, tail: build(n - 1) }
+//! }
+//! ```
+//!
+//! An optional record field holds a present payload directly
+//! (`RecordSlot::Present`), so the list needs `Record` and `If` and no
+//! `OptionSome` node; `OptionSome` is the `some(..)` constructor of an
+//! `Option<T>`-typed value, tested separately.
+
+#[path = "support/term.rs"]
+mod term;
+
+use filament_checked::node::{Arithmetic, IntegerDivisionOperator, RecordSlot};
+use filament_checked::NodeKind;
+use filament_exact::{DivisionProfile, FieldValue, Presence, Value, ValueType};
+use filament_semantic_value::declaration::{
+    CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
+};
+use term::{
+    call, evaluate, expression, function, int, int_type, interval, key, on_small_stack, Body,
+    Package,
+};
+
+fn list_key() -> filament_exact::NodeKey {
+    key(40)
+}
+
+fn types() -> TypeEnvironment {
+    let list = CompositeDeclaration::new(
+        list_key(),
+        "List",
+        CompositeShape::Record(vec![
+            FieldDeclaration::new("head", int_type(0, 9), Presence::Required),
+            FieldDeclaration::new("tail", ValueType::Composite(list_key()), Presence::Optional),
+        ]),
+    );
+    TypeEnvironment::new([list], []).expect("the list declaration admits")
+}
+
+fn build_function() -> filament_checked::model::function::CheckedFunction {
+    let domain = interval(0, 100_000);
+    let mut body = Body::new();
+    let n = body.local(0, ValueType::Int(domain.clone()));
+    let one = body.int(1);
+    let is_one = body.equal(n, one);
+
+    let head = |body: &mut Body| {
+        let n = body.local(0, ValueType::Int(domain.clone()));
+        let ten = body.int(10);
+        let digit = body.division(
+            IntegerDivisionOperator::Mod,
+            DivisionProfile::Truncating,
+            n,
+            ten,
+        );
+        body.coerce(digit, interval(0, 9))
+    };
+    let base_head = head(&mut body);
+    let base = body.add(
+        NodeKind::Record {
+            declaration: list_key(),
+            slots: vec![RecordSlot::Present(base_head), RecordSlot::Null],
+        },
+        ValueType::Composite(list_key()),
+    );
+    let rec_head = head(&mut body);
+    let n_again = body.local(0, ValueType::Int(domain.clone()));
+    let step = body.int(1);
+    let previous = body.arithmetic(Arithmetic::Subtract, n_again, step);
+    let previous = body.coerce(previous, domain.clone());
+    let tail = body.call(0, vec![previous]);
+    let recursive = body.add(
+        NodeKind::Record {
+            declaration: list_key(),
+            slots: vec![RecordSlot::Present(rec_head), RecordSlot::Present(tail)],
+        },
+        ValueType::Composite(list_key()),
+    );
+    body.if_(is_one, base, recursive);
+    function(
+        key(1),
+        "build",
+        vec![ValueType::Int(domain)],
+        ValueType::Composite(list_key()),
+        body.finish(),
+    )
+}
+
+/// The records of a list value, walked iteratively.
+fn length(value: &Value) -> usize {
+    let mut count = 0;
+    let mut current = Some(value);
+    while let Some(Value::Composite(record)) = current {
+        count += 1;
+        current = match &record.slots()[1] {
+            FieldValue::Present(next) => Some(next),
+            FieldValue::Absent | FieldValue::Null => None,
+        };
+    }
+    count
+}
+
+#[test]
+fn record_list_100000_built_by_recursion_on_512kib() {
+    on_small_stack(|| {
+        let package = Package::with_types(vec![build_function()], types());
+        let (result, _) = call(&package, &key(1), vec![int(100_000)], u64::MAX / 2);
+        let evaluation = result.expect("the list builds");
+        let filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(list)) =
+            &evaluation.outcome
+        else {
+            panic!("expected a completed list, got {evaluation:?}");
+        };
+        assert_eq!(length(list), 100_000);
+        // The head of the outermost record is `100000 mod 10`.
+        let Value::Composite(outer) = list else {
+            unreachable!()
+        };
+        assert_eq!(present_int(&outer.slots()[0]), Some(term::big(0)));
+    });
+}
+
+#[test]
+fn small_list_has_exact_heads() {
+    let package = Package::with_types(vec![build_function()], types());
+    let (result, _) = call(&package, &key(1), vec![int(3)], 100_000);
+    let evaluation = result.expect("builds");
+    let filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(list)) =
+        &evaluation.outcome
+    else {
+        panic!("expected a completed list");
+    };
+    assert_eq!(length(list), 3);
+    // build(3) = List { head: 3, tail: List { head: 2, tail: List { head: 1, tail: null } } }.
+    let mut heads = Vec::new();
+    let mut current = Some(list);
+    while let Some(Value::Composite(record)) = current {
+        heads.push(present_int(&record.slots()[0]));
+        current = match &record.slots()[1] {
+            FieldValue::Present(next) => Some(next),
+            _ => None,
+        };
+    }
+    assert_eq!(
+        heads,
+        vec![Some(term::big(3)), Some(term::big(2)), Some(term::big(1))]
+    );
+}
+
+#[test]
+fn option_some_wraps_its_payload_and_charges_nothing() {
+    let mut body = Body::new();
+    let payload = body.local(0, int_type(0, 9));
+    body.add(
+        NodeKind::OptionSome(payload),
+        ValueType::Option(std::sync::Arc::new(int_type(0, 9))),
+    );
+    let package = Package::new(Vec::new());
+    let (result, meter) = evaluate(
+        &package,
+        expression(vec![int_type(0, 9)], body.finish()),
+        vec![int(4)],
+        1_000,
+    );
+    let evaluation = result.expect("runs");
+    let filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(Value::Option(
+        option,
+    ))) = &evaluation.outcome
+    else {
+        panic!("expected an option");
+    };
+    assert!(matches!(option.payload(), Some(Value::Integer(value)) if *value == term::big(4)));
+    assert!(term::points(&meter).is_empty());
+}
+
+/// The integer a present slot holds.
+fn present_int(slot: &FieldValue) -> Option<filament_exact::Integer> {
+    match slot {
+        FieldValue::Present(Value::Integer(value)) => Some(value.clone()),
+        _ => None,
+    }
+}

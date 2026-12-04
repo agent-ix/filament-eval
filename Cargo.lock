@@ -86,10 +86,24 @@ dependencies = [
 name = "filament-eval"
 version = "0.1.6"
 dependencies = [
+ "filament-checked",
  "filament-exact",
  "filament-semantic-value",
  "ix-trace-rs",
  "thiserror",
+]
+
+[[package]]
+name = "filament-eval-corpus"
+version = "0.1.6"
+dependencies = [
+ "filament-eval",
+ "filament-eval-corpus",
+ "filament-exact",
+ "filament-semantic-value",
+ "ix-trace-rs",
+ "quire-canonical",
+ "serde_json",
 ]
 
 [[package]]
@@ -224,6 +238,7 @@ dependencies = [
  "quire-canonical-derive",
  "ryu-js",
  "serde",
+ "serde_json",
  "sha2",
  "thiserror",
 ]

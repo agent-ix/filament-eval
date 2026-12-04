@@ -57,13 +57,13 @@ pub(crate) fn admit(
                 .into());
             }
             let root = form.body.node(form.root);
-            if let Some(first) = first_unhandled_from(units, root) {
+            if let Some(first) = first_unhandled_from(units, root)? {
                 return Err(first.entry().into());
             }
             Ok(())
         }
         ClauseForm::Expression(expression) => {
-            if let Some(first) = first_unhandled_from(units, expression.body().root()) {
+            if let Some(first) = first_unhandled_from(units, expression.body().root())? {
                 return Err(first.entry().into());
             }
             admit::admit_arguments(
@@ -86,7 +86,10 @@ fn root_in_closure(units: &[UnitView<'_>], form: &ClauseBody) -> bool {
 /// callee's body, each callee once. A `Call` enters a function of its own
 /// package, an `ImportedCall` the first function of the closure with its
 /// identity, so an imported callee is scanned before any charge.
-fn first_unhandled_from<'a>(units: &[UnitView<'a>], root: CheckedNode<'a>) -> Option<Unhandled> {
+fn first_unhandled_from<'a>(
+    units: &[UnitView<'a>],
+    root: CheckedNode<'a>,
+) -> Result<Option<Unhandled>, InternalFault> {
     enum Item<'a> {
         Node { unit: usize, node: CheckedNode<'a> },
         Callee { unit: usize, function: usize },
@@ -110,7 +113,10 @@ fn first_unhandled_from<'a>(units: &[UnitView<'a>], root: CheckedNode<'a>) -> Op
                 if !entered.insert((unit, function)) {
                     continue;
                 }
-                let state = units.get(unit)?.functions.function_state(function)?;
+                let state = units
+                    .get(unit)
+                    .and_then(|view| view.functions.function_state(function))
+                    .ok_or_else(|| fault("callee-outside-closure"))?;
                 pending.push(Item::Node {
                     unit,
                     node: state.body(),
@@ -119,10 +125,10 @@ fn first_unhandled_from<'a>(units: &[UnitView<'a>], root: CheckedNode<'a>) -> Op
             Item::Node { unit, node } => {
                 let kind = node.kind();
                 if !dispatch::handles(kind) {
-                    return Some(Unhandled {
+                    return Ok(Some(Unhandled {
                         form: dispatch::form_name(kind),
                         location: node.location().clone(),
-                    });
+                    }));
                 }
                 match kind {
                     NodeKind::Call { function, .. } => {
@@ -132,12 +138,13 @@ fn first_unhandled_from<'a>(units: &[UnitView<'a>], root: CheckedNode<'a>) -> Op
                         });
                     }
                     NodeKind::ImportedCall { callee, .. } => {
-                        if let Some((unit, function)) = imported.get(callee) {
-                            pending.push(Item::Callee {
-                                unit: *unit,
-                                function: *function,
-                            });
-                        }
+                        let (unit, function) = imported
+                            .get(callee)
+                            .ok_or_else(|| fault("imported-callee-outside-closure"))?;
+                        pending.push(Item::Callee {
+                            unit: *unit,
+                            function: *function,
+                        });
                     }
                     _ => {}
                 }
@@ -150,7 +157,7 @@ fn first_unhandled_from<'a>(units: &[UnitView<'a>], root: CheckedNode<'a>) -> Op
             }
         }
     }
-    None
+    Ok(None)
 }
 
 /// Bind an admitted clause request to its first frame.

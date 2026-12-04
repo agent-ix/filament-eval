@@ -28,6 +28,7 @@ use filament_exact::{
     form, CollectionKind, CollectionType, Meter, ObjectReference, Outcome, Value, ValueType,
 };
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
+use ix_trace_rs::trace;
 use term::{completed_int, expression, int, key, Body, Package};
 
 const REGIMES: [Regime; 2] = [Regime::Value, Regime::Clause];
@@ -601,5 +602,144 @@ fn an_unhandled_node_in_an_imported_callee_is_unsupported_before_any_charge() {
         );
         assert_eq!(unsupported_form(&run), "seq", "{regime:?}");
         assert!(run.charges.is_empty(), "{regime:?}");
+    }
+}
+
+#[test]
+fn a_callee_the_closure_does_not_hold_is_a_fault_before_any_charge() {
+    // A `Call` to a function index outside its package, and an `ImportedCall`
+    // whose identity no package holds, are broken terms: a typed fault, never
+    // a silent skip.
+    let package = no_package();
+    let call = {
+        let mut body = Body::new();
+        let x = body.local(0, ValueType::Integer);
+        body.call(7, vec![x]);
+        expression(vec![ValueType::Integer], body.finish())
+    };
+    let imported = {
+        let mut body = Body::new();
+        let x = body.local(0, ValueType::Integer);
+        body.add(
+            NodeKind::ImportedCall {
+                callee: key(99),
+                function: 0,
+                arguments: vec![x],
+            },
+            ValueType::Integer,
+        );
+        expression(vec![ValueType::Integer], body.finish())
+    };
+    for (expression, invariant) in [
+        (call, "callee-outside-closure"),
+        (imported, "imported-callee-outside-closure"),
+    ] {
+        for regime in REGIMES {
+            let run = run_clause_entry(
+                &package,
+                expression_request(&expression, regime),
+                vec![int(1)],
+                limits(10_000),
+                SessionLimits::default(),
+            );
+            assert_eq!(
+                run.failure(),
+                &CallFailure::Fault(InternalFault::new("filament-eval", invariant)),
+                "{regime:?}"
+            );
+            assert!(run.charges.is_empty(), "{regime:?}");
+        }
+    }
+}
+
+#[test]
+#[trace("FR-017-AC-4")]
+fn clause_nodes_evaluate_in_both_regimes_and_fault_through_the_value_entry() {
+    let object = reference("r");
+    let member = reference("a");
+    let (_, member_charges) = kernel_formation(std::slice::from_ref(&member));
+
+    let wrapped = {
+        let mut body = Body::new();
+        let (one, two) = (body.int(1), body.int(2));
+        let sum = body.arithmetic(Arithmetic::Add, one, two);
+        body.add(NodeKind::Pre(sum), ValueType::Integer);
+        expression(Vec::new(), body.finish())
+    };
+    let objects = population_objects_expression("P");
+    let (history, _) = history_expression(&object);
+    let named = {
+        let mut body = Body::new();
+        named_population(&mut body);
+        expression(Vec::new(), body.finish())
+    };
+
+    for regime in REGIMES {
+        // Pre returns its operand's value.
+        let run = run_with(expression_request(&wrapped, regime), 10_000);
+        assert_eq!(
+            completed_int(run.evaluation()),
+            Some(term::big(3)),
+            "{regime:?}"
+        );
+
+        // PopulationObjects forms the environment's members.
+        let environment = Arc::new(
+            StubEnvironment::default().own_population(population("P"), vec![member.clone()]),
+        );
+        let run = run_with(
+            expression_request(&objects, regime).with_environment(environment),
+            10_000,
+        );
+        assert!(matches!(
+            run.evaluation().outcome,
+            FamilyOutcome::Evaluated(Outcome::Completed(_))
+        ));
+        assert_eq!(run.charges, member_charges, "{regime:?}");
+
+        // History returns its value, and a missing one the named cause.
+        let held = Arc::new(StubEnvironment::default().own_history(object.clone(), "past", int(7)));
+        let run = run_with(
+            expression_request(&history, regime).with_environment(held),
+            10_000,
+        );
+        assert_eq!(
+            completed_int(run.evaluation()),
+            Some(term::big(7)),
+            "{regime:?}"
+        );
+        let run = run_with(
+            expression_request(&history, regime)
+                .with_environment(Arc::new(StubEnvironment::default())),
+            10_000,
+        );
+        let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) =
+            &run.evaluation().outcome
+        else {
+            panic!("{regime:?}: expected HistoryUnresolved");
+        };
+        assert_eq!(
+            cause.catalog_code(),
+            CatalogCode::new("missing_declaration", "missing-name")
+        );
+
+        // NamedPopulation is the typed Unsupported entry, before any charge.
+        let run = run_with(expression_request(&named, regime), 10_000);
+        assert_eq!(unsupported_form(&run), "named_population", "{regime:?}");
+        assert!(run.charges.is_empty());
+    }
+
+    // Through the value entry each of the four faults, with no charge.
+    let fault = CallFailure::Fault(InternalFault::new("filament-eval", "outside-value-family"));
+    for expression in [&wrapped, &objects, &history, &named] {
+        let run = run_value_entry(
+            &no_package(),
+            expression,
+            Vec::new(),
+            limits(10_000),
+            SessionLimits::default(),
+        );
+        assert_eq!(run.failure(), &fault);
+        assert!(run.charges.is_empty());
     }
 }

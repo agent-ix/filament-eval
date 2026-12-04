@@ -21,18 +21,20 @@ and values derived by hand.
    through the clause entry in each regime; compare the evaluations, charge
    lists and consumed counters.
 3. In the clause regime run programs that read fields; read the read map and
-   the recorder.
-4. Run `Pre`, `NamedPopulation`, `PopulationObjects` and `History` in the clause
-   regime, including each unresolved case, and in the value regime.
+   the clause environment's reports.
+4. Run `Pre`, `PopulationObjects` and `History` in both regimes, including an
+   unresolved `History`; run `NamedPopulation`; run each of the four through
+   the value entry.
 5. Rerun TC-006's cases through the value entry with the clause entry present.
 
 ## Expected Results
 
 Step 1 faults `clause-root-outside-closure` with no charge, gives 11, and
 refuses `Input` for arity twice. Step 2 gives three equal results. Step 3
-shows each read answered from the map and recorded once, in order. Step 4
-gives the clause meanings and named causes in the clause regime and
-`outside-value-family` with no charge in the value regime. Step 5 changes no
+shows each read answered from the map and reported once, in order. Step 4
+gives the clause meanings and the `HistoryUnresolved` cause in both regimes, the
+typed `Unsupported` entry for `NamedPopulation`, and `outside-value-family`
+with no charge through the value entry. Step 5 changes no
 result.
 
 ## Status

@@ -172,3 +172,21 @@ impl UndefinedCoded for StateModelUndefined {
         }
     }
 }
+
+/// A step-identity read (FR-828) reached evaluation with no protocol position
+/// to read from. The read is `none` or `some` only at a protocol position, so
+/// without one it is refused, typed, never answered `none`.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct StepReadNoProtocolPosition;
+
+impl CatalogCoded for StepReadNoProtocolPosition {
+    /// `unknown_required_feature`/`unsupported-feature`, naming the
+    /// construct.
+    fn catalog_code(&self) -> CatalogCode {
+        CatalogCode::new("unknown_required_feature", "unsupported-feature")
+    }
+
+    fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
+        Some(BTreeMap::from([("construct", "step-read".to_string())]))
+    }
+}

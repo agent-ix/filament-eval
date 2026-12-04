@@ -2,7 +2,10 @@
 //! The `Value`-family runtime causes: one catalog code, prefix, field set and
 //! rendering each (FR-403-AC-11).
 
-use filament_eval::{ProtocolReferenceUnsupported, ReferenceUnresolved, StateModelUndefined};
+use filament_eval::{
+    ProtocolReferenceUnsupported, ReferenceUnresolved, StateModelUndefined,
+    StepReadNoProtocolPosition,
+};
 use filament_semantic_value::catalog::{
     CatalogCode, CatalogCoded, UndefinedCoded, UndefinedReason, STATE_MODEL_CATALOG_PREFIX,
 };
@@ -51,5 +54,18 @@ fn unsupported_constructs_name_themselves() {
     assert_eq!(
         ReferenceUnresolved.catalog_fields().unwrap()["construct"],
         "dereference"
+    );
+}
+
+#[test]
+fn a_step_read_without_a_protocol_position_is_a_typed_refusal() {
+    let code = StepReadNoProtocolPosition.catalog_code();
+    assert_eq!(
+        code,
+        CatalogCode::new("unknown_required_feature", "unsupported-feature")
+    );
+    assert_eq!(
+        StepReadNoProtocolPosition.catalog_fields().unwrap()["construct"],
+        "step-read"
     );
 }

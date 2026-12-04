@@ -52,6 +52,7 @@ mod unsupported;
 pub use body::{Body, BodyFactory, BodyFailure, ChildRequest, Resume, Transition};
 pub use cause::{
     PreconditionFailure, ProtocolReferenceUnsupported, ReferenceUnresolved, StateModelUndefined,
+    StepReadNoProtocolPosition,
 };
 pub use closure::{CheckedClosure, RequestRefusal};
 pub use filament_semantic_value::admission::ObservationAdmission;

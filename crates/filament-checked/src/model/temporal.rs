@@ -2,7 +2,7 @@
 //! Checked temporal formula values read by evaluators (FR-400).
 
 use super::protocol::CheckedProtocolFairness;
-use crate::node::{CheckedBody, CheckedNode};
+use crate::node::{CheckedBody, CheckedNode, StepIdentityRead};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -611,6 +611,31 @@ impl CheckedTemporalClauseNode {
     /// Capture initializers in source order.
     pub fn captures(&self) -> &[(CheckedBody, usize)] {
         &self.captures
+    }
+
+    /// Every step-identity read reachable from this clause's holds
+    /// conditions, aggregate expressions, activation guard and capture
+    /// initializers.
+    pub fn step_reads(&self) -> BTreeSet<StepIdentityRead> {
+        let aggregates = self.aggregates.values().flat_map(|aggregate| {
+            [
+                aggregate.value(),
+                aggregate.filter(),
+                aggregate.predicate(),
+                Some(aggregate.threshold()),
+            ]
+            .into_iter()
+            .flatten()
+            .map(|(body, _)| body)
+        });
+        self.conditions
+            .values()
+            .map(|(body, _)| body)
+            .chain(aggregates)
+            .chain(self.guard.as_ref().map(|(body, _)| body))
+            .chain(self.captures.iter().map(|(body, _)| body))
+            .flat_map(CheckedBody::step_reads)
+            .collect()
     }
 }
 

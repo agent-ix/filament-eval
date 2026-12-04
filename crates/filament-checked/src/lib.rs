@@ -695,6 +695,20 @@ pub mod construct {
         CheckedLoopProof::new(invariant, variant)
     }
 
+    /// Construct a typed step-identity read of `node` in protocol `protocol`.
+    /// The caller types the node `Option` of the identity.
+    pub const fn step_read(
+        field: crate::node::StepIdentityField,
+        protocol: usize,
+        node: ProtocolNodeId,
+    ) -> NodeKind {
+        NodeKind::StepRead {
+            field,
+            protocol,
+            node,
+        }
+    }
+
     /// Construct a protocol control identity.
     pub const fn protocol_node_id(index: usize) -> ProtocolNodeId {
         ProtocolNodeId::new(index)

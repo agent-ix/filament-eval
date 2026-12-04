@@ -377,6 +377,14 @@ fn every_operation_projects_all_children_and_retains_metadata() {
         ),
         (NodeKind::ProtocolReference { protocol: 4 }, vec![]),
         (
+            NodeKind::StepRead {
+                field: filament_checked::node::StepIdentityField::Delivery,
+                protocol: 4,
+                node: filament_checked::construct::protocol_node_id(2),
+            },
+            vec![],
+        ),
+        (
             NodeKind::Case {
                 scrutinee: 1,
                 declaration: key.clone(),
@@ -438,7 +446,7 @@ fn every_operation_projects_all_children_and_retains_metadata() {
         ),
     ];
 
-    assert_eq!(cases.len(), 72, "a canonical variant was omitted");
+    assert_eq!(cases.len(), 73, "a canonical variant was omitted");
     for (stored, expected_children) in cases {
         let mut seen = Vec::new();
         let mut literal_reads = 0;

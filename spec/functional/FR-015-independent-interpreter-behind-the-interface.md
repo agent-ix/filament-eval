@@ -47,12 +47,19 @@ states only what the interpreter, as a provider, is verified to do on its own.
    `Pre`, `NamedPopulation`, `PopulationObjects` or `History` node returns
    `CallFailure::Fault` with stage `filament-eval` and invariant
    `outside-value-family`, before any charge.
-6. **Typed Unsupported.** Every checked node kind is interpreted except
-   `Seq` and `ReferenceLiteral`, whose charge order and universe identity the
-   FSpec leaves unspecified. An entry holding either returns
+6. **Typed Unsupported.** Every checked node kind is interpreted except the
+   following, which the FSpec leaves unspecified or whose environment contract
+   is missing (form names as `CallFailure::Unsupported` reports them): `seq`
+   and `reference_literal`; `map`, `convert_collection` and `query` over
+   `Visit::Only`; `convert_text`; `order` over the float, enum, text and
+   quantity kinds (only integers, rationals and decimals are ordered here);
+   `named_population`; and `attribute`, `navigate`, `place_reference`,
+   `place_presence`, `slot_presence`, `all_instances`, `lookup`, `reaches`,
+   `reaches_end` and `dispatch`. An entry holding any of them returns
    `CallFailure::Unsupported` naming the first such construct in clause-node
-   order before any charge, so no corpus case skips silently. The coverage
-   scan that finds it stays until the FSpec specifies those two kinds.
+   order before any charge, so no corpus case skips silently. The coverage scan
+   that finds it stays until the set is empty; a kind leaves the set only with
+   a test that evaluates it.
 7. **Build.** The crate builds for `thumbv7em-none-eabi` with the interpreter
    present.
 

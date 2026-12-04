@@ -54,8 +54,61 @@ pub(crate) fn handles(kind: &NodeKind) -> bool {
         | NodeKind::QuantityNegate(_)
         | NodeKind::QuantityPower(..)
         | NodeKind::ConvertScalar(..) => true,
-        NodeKind::ConvertText(..) => false,
-        _ => false,
+        NodeKind::ConvertText(..)
+        | NodeKind::Literal(..)
+        | NodeKind::Local(..)
+        | NodeKind::Coerce(..)
+        | NodeKind::If { .. }
+        | NodeKind::Connective(..)
+        | NodeKind::Not(..)
+        | NodeKind::Call { .. }
+        | NodeKind::Arithmetic(..)
+        | NodeKind::IntegerDivision { .. }
+        | NodeKind::Negate(..)
+        | NodeKind::Order(..)
+        | NodeKind::Equality(..)
+        | NodeKind::Record { .. }
+        | NodeKind::OptionSome(..)
+        | NodeKind::Let { .. }
+        | NodeKind::Field { .. }
+        | NodeKind::Tuple { .. }
+        | NodeKind::TupleProject { .. }
+        | NodeKind::Index { .. }
+        | NodeKind::Value(..)
+        | NodeKind::Present(..)
+        | NodeKind::ReferenceLiteral { .. }
+        | NodeKind::Case { .. }
+        | NodeKind::UnionValue { .. }
+        | NodeKind::Seq { .. }
+        | NodeKind::Collection { .. }
+        | NodeKind::Map { .. }
+        | NodeKind::ConvertCollection { .. }
+        | NodeKind::Query { .. }
+        | NodeKind::Flatten(..)
+        | NodeKind::Fold { .. }
+        | NodeKind::Size(..)
+        | NodeKind::Contains(..)
+        | NodeKind::BytesLength(..)
+        | NodeKind::BytesConcat(..)
+        | NodeKind::DropFirst(..)
+        | NodeKind::RemoveOne(..)
+        | NodeKind::Attribute { .. }
+        | NodeKind::Navigate { .. }
+        | NodeKind::PlaceReference { .. }
+        | NodeKind::PlacePresence { .. }
+        | NodeKind::SlotPresence { .. }
+        | NodeKind::AllInstances { .. }
+        | NodeKind::Lookup { .. }
+        | NodeKind::Reaches { .. }
+        | NodeKind::ReachesEnd { .. }
+        | NodeKind::StepRead { .. }
+        | NodeKind::Dispatch { .. }
+        | NodeKind::ImportedCall { .. }
+        | NodeKind::ProtocolReference { .. }
+        | NodeKind::Pre(..)
+        | NodeKind::NamedPopulation { .. }
+        | NodeKind::PopulationObjects { .. }
+        | NodeKind::History { .. } => false,
     }
 }
 
@@ -82,7 +135,60 @@ pub(crate) fn form_name(kind: &NodeKind) -> &'static str {
         NodeKind::QuantityPower(..) => "quantity_power",
         NodeKind::ConvertScalar(..) => "convert_scalar",
         NodeKind::ConvertText(..) => "convert_text",
-        _ => "numeric",
+        NodeKind::Literal(..)
+        | NodeKind::Local(..)
+        | NodeKind::Coerce(..)
+        | NodeKind::If { .. }
+        | NodeKind::Connective(..)
+        | NodeKind::Not(..)
+        | NodeKind::Call { .. }
+        | NodeKind::Arithmetic(..)
+        | NodeKind::IntegerDivision { .. }
+        | NodeKind::Negate(..)
+        | NodeKind::Order(..)
+        | NodeKind::Equality(..)
+        | NodeKind::Record { .. }
+        | NodeKind::OptionSome(..)
+        | NodeKind::Let { .. }
+        | NodeKind::Field { .. }
+        | NodeKind::Tuple { .. }
+        | NodeKind::TupleProject { .. }
+        | NodeKind::Index { .. }
+        | NodeKind::Value(..)
+        | NodeKind::Present(..)
+        | NodeKind::ReferenceLiteral { .. }
+        | NodeKind::Case { .. }
+        | NodeKind::UnionValue { .. }
+        | NodeKind::Seq { .. }
+        | NodeKind::Collection { .. }
+        | NodeKind::Map { .. }
+        | NodeKind::ConvertCollection { .. }
+        | NodeKind::Query { .. }
+        | NodeKind::Flatten(..)
+        | NodeKind::Fold { .. }
+        | NodeKind::Size(..)
+        | NodeKind::Contains(..)
+        | NodeKind::BytesLength(..)
+        | NodeKind::BytesConcat(..)
+        | NodeKind::DropFirst(..)
+        | NodeKind::RemoveOne(..)
+        | NodeKind::Attribute { .. }
+        | NodeKind::Navigate { .. }
+        | NodeKind::PlaceReference { .. }
+        | NodeKind::PlacePresence { .. }
+        | NodeKind::SlotPresence { .. }
+        | NodeKind::AllInstances { .. }
+        | NodeKind::Lookup { .. }
+        | NodeKind::Reaches { .. }
+        | NodeKind::ReachesEnd { .. }
+        | NodeKind::StepRead { .. }
+        | NodeKind::Dispatch { .. }
+        | NodeKind::ImportedCall { .. }
+        | NodeKind::ProtocolReference { .. }
+        | NodeKind::Pre(..)
+        | NodeKind::NamedPopulation { .. }
+        | NodeKind::PopulationObjects { .. }
+        | NodeKind::History { .. } => "not-numeric",
     }
 }
 

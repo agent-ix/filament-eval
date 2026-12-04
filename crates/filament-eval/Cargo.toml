@@ -15,7 +15,7 @@ path = "src/lib.rs"
 
 [dependencies]
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
-filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "2ad74523309f1d4b0dc4d174be9953636f5a23c3", default-features = false }
+filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "d3cca99db1ceb0b8968758c98cf7dc4ae23ee46e", default-features = false }
 filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "cef7f7ba6064067474b9f286a5ec2d3c4f1a933f", default-features = false }
 thiserror = { version = "2.0.20", default-features = false }
 

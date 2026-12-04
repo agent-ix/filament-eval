@@ -71,13 +71,35 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
+name = "filament-canonical"
+version = "0.3.3"
+source = "git+https://github.com/agent-ix/filament-canonical?tag=filament-canonical-v0.3.3#e30d9c2ae1f1168940bb25f731b8ee55bb1e896d"
+dependencies = [
+ "filament-canonical-derive",
+ "ryu-js",
+ "serde",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
+name = "filament-canonical-derive"
+version = "0.3.0"
+source = "git+https://github.com/agent-ix/filament-canonical?tag=filament-canonical-v0.3.3#e30d9c2ae1f1168940bb25f731b8ee55bb1e896d"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
+]
+
+[[package]]
 name = "filament-checked"
 version = "0.1.6"
 dependencies = [
+ "filament-canonical",
  "filament-exact",
  "filament-semantic-value",
  "ix-trace-rs",
- "quire-canonical",
  "serde",
  "thiserror",
 ]
@@ -114,11 +136,11 @@ dependencies = [
 [[package]]
 name = "filament-semantic-value"
 version = "0.1.5"
-source = "git+https://github.com/agent-ix/filament-semantic-value?rev=547547e04ac445709030dfa9a976aae2131b68a3#547547e04ac445709030dfa9a976aae2131b68a3"
+source = "git+https://github.com/agent-ix/filament-semantic-value?rev=745d57477e04fc77aad49f4ff01151b1d9716ef4#745d57477e04fc77aad49f4ff01151b1d9716ef4"
 dependencies = [
+ "filament-canonical",
  "filament-exact",
  "ix-trace-rs",
- "quire-canonical",
  "thiserror",
  "triomphe",
  "trybox",
@@ -214,28 +236,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
-]
-
-[[package]]
-name = "quire-canonical"
-version = "0.3.3"
-source = "git+https://github.com/agent-ix/quire-canonical?rev=cfa18d4abcd14bf944d7c99e8eec8be5ccf0c860#cfa18d4abcd14bf944d7c99e8eec8be5ccf0c860"
-dependencies = [
- "quire-canonical-derive",
- "ryu-js",
- "serde",
- "sha2",
- "thiserror",
-]
-
-[[package]]
-name = "quire-canonical-derive"
-version = "0.3.0"
-source = "git+https://github.com/agent-ix/quire-canonical?rev=cfa18d4abcd14bf944d7c99e8eec8be5ccf0c860#cfa18d4abcd14bf944d7c99e8eec8be5ccf0c860"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.9",
 ]
 
 [[package]]

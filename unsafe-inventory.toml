@@ -13,7 +13,7 @@ acceptance = "Its unsafe storage management is encapsulated behind the safe coll
 
 [[crate]]
 name = "block-buffer"
-purpose = "Buffers fixed-size input blocks for digest implementations used by quire-canonical."
+purpose = "Buffers fixed-size input blocks for digest implementations used by filament-canonical."
 acceptance = "The evaluator relies on the digest interface, while block storage and alignment remain internal to the dependency."
 
 [[crate]]
@@ -33,12 +33,12 @@ acceptance = "The evaluator accesses initialized values through safe APIs, with 
 
 [[crate]]
 name = "ryu-js"
-purpose = "Formats floating-point values using JavaScript-compatible decimal output for quire-canonical."
+purpose = "Formats floating-point values using JavaScript-compatible decimal output for filament-canonical."
 acceptance = "The evaluator uses its safe formatting interface; any unsafe conversion details are internal to the formatter."
 
 [[crate]]
 name = "serde"
-purpose = "Provides serialization and deserialization traits used by quire-canonical."
+purpose = "Provides serialization and deserialization traits used by filament-canonical."
 acceptance = "The evaluator uses safe serialization interfaces and derives; unsafe behavior is confined to downstream implementations."
 
 [[crate]]
@@ -48,7 +48,7 @@ acceptance = "The evaluator accesses these through serde's safe public interface
 
 [[crate]]
 name = "sha2"
-purpose = "Computes SHA-2 digests used by quire-canonical."
+purpose = "Computes SHA-2 digests used by filament-canonical."
 acceptance = "The evaluator calls safe digest APIs; unsafe implementation details stay inside the audited cryptographic dependency."
 
 [[crate]]

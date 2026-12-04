@@ -28,7 +28,8 @@ states only what the interpreter, as a provider, is verified to do on its own.
 1. **Kinds.** The interpreter evaluates the checked node kinds `Literal`,
    `Local`, `Coerce`, `If`, `Arithmetic`, `IntegerDivision`, `Negate`,
    `Order`, `Equality`, `Connective`, `Not`, `Call`, `Record` and
-   `OptionSome`. Integer `div` and `rem` follow the division law the checked
+   `OptionSome` (the `some(..)` constructor of an `Option<T>` value, which the
+   recursive list build does not need). Integer `div` and `rem` follow the division law the checked
    term carries; the interpreter chooses none.
 2. **Calls.** Each source application of a callable is a child request that
    the session validates, charges as `function.call` and runs; the interpreter

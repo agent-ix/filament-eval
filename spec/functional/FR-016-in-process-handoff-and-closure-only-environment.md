@@ -15,7 +15,7 @@ relationships:
 The interpreter receives the checked terms of one admitted package as borrowed
 views, in the same process, with no second compile and no serialized graph. It
 reads object data only through an environment trait that the host implements,
-and it admits a call's arguments, arity and cancellation before any charge.
+and it admits a call's arguments and arity before any charge.
 
 ## Behavior
 
@@ -33,7 +33,8 @@ and it admits a call's arguments, arity and cancellation before any charge.
    interpreter holds no object data of its own.
 4. **Admission.** Before any charge, `Begin` refuses an unknown callable
    identity, a wrong argument count, an argument that is not a member of its
-   parameter type, a dangling reference and an already cancelled handle. A
+   parameter type, a dangling reference. A cancelled handle is not an admission
+   refusal: it stops the application at its charge (FSL FR-262-AC-10). A
    `Population<T>[n]` parameter admits a population of at most its declared
    maximum `n`; a larger or unresolved population faults
    `child-request-not-admitted`.
@@ -47,7 +48,7 @@ and it admits a call's arguments, arity and cancellation before any charge.
 | --- | --- | --- |
 | FR-016-AC-1 | A registry over unit views holding two functions admits the root call of each by callable identity, and refuses an identity no unit declares, with no charge. | Test (TC-006) |
 | FR-016-AC-2 | `Begin` with one argument too few, one too many and one argument of the wrong kind refuses each with the `Input` refusal for that case and consumes nothing; a dangling reference argument refuses `DanglingReference`. | Test (TC-006) |
-| FR-016-AC-3 | A `Begin` with an already cancelled handle returns `Cancelled` before any charge; a handle cancelled at the first charge returns the evaluation `Incomplete` at that charge. | Test (TC-006) |
+| FR-016-AC-3 | A `Begin` over a meter whose cancel handle is already cancelled returns the application, not a failure, and it ends `Incomplete` at the first `function.call` charge with `work_units` as `limit_kind`, `limit` equal to `consumed`, and no admitted charge (FSL FR-262-AC-10); a handle cancelled at a later charge ends `Incomplete` at that charge. `Cancelled` is returned only for a supplied-value run cancelled at `Begin`. | Test (TC-006) |
 | FR-016-AC-4 | A function with a `Population<T>[3]` parameter runs with populations of 0 and 3 members, and with a population of 4 members or an unresolved population faults `child-request-not-admitted`. | Test (TC-006) |
 | FR-016-AC-5 | An evaluation over a counting environment performs exactly the environment reads the program's nodes require, in program order, and a program with no object node performs none. | Test (TC-006) |
 | FR-016-AC-6 | `cargo tree -p filament-eval -e normal,features -i filament-checked` lists no `construct` feature; `filament-checked` is a normal dependency with default features off. | Inspection |

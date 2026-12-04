@@ -27,9 +27,17 @@ state every expected value by hand from the spec, never from a recorded run.
 5. Build a 100,000-long record list by recursion.
 6. Begin over expressions holding each clause-only node kind.
 7. Begin with an unknown identity, a wrong argument count, a wrong kind, a
-   dangling reference, a cancelled handle and each `Population<T>[3]` size.
-8. Evaluate over a counting environment.
-9. Build for `thumbv7em-none-eabi` and read the manifest's dependency tree.
+   dangling reference and each `Population<T>[3]` size.
+8. Begin over an already cancelled handle, and over a handle cancelled at a
+   later charge.
+9. Evaluate over a counting environment.
+10. Build for `thumbv7em-none-eabi` and read the manifest's dependency tree.
+11. For each family, structured (S2b), numeric (S3), collections (S4) and
+    environment (S5), evaluate each interpreted kind of the family over
+    operands whose values and charges are derived by hand from the FSL
+    per-node-kind table, and read the result and the ordered charge list.
+12. Begin over an entry holding each kind of the typed-Unsupported set, one
+    per case, and one entry holding two such kinds in different callables.
 
 ## Expected Results
 
@@ -40,8 +48,11 @@ order and no charge for an operand not evaluated. Step 4 gives the hand-counted
 peak and the callee's location with the chain's depth. Step 5 completes. Step 6
 faults `outside-value-family` with nothing consumed. Step 7 refuses before any
 charge as FR-016 states and faults `child-request-not-admitted` above the
-declared maximum. Step 8 shows the reads in program order. Step 9 succeeds and
-lists no `construct` feature.
+declared maximum. Step 8 ends `Incomplete` at the stopping charge, not as a
+failure. Step 9 shows the reads in program order. Step 10 succeeds and lists no
+`construct` feature. Step 11 gives each kind's hand-derived result and charge
+list. Step 12 returns `Unsupported` naming the kind's form and location before
+any charge, and for the two-kind entry the first in clause-node order.
 
 ## Status
 

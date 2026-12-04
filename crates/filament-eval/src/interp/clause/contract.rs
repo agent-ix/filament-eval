@@ -4,15 +4,12 @@
 //! Both are traits `filament-eval` defines and names no FSL type in: every
 //! answer and every payload is a C, SV or K value.
 
-use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Debug;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::observation::Observation;
 use filament_exact::{Meter, ObjectReference, PopulationId, Value};
-use filament_semantic_value::catalog::InternalFault;
-use filament_semantic_value::location::ExpressionLocation;
 
 use crate::interp::env::{ObservedRead, QueryAnswer, ValueEnvironment};
 
@@ -95,142 +92,3 @@ pub trait ClauseEnvironment: Debug + Send + Sync {
     fn report(&self, side: Side, observation: Observation, read: ObservedRead);
 }
 
-/// How a selection event's step reads its operand.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum SelectionStep {
-    /// A field of a record.
-    Field(String),
-    /// An attribute of an object.
-    Attribute(String),
-}
-
-/// One trail event (FR-406, "The trail event contract"), with the payload the
-/// contract states for it. A value in a payload is the evaluator's own value,
-/// so a recorder can tell two reads of one stored collection apart by
-/// identity.
-#[derive(Clone, Debug)]
-pub enum TrailEvent {
-    /// The left operand of `and`, `or` or `implies`, or the condition of an
-    /// `if`, evaluated to a Boolean.
-    Decided {
-        /// The deciding node.
-        location: ExpressionLocation,
-        /// The Boolean.
-        value: bool,
-    },
-    /// A collection literal formed a collection.
-    Built {
-        /// The literal's node.
-        location: ExpressionLocation,
-        /// The collection.
-        collection: Value,
-    },
-    /// A field read of an object read a collection, record or optional value.
-    Member {
-        /// The read's node.
-        location: ExpressionLocation,
-        /// The object read.
-        object: ObjectReference,
-        /// The member name.
-        member: String,
-        /// The side the read was answered from.
-        side: Side,
-        /// The value read.
-        value: Value,
-    },
-    /// A field or member selection met its charges and read its value.
-    Selection {
-        /// The selection node.
-        node: ExpressionLocation,
-        /// Its operand node.
-        operand: ExpressionLocation,
-        /// The step and its name.
-        step: SelectionStep,
-        /// The object an attribute read.
-        object: Option<ObjectReference>,
-        /// Whether the selection is in the clause frame.
-        in_clause_frame: bool,
-    },
-    /// A query or fold bound an element of its domain to its binder slot.
-    Element {
-        /// The domain's source node.
-        domain: ExpressionLocation,
-        /// The domain collection.
-        collection: Value,
-        /// The binder slot.
-        slot: usize,
-        /// The element's position.
-        position: usize,
-    },
-    /// A `let`, a `case` payload or a fold's accumulator or binder bound a
-    /// slot.
-    Bound {
-        /// The slot.
-        slot: usize,
-    },
-    /// A projection of field `index` of a record read a collection, record or
-    /// optional value.
-    Field {
-        /// The record.
-        record: Value,
-        /// The field's position.
-        index: usize,
-        /// The value read.
-        value: Value,
-    },
-    /// `value(e)` read a present payload that is a collection, record or
-    /// optional value.
-    Unwrapped {
-        /// The optional value.
-        optional: Value,
-        /// Its payload.
-        payload: Value,
-    },
-    /// A collection conversion formed a collection.
-    Converted {
-        /// The source collection.
-        source: Value,
-        /// The kept elements in source order.
-        kept: Vec<Value>,
-        /// The result.
-        result: Value,
-    },
-    /// A `map` or `filter` formed its result.
-    Computed {
-        /// The source collection.
-        source: Value,
-        /// The source node.
-        source_node: ExpressionLocation,
-        /// Each result's source position.
-        positions: Vec<usize>,
-        /// The results.
-        results: Vec<Value>,
-        /// The formed collection.
-        formed: Value,
-    },
-    /// A `forall` stopped at an element whose body is `false`, or an `exists`
-    /// at one whose body is `true`, before its last element.
-    Stopped {
-        /// The quantifier node.
-        quantifier: ExpressionLocation,
-        /// The domain collection.
-        domain: Value,
-        /// The element's position.
-        position: usize,
-        /// The element.
-        element: Value,
-    },
-}
-
-/// The recorder of the trail events, in evaluation order.
-///
-/// An event returns success or an [`InternalFault`], and a fault ends the
-/// session with `CallFailure::Fault` carrying it, with no later charge.
-pub trait TrailRecorder: Debug + Send + Sync {
-    /// Report one event.
-    ///
-    /// # Errors
-    ///
-    /// The recorder's fault, which ends the session.
-    fn record(&self, event: TrailEvent) -> Result<(), InternalFault>;
-}

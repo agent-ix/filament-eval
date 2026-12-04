@@ -9,10 +9,10 @@ use filament_checked::model::expression::CheckedExpression;
 use filament_checked::model::observation::Observation;
 use filament_checked::node::NodeId;
 use filament_checked::CheckedBody;
-use filament_exact::{ObjectReference, Value};
+use filament_exact::Value;
 use filament_semantic_value::location::ExpressionLocation;
 
-use super::contract::{ClauseEnvironment, TrailRecorder};
+use super::contract::ClauseEnvironment;
 
 /// The regime selects the read and charge rules of field reads: `Clause` is
 /// the regime of FR-107's `ProtocolClause` family, `Value` the regime of the
@@ -49,16 +49,6 @@ impl FromIterator<(ExpressionLocation, Observation)> for ReadMap {
     }
 }
 
-/// The receiver correspondence: the reference `self` has in the body's own
-/// observation and, optionally, its reference in the pre observation.
-#[derive(Clone, Debug)]
-pub struct Receiver {
-    /// The reference in the body's own observation.
-    pub own: ObjectReference,
-    /// The reference in the pre observation.
-    pub pre: Option<ObjectReference>,
-}
-
 /// A body-form input: a node of one body of the closure and its frame.
 #[derive(Clone, Debug)]
 pub struct ClauseBody {
@@ -91,23 +81,19 @@ pub struct ClauseRequest {
     pub(super) form: ClauseForm,
     pub(super) regime: Regime,
     pub(super) read_map: ReadMap,
-    pub(super) receiver: Option<Receiver>,
     pub(super) environment: Option<Arc<dyn ClauseEnvironment>>,
-    pub(super) recorder: Option<Arc<dyn TrailRecorder>>,
 }
 
 impl ClauseRequest {
     /// A request for `form` in `regime`, with an empty read map and no
-    /// receiver, environment or recorder.
+    /// environment.
     #[must_use]
     pub fn new(form: ClauseForm, regime: Regime) -> Self {
         Self {
             form,
             regime,
             read_map: ReadMap::default(),
-            receiver: None,
             environment: None,
-            recorder: None,
         }
     }
 
@@ -118,24 +104,10 @@ impl ClauseRequest {
         self
     }
 
-    /// The request with `receiver` as its receiver correspondence.
-    #[must_use]
-    pub fn with_receiver(mut self, receiver: Receiver) -> Self {
-        self.receiver = Some(receiver);
-        self
-    }
-
     /// The request with `environment` as its clause environment.
     #[must_use]
     pub fn with_environment(mut self, environment: Arc<dyn ClauseEnvironment>) -> Self {
         self.environment = Some(environment);
-        self
-    }
-
-    /// The request with `recorder` as its trail recorder.
-    #[must_use]
-    pub fn with_recorder(mut self, recorder: Arc<dyn TrailRecorder>) -> Self {
-        self.recorder = Some(recorder);
         self
     }
 

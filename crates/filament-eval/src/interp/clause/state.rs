@@ -16,8 +16,8 @@ use filament_semantic_value::location::ExpressionLocation;
 
 use crate::interp::machine::fault;
 
-use super::contract::{ClauseEnvironment, Side, TrailEvent, TrailRecorder};
-use super::request::{ClauseForm, ClauseRequest, ReadMap, Receiver, Regime};
+use super::contract::{ClauseEnvironment, Side};
+use super::request::{ClauseForm, ClauseRequest, ReadMap};
 
 /// The population anchor a population read observes: `Post` by default, and
 /// `Pre` inside `pre(...)`.
@@ -39,19 +39,15 @@ impl Anchor {
     }
 }
 
-/// The clause context a clause frame carries between steps: the regime, the
-/// read map, the receiver correspondence, the environment and recorder, and
-/// the population anchor.
+/// The clause context a clause frame carries between steps: the read map, the
+/// environment and the population anchor.
 ///
 /// A callee's body is a separate frame and carries no clause context, so it
 /// starts with the anchor at `post`.
 #[derive(Debug)]
 pub(crate) struct ClauseState {
-    regime: Regime,
     read_map: ReadMap,
-    receiver: Option<Receiver>,
     environment: Option<Arc<dyn ClauseEnvironment>>,
-    recorder: Option<Arc<dyn TrailRecorder>>,
     anchors: Vec<Anchor>,
 }
 
@@ -59,18 +55,10 @@ impl ClauseState {
     /// The context of a frame that evaluates `request`.
     pub(crate) fn new(request: &ClauseRequest) -> Self {
         Self {
-            regime: request.regime,
             read_map: request.read_map.clone(),
-            receiver: request.receiver.clone(),
             environment: request.environment.clone(),
-            recorder: request.recorder.clone(),
             anchors: Vec::new(),
         }
-    }
-
-    /// The request's regime.
-    pub(crate) const fn regime(&self) -> Regime {
-        self.regime
     }
 
     /// The anchor population reads observe now.
@@ -106,37 +94,11 @@ impl ClauseState {
         Side::of(self.observation_of(location))
     }
 
-    /// The side a field read at `location` is answered from: the read map's
-    /// in the `Clause` regime, and always the own side in the `Value` regime,
-    /// which consults no read map.
-    pub(crate) fn field_side(&self, location: &ExpressionLocation) -> Side {
-        match self.regime {
-            Regime::Clause => self.read_side(location),
-            Regime::Value => Side::Own,
-        }
-    }
-
-    /// The receiver correspondence, if the request carries one.
-    pub(crate) const fn receiver(&self) -> Option<&Receiver> {
-        self.receiver.as_ref()
-    }
-
     /// The clause environment, if the request carries one.
     pub(crate) fn environment(&self) -> Option<Arc<dyn ClauseEnvironment>> {
         self.environment.clone()
     }
 
-    /// Report `event` to the recorder, when the request carries one.
-    ///
-    /// # Errors
-    ///
-    /// The recorder's fault.
-    pub(crate) fn record(&self, event: impl FnOnce() -> TrailEvent) -> Result<(), InternalFault> {
-        match &self.recorder {
-            Some(recorder) => recorder.record(event()),
-            None => Ok(()),
-        }
-    }
 }
 
 /// The body a clause frame evaluates.
@@ -193,11 +155,6 @@ impl ClauseTask {
     /// The root node evaluated first.
     pub(crate) fn root(&self) -> NodeId {
         self.root
-    }
-
-    /// The frame's slot count.
-    pub(crate) fn slots(&self) -> usize {
-        self.slots
     }
 
     /// The frame's initial slots: the request's frame, then `parameters` in

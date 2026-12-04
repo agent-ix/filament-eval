@@ -20,9 +20,9 @@ pub use causes::{
     HistoryUnresolved, NamedPopulationIncomplete, ProtocolClauseSnapshot, ProtocolClauseUnsupported,
 };
 pub use contract::{
-    ClauseEnvironment, PopulationRead, SelectionStep, Side, TrailEvent, TrailRecorder,
+    ClauseEnvironment, PopulationRead, Side,
 };
-pub use request::{ClauseBody, ClauseForm, ClauseRequest, ReadMap, Receiver, Regime};
+pub use request::{ClauseBody, ClauseForm, ClauseRequest, ReadMap, Regime};
 
 pub(crate) use entry::{admit, bind};
 pub(crate) use state::{ClauseState, ClauseTask};

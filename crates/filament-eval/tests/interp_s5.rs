@@ -34,6 +34,7 @@ const ARITHMETIC: [ChargePoint; 3] = [
 ];
 
 #[test]
+#[trace("FR-015-AC-11")]
 fn an_imported_call_evaluates_its_arguments_then_charges_one_function_call_before_the_callee() {
     // `top(n) = callee(n + 1)` with `callee(x) = x + 10`: the root application
     // charges `function.call`, then `n + 1` charges its arithmetic, then the
@@ -52,6 +53,7 @@ fn an_imported_call_evaluates_its_arguments_then_charges_one_function_call_befor
 }
 
 #[test]
+#[trace("FR-015-AC-11")]
 fn a_denied_imported_function_call_enters_no_callee() {
     // The root `function.call` and `n + 1` use 4 units; the imported
     // `function.call` is the fifth, so with 4 it is denied before the callee
@@ -76,6 +78,7 @@ fn family_incomplete(evaluation: &filament_eval::Evaluation) -> Option<ChargePoi
 }
 
 #[test]
+#[trace("FR-015-AC-11")]
 fn a_protocol_reference_is_refused_unsupported_at_its_node_with_no_charge() {
     let mut body = Body::new();
     body.add(
@@ -106,6 +109,7 @@ fn a_protocol_reference_is_refused_unsupported_at_its_node_with_no_charge() {
 }
 
 #[test]
+#[trace("FR-015-AC-11")]
 fn a_step_read_without_a_protocol_position_is_refused_with_no_charge() {
     let mut body = Body::new();
     body.add(
@@ -175,6 +179,7 @@ fn relationship() -> DeclarationKey {
 type Case = (&'static str, Box<dyn Fn(&mut Body)>);
 
 #[test]
+#[trace("FR-015-AC-11")]
 fn reads_without_an_answered_contract_stay_typed_unsupported_with_no_charge() {
     let cases: Vec<Case> = vec![
         (
@@ -272,6 +277,7 @@ fn reads_without_an_answered_contract_stay_typed_unsupported_with_no_charge() {
 
 #[trace("FR-015-AC-11")]
 #[test]
+#[trace("FR-015-AC-11")]
 fn every_environment_kind_gives_its_hand_derived_result_and_charge_list() {
     // `imported_call` (arguments first, one child request, one `function.call`
     // each, a denied call enters no callee), `protocol_reference` and

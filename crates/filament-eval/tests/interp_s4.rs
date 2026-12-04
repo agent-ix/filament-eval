@@ -83,6 +83,7 @@ fn concat(groups: &[&[ChargePoint]]) -> Vec<ChargePoint> {
 // --- constructors ------------------------------------------------------------
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn a_sequence_constructor_charges_each_element_then_bound_then_retain() {
     // `sequence[7, 8, 7]`: occ = 1 + 3 = 4.
     let mut body = Body::new();
@@ -110,6 +111,7 @@ fn a_sequence_constructor_charges_each_element_then_bound_then_retain() {
 }
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn an_empty_constructor_charges_bound_zero_and_retains_one_occurrence() {
     let mut body = Body::new();
     literal(&mut body, CollectionKind::Sequence, None, vec![]);
@@ -122,6 +124,7 @@ fn an_empty_constructor_charges_bound_zero_and_retains_one_occurrence() {
 }
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn a_set_constructor_compares_each_later_occurrence_with_the_retained_members_in_retention_order() {
     // `set[2, 1, 1]`: occurrence 1 (2) is retained with no comparison;
     // occurrence 2 (1) is compared with the retained [2] (not equal) and is
@@ -158,6 +161,7 @@ fn a_set_constructor_compares_each_later_occurrence_with_the_retained_members_in
 }
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn a_bag_constructor_keeps_each_occurrence_and_counts_occurrences_for_the_bound() {
     // `bag[3, 3]`: one comparison (equal) groups the second occurrence; the bag
     // lists both, so the bound count is 2 and occ = 3.
@@ -184,6 +188,7 @@ fn a_bag_constructor_keeps_each_occurrence_and_counts_occurrences_for_the_bound(
 }
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn an_ordered_set_constructor_keeps_first_occurrence_order() {
     // `orderedSet[3, 1, 3]`: [3, 1]; the third occurrence equals the first
     // retained member, so it stops after one comparison.
@@ -207,6 +212,7 @@ fn an_ordered_set_constructor_keeps_first_occurrence_order() {
 }
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn a_bound_violation_refuses_after_the_bound_charge_and_never_retains() {
     // `sequence[7, 8, 7]` at `[0, 2]`: the count 3 is above the maximum; the
     // bound charge precedes the uncharged check, and there is no retain.
@@ -227,6 +233,7 @@ fn a_bound_violation_refuses_after_the_bound_charge_and_never_retains() {
 }
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn a_denied_element_charge_is_incomplete_with_the_admitted_prefix() {
     // Two work units admit two elements; the third `collection.element` needs a
     // third unit.
@@ -261,6 +268,7 @@ fn size_of(
 }
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn size_is_the_occurrence_or_member_count_and_charges_one_scalar_retain() {
     for (kind, elements, count) in [
         (CollectionKind::Sequence, &[7, 8, 7][..], 3),
@@ -276,6 +284,7 @@ fn size_is_the_occurrence_or_member_count_and_charges_one_scalar_retain() {
 }
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn size_of_a_map_is_its_entry_count() {
     let mut body = Body::new();
     let source = body.local(0, map_value_type());
@@ -307,6 +316,7 @@ fn contains_run(
 }
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn contains_scans_in_visiting_order_and_stops_at_the_first_equal_member() {
     // Each comparison: member-walk (work `1 + 1`), member-test (one pair).
     let (result, meter) = contains_run(CollectionKind::Sequence, &[7, 8, 7], 8, 1_000);
@@ -326,6 +336,7 @@ fn contains_scans_in_visiting_order_and_stops_at_the_first_equal_member() {
 }
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn contains_of_an_absent_value_compares_every_member_then_retains_false() {
     let (result, meter) = contains_run(CollectionKind::Sequence, &[7, 8, 7], 9, 1_000);
     assert_eq!(bool_result(&result.expect("evaluates")), Some(false));
@@ -336,6 +347,7 @@ fn contains_of_an_absent_value_compares_every_member_then_retains_false() {
 }
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn contains_visits_each_distinct_bag_member_once() {
     // [3, 3, 5] holds two distinct members; the probe 5 is the second.
     let (result, meter) = contains_run(CollectionKind::Bag, &[3, 3, 5], 5, 1_000);
@@ -344,6 +356,7 @@ fn contains_visits_each_distinct_bag_member_once() {
 }
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn contains_over_an_empty_collection_retains_false() {
     let (result, meter) = contains_run(CollectionKind::Set, &[], 1, 1_000);
     assert_eq!(bool_result(&result.expect("evaluates")), Some(false));
@@ -351,6 +364,7 @@ fn contains_over_an_empty_collection_retains_false() {
 }
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn a_denied_member_test_is_incomplete_after_the_admitted_walk() {
     // The walk costs two work units and the test one more.
     let (result, meter) = contains_run(CollectionKind::Sequence, &[7], 7, 2);
@@ -363,6 +377,7 @@ fn a_denied_member_test_is_incomplete_after_the_admitted_walk() {
 }
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn contains_stops_with_the_unavailable_cause_at_the_first_unavailable_occurrence() {
     let run_contains = |elements: &[Option<i64>], probe: i64| {
         let mut body = Body::new();
@@ -406,6 +421,7 @@ fn shrink(kind: CollectionKind, elements: &[i64], probe: Option<i64>) -> (Evalua
 }
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn drop_first_charges_only_the_formation_of_the_survivors() {
     // [7, 8, 7] -> [8, 7]: bound 2, retain occ = 3.
     let (evaluation, meter) = shrink(CollectionKind::Sequence, &[7, 8, 7], None);
@@ -430,6 +446,7 @@ fn drop_first_charges_only_the_formation_of_the_survivors() {
 }
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn remove_one_charges_the_contains_scan_then_the_formation_of_the_survivors() {
     // Sequence [7, 8, 7] remove 7: the first member matches; [8, 7].
     let (evaluation, meter) = shrink(CollectionKind::Sequence, &[7, 8, 7], Some(7));
@@ -463,6 +480,7 @@ fn remove_one_charges_the_contains_scan_then_the_formation_of_the_survivors() {
 }
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn remove_one_of_a_missing_value_scans_everything_and_keeps_every_occurrence() {
     let (evaluation, meter) = shrink(CollectionKind::Sequence, &[7, 8], Some(9));
     assert_eq!(
@@ -473,6 +491,7 @@ fn remove_one_of_a_missing_value_scans_everything_and_keeps_every_occurrence() {
 }
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn shrinking_keeps_an_unavailable_occurrence_and_stops_a_scan_that_meets_one() {
     // dropFirst of [u, 1] is [1].
     let mut body = Body::new();
@@ -544,6 +563,7 @@ fn less_than(threshold: i64) -> impl FnOnce(&mut Body, usize) -> filament_checke
 }
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn map_visits_each_occurrence_then_forms_the_results() {
     // `map(x in [7, 8]: x + 1)`: visit then `x + 1` for each, then bound 2 and
     // retain occ = 3.
@@ -575,6 +595,7 @@ fn map_visits_each_occurrence_then_forms_the_results() {
 }
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn map_into_a_set_coalesces_equal_results_with_membership_comparisons() {
     // `map(x in set[1, 2]: 0)`: two visits, then occurrence 2 (0) is compared
     // with the retained [0] (equal), then bound 1 and retain occ = 2.
@@ -604,6 +625,7 @@ fn map_into_a_set_coalesces_equal_results_with_membership_comparisons() {
 }
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn filter_forms_the_survivors_with_no_membership_comparison() {
     // `filter(x in [7, 8, 9]: x > 7)`: each visit then one ordering; survivors
     // [8, 9] are formed with bound 2 and retain occ = 3.
@@ -636,6 +658,7 @@ fn filter_forms_the_survivors_with_no_membership_comparison() {
 }
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn forall_stops_at_the_first_false_and_retains_a_scalar() {
     // `forall(x in [7, 8, 9, 10]: x < 9)`: false at 9, the third occurrence.
     let (result, meter) = query_run(
@@ -675,6 +698,7 @@ fn forall_stops_at_the_first_false_and_retains_a_scalar() {
 }
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn exists_stops_at_the_first_true_and_is_false_for_an_empty_source() {
     // `exists(x in [7, 8, 9]: x > 7)`: true at 8, the second occurrence.
     let (result, meter) = query_run(
@@ -703,6 +727,7 @@ fn exists_stops_at_the_first_true_and_is_false_for_an_empty_source() {
 }
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn count_visits_every_occurrence_and_retains_into_its_domain() {
     // `count<Integer>(x in [7, 8, 9]: x > 7)` is 2.
     let (result, meter) = query_run(
@@ -754,6 +779,7 @@ fn summand(body: &mut Body, slot: usize) -> filament_checked::node::NodeId {
 }
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn sum_seeds_with_the_first_summand_then_adds_each_later_one() {
     // `sum<Integer>(x in [7, 8, 9]: x)` = 24: visit 7 (seed, no addition),
     // visit 8 + one addition, visit 9 + one addition, then a scalar retain.
@@ -781,6 +807,7 @@ fn sum_seeds_with_the_first_summand_then_adds_each_later_one() {
 }
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn an_empty_sum_retains_zero_only_when_its_domain_admits_it() {
     let (result, meter) = query_run(
         Visit::Sum,
@@ -809,6 +836,7 @@ fn an_empty_sum_retains_zero_only_when_its_domain_admits_it() {
 }
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn a_sum_prefix_outside_its_domain_is_undefined_with_no_later_charge() {
     // `sum<Int[0, 20]>` over [7, 8, 9]: 7 + 8 = 15 is a member, 15 + 9 = 24 is
     // not. The addition charges operands and arithmetic, decides membership,
@@ -846,6 +874,7 @@ fn a_sum_prefix_outside_its_domain_is_undefined_with_no_later_charge() {
 }
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn a_query_over_an_unavailable_occurrence_charges_its_visit_and_stops() {
     let run_over = |visit: Visit,
                     result: ValueType,
@@ -914,6 +943,7 @@ fn fold_run(
 }
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn fold_visits_and_steps_each_occurrence_then_retains_the_accumulator() {
     for kind in [
         CollectionKind::Sequence,
@@ -945,6 +975,7 @@ fn fold_visits_and_steps_each_occurrence_then_retains_the_accumulator() {
 }
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn an_empty_fold_retains_only_its_identity() {
     let (result, meter) = fold_run(CollectionKind::Sequence, &[], true);
     assert_eq!(int_result(&result.expect("evaluates")), Some(big(0)));
@@ -952,6 +983,7 @@ fn an_empty_fold_retains_only_its_identity() {
 }
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn reduce_initializes_from_the_first_occurrence_and_steps_the_rest() {
     // [1, 2, 3]: visit 1 (initialize, no step), then visit + step for 2 and 3.
     let (result, meter) = fold_run(CollectionKind::Sequence, &[1, 2, 3], false);
@@ -970,6 +1002,7 @@ fn reduce_initializes_from_the_first_occurrence_and_steps_the_rest() {
 }
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn an_empty_reduce_is_undefined_and_charges_nothing() {
     let (result, meter) = fold_run(CollectionKind::Sequence, &[], false);
     assert_eq!(
@@ -982,6 +1015,7 @@ fn an_empty_reduce_is_undefined_and_charges_nothing() {
 // --- flatten -----------------------------------------------------------------
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn flatten_visits_each_outer_then_each_inner_occurrence_then_forms_the_result() {
     // [[1, 2], [3]]: outer 1, inner 1, inner 2, outer 2, inner 3: five visits;
     // then bound 3 and retain occ = 4.
@@ -1020,6 +1054,7 @@ fn flatten_visits_each_outer_then_each_inner_occurrence_then_forms_the_result() 
 }
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn flatten_into_a_set_unions_the_nested_members_with_membership_comparisons() {
     // [[1, 2], [2]] into a set: occurrences [1, 2, 2]. 2 is compared with the
     // retained [1] (not equal) and retained; the third occurrence 2 is compared
@@ -1059,6 +1094,7 @@ fn flatten_into_a_set_unions_the_nested_members_with_membership_comparisons() {
 // --- bytes -------------------------------------------------------------------
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn bytes_length_and_concat_read_octets_and_charge_nothing() {
     let mut body = Body::new();
     let left = body.local(0, ValueType::Bytes);
@@ -1109,6 +1145,7 @@ fn unsupported_form(body: Body, parameters: Vec<(ValueType, Value)>) -> (String,
 }
 
 #[test]
+#[trace("FR-015-AC-10")]
 fn map_conversion_and_only_stay_typed_unsupported_with_no_charge() {
     // A map literal: no charge order is stated for it.
     let mut body = Body::new();
@@ -1164,6 +1201,7 @@ fn map_conversion_and_only_stay_typed_unsupported_with_no_charge() {
 
 #[trace("FR-015-AC-10")]
 #[test]
+#[trace("FR-015-AC-10")]
 fn every_collection_kind_gives_its_hand_derived_value_and_charge_list() {
     // One run of each listed kind's test: `collection` (sequence, set, bag,
     // ordered set, empty, bound refusal located at the node, denied charge),

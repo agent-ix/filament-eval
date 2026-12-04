@@ -20,6 +20,7 @@ use filament_exact::{
     LimitKind, MapType, Undefined, Value, ValueType,
 };
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
+use ix_trace_rs::trace;
 use term::{big, evaluate, expression, int, Body, Package};
 
 use family::{
@@ -42,6 +43,7 @@ fn at(index: usize) -> ExpressionLocation {
 }
 
 #[test]
+#[trace("FR-015-AC-8")]
 fn let_binds_its_value_and_charges_only_the_body() {
     let mut body = Body::new();
     let five = body.int(5);
@@ -68,6 +70,7 @@ fn let_binds_its_value_and_charges_only_the_body() {
 }
 
 #[test]
+#[trace("FR-015-AC-8")]
 fn tuple_construction_charges_one_composite_retain_and_a_position_read_none() {
     // `Pair(true, 7)[1]`: occ(Pair(true, 7)) = 1 + 1 + 1 = 3.
     let mut body = Body::new();
@@ -90,6 +93,7 @@ fn tuple_construction_charges_one_composite_retain_and_a_position_read_none() {
 }
 
 #[test]
+#[trace("FR-015-AC-8")]
 fn a_required_field_reads_its_value_and_charges_only_the_construction() {
     // `Cfg { a: 3, b: 4 }.a`: occ = 1 + 2 = 3.
     let mut body = Body::new();
@@ -114,6 +118,7 @@ fn a_required_field_reads_its_value_and_charges_only_the_construction() {
 }
 
 #[test]
+#[trace("FR-015-AC-8")]
 fn present_and_value_read_an_optional_field() {
     for (slot, present_value, retained) in [(Some(4), true, 3), (None, false, 2)] {
         let mut body = Body::new();
@@ -154,6 +159,7 @@ fn present_and_value_read_an_optional_field() {
 }
 
 #[test]
+#[trace("FR-015-AC-8")]
 fn value_of_an_absent_field_is_undefined_none_value_at_the_value_node() {
     let mut body = Body::new();
     let three = body.int(3);
@@ -198,6 +204,7 @@ fn area_of(member: usize, arguments: &[i64]) -> Body {
 }
 
 #[test]
+#[trace("FR-015-AC-8")]
 fn case_selects_the_arm_of_the_active_member_and_charges_nothing_for_selection() {
     // (member, payload, area, charges): the construction retains
     // occ = 1 + payload values; each `*` charges the three integer-arithmetic
@@ -234,6 +241,7 @@ fn case_selects_the_arm_of_the_active_member_and_charges_nothing_for_selection()
 }
 
 #[test]
+#[trace("FR-015-AC-8")]
 fn one_work_unit_below_the_rect_case_stops_at_the_last_charge() {
     // Rect(2, 3): one `composite.result-retain` and one multiplication are
     // four work units; with three the last charge is denied.
@@ -306,6 +314,7 @@ fn read_sequence(position: i64, values: &[i64]) -> (Option<Integer>, Option<Unde
 }
 
 #[test]
+#[trace("FR-015-AC-8")]
 fn a_sequence_index_charges_element_then_result_retain() {
     let mut body = Body::new();
     let collection = body.local(0, sequence_type());
@@ -337,6 +346,7 @@ fn a_sequence_index_charges_element_then_result_retain() {
 }
 
 #[test]
+#[trace("FR-015-AC-8")]
 fn an_index_outside_the_sequence_is_undefined_no_element_with_no_charge() {
     for position in [3, 100, -1] {
         let (value, outcome, charges) = read_sequence(position, &[10, 20, 30]);
@@ -347,6 +357,7 @@ fn an_index_outside_the_sequence_is_undefined_no_element_with_no_charge() {
 }
 
 #[test]
+#[trace("FR-015-AC-8")]
 fn a_map_index_finds_its_entry_by_key_and_an_absent_key_is_no_element() {
     let map_type = MapType::new(ValueType::Integer, ValueType::Integer, None)
         .expect("an integer key is a leaf");

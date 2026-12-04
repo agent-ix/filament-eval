@@ -135,6 +135,7 @@ fn record_list_100000_built_by_recursion_on_512kib() {
 }
 
 #[test]
+#[trace("FR-015-AC-5")]
 fn small_list_has_exact_heads() {
     let package = Package::with_types(vec![build_function()], types());
     let (result, _) = call(&package, &key(1), vec![int(3)], 100_000);
@@ -162,6 +163,7 @@ fn small_list_has_exact_heads() {
 }
 
 #[test]
+#[trace("FR-015-AC-5")]
 fn option_some_wraps_its_payload_and_charges_nothing() {
     let mut body = Body::new();
     let payload = body.local(0, int_type(0, 9));

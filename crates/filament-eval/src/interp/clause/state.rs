@@ -13,6 +13,7 @@ use filament_checked::CheckedBody;
 use filament_exact::Value;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
+use ix_trace_rs::implements;
 
 use crate::interp::machine::fault;
 
@@ -88,6 +89,7 @@ impl ClauseState {
     /// The observation the read map gives the node at `location`; `Current`
     /// when the map has no entry. The value regime always observes the current
     /// side and does not consult the map.
+    #[implements("FR-017-AC-3")]
     pub(crate) fn observation_of(&self, location: &ExpressionLocation) -> Observation {
         match self.regime {
             Regime::Value => Observation::Current,

@@ -91,6 +91,7 @@ fn integer_vectors_truncating_fourteen() {
 /// its result is never negative: `-7 = 3 * -3 + 2`, `7 = -3 * -2 + 1` and
 /// `-7 = -3 * 3 + 2`.
 #[test]
+#[trace("FR-015-AC-1")]
 fn modulo_is_euclidean_under_every_law() {
     for profile in [
         DivisionProfile::Truncating,

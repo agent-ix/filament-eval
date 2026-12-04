@@ -61,6 +61,7 @@ fn rational_binary(
 }
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn rational_addition_charges_the_four_rational_points() {
     // 3/4 + 1/6 = 22/24 = 11/12.
     // operands: maxparts(3/4) = max(2, 3) = 3 and maxparts(1/6) = max(1, 3) = 3.
@@ -90,6 +91,7 @@ fn rational_addition_charges_the_four_rational_points() {
 }
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn rational_subtraction_multiplication_and_division_use_their_own_arithmetic_size() {
     // 3/4 - 1/6 = 14/24 = 7/12; N = 6, D = 6; normalize 14/24 -> 5.
     let (result, meter) = rational_binary(
@@ -161,6 +163,7 @@ fn rational_subtraction_multiplication_and_division_use_their_own_arithmetic_siz
 }
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn rational_division_by_zero_is_undefined_after_the_operands_charge() {
     // maxparts(1/2) = 2 and maxparts(0/1) = max(bits(0), bits(1)) = 1.
     let mut body = Body::new();
@@ -181,6 +184,7 @@ fn rational_division_by_zero_is_undefined_after_the_operands_charge() {
 }
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn a_rational_result_outside_its_domain_is_refused_before_the_retain() {
     // 3/4 + 1/6 = 11/12 does not lie in Rational[0, 0; 1, 100].
     let (result, meter) = rational_binary(
@@ -206,6 +210,7 @@ fn a_rational_result_outside_its_domain_is_refused_before_the_retain() {
 }
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn a_denied_rational_charge_is_incomplete_at_that_point() {
     // One work unit per charge: operands (1), arithmetic (2), normalize (3).
     let (result, _) = rational_binary(ArithmeticOperator::Add, (3, 4), (1, 6), wide_domain(), 2);
@@ -217,6 +222,7 @@ fn a_denied_rational_charge_is_incomplete_at_that_point() {
 }
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn rational_negation_charges_the_unary_schedule() {
     // -(3/4): operands maxparts 3, one occurrence; arithmetic max(bits(3), bits(4)) = 3;
     // normalize 3/4 unreduced: 3.
@@ -240,6 +246,7 @@ fn rational_negation_charges_the_unary_schedule() {
 }
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn integer_division_into_a_rational_takes_each_operand_over_one() {
     // 6 / 4 = 3/2. Operands 6/1 and 4/1: maxparts 3 and 3.
     // N = bits(6)+bits(1) = 4, D = bits(1)+bits(4) = 4, so 4; unreduced 6/4: 3.
@@ -264,6 +271,7 @@ fn integer_division_into_a_rational_takes_each_operand_over_one() {
 }
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn integer_division_by_zero_into_a_rational_is_undefined() {
     let mut body = Body::new();
     let six = body.int(6);
@@ -277,6 +285,7 @@ fn integer_division_by_zero_into_a_rational_is_undefined() {
 }
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn a_rational_comparison_still_belongs_to_the_integer_family() {
     // The order node over rationals is evaluated by S1; S3 only feeds it.
     let mut body = Body::new();
@@ -322,6 +331,7 @@ fn scale_two(mode: RoundingMode) -> DecimalType {
 }
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn decimal_addition_aligns_to_the_larger_scale_and_charges_the_decimal_points() {
     // 1.25 + 0.5 = (125, 2) + (5, 1) into scale 2: (175, 2).
     // operands: max(bits(125) = 7, bits(5) = 3) = 7, max(digits) = 3, two operands.
@@ -350,6 +360,7 @@ fn decimal_addition_aligns_to_the_larger_scale_and_charges_the_decimal_points() 
 }
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn a_rounded_decimal_division_charges_rounding_and_records_its_loss() {
     // 1 / 3 into Decimal[..; 2, 2; nearest-even]: (33, 2) with a loss record.
     // operands (1, 0) and (3, 0): integer_bits max(1, 2) = 2, digits 1, two operands.
@@ -386,6 +397,7 @@ fn a_rounded_decimal_division_charges_rounding_and_records_its_loss() {
 }
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn a_strict_exact_decimal_division_that_must_round_is_refused() {
     let target = scale_two(RoundingMode::Exact);
     let mut body = Body::new();
@@ -400,6 +412,7 @@ fn a_strict_exact_decimal_division_that_must_round_is_refused() {
 }
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn decimal_negation_keeps_the_value_at_the_target_scale() {
     // -(1.25) into scale 3: (-1250, 3).
     let target = decimal_type(-10_000, 10_000, 3, 3, RoundingMode::Exact);
@@ -414,6 +427,7 @@ fn decimal_negation_keeps_the_value_at_the_target_scale() {
 }
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn an_integer_converts_to_a_decimal_at_the_target_minimum_scale() {
     // convert<Decimal[-1000, 1000; 2, 2]>(7): (700, 2).
     // operands: bits(7) = 3, digits 1, one occurrence.
@@ -440,6 +454,7 @@ fn an_integer_converts_to_a_decimal_at_the_target_minimum_scale() {
 }
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn an_integer_outside_the_decimal_target_is_refused_before_the_retain() {
     // 7 into Decimal[-5, 5; 2, 2]: the coefficient 700 exceeds 5.
     let target = decimal_type(-5, 5, 2, 2, RoundingMode::Exact);
@@ -457,6 +472,7 @@ fn an_integer_outside_the_decimal_target_is_refused_before_the_retain() {
 }
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn a_rational_with_a_wide_denominator_converts_by_decimal_division() {
     // convert<Decimal[..; 2, 2; nearest-even]>(1/3), the source typed Rational[..; 1, 10]:
     // decimal division of (1, 0) by (3, 0), the same schedule as the division above.
@@ -480,6 +496,7 @@ fn a_rational_with_a_wide_denominator_converts_by_decimal_division() {
 }
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn a_decimal_converts_to_a_narrower_scale_with_a_loss_record() {
     // convert<Decimal[..; 1, 1; nearest-even]>(1.25): the tie rounds to even, (12, 1).
     let source = scale_two(RoundingMode::Exact);
@@ -511,6 +528,7 @@ fn f64_value(result: &filament_eval::Evaluation) -> Option<f64> {
 }
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn finite_ieee_arithmetic_charges_all_four_ieee_points_at_the_width() {
     // 1.5 + 2.25 = 3.75 exactly. binary64: ieee.operands carries the width 64 and
     // the arity 2; ieee.exact-intermediate and ieee.round carry 64; ieee.result-retain
@@ -541,6 +559,7 @@ fn finite_ieee_arithmetic_charges_all_four_ieee_points_at_the_width() {
 }
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn an_exceptional_ieee_operation_charges_only_operands_and_retain() {
     // NaN + 1.0 is decided by the NaN operand: two points, no rounding.
     let mut body = Body::new();
@@ -563,6 +582,7 @@ fn an_exceptional_ieee_operation_charges_only_operands_and_retain() {
 }
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn ieee_division_by_zero_is_infinity_with_a_flag_loss_and_two_charges() {
     let mut body = Body::new();
     let l = f64_literal(&mut body, 1.0);
@@ -589,6 +609,7 @@ fn ieee_division_by_zero_is_infinity_with_a_flag_loss_and_two_charges() {
 }
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn strict_exact_square_root_of_two_is_refused_after_the_round_charge() {
     let mut body = Body::new();
     let two = f64_literal(&mut body, 2.0);
@@ -609,6 +630,7 @@ fn strict_exact_square_root_of_two_is_refused_after_the_round_charge() {
 }
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn nearest_even_square_root_rounds_once_and_raises_inexact() {
     let mut body = Body::new();
     let two = f64_literal(&mut body, 2.0);
@@ -628,6 +650,7 @@ fn nearest_even_square_root_rounds_once_and_raises_inexact() {
 }
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn fused_multiply_add_charges_arity_three_at_each_width() {
     // 2 * 3 + 1 = 7 exactly.
     let mut body = Body::new();
@@ -676,6 +699,7 @@ fn fused_multiply_add_charges_arity_three_at_each_width() {
 }
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn ieee_comparisons_charge_operands_and_retain_and_decide_by_their_own_rule() {
     // numericEqual: +0 equals -0, NaN equals nothing.
     // totalOrder(a, b) is a <= b in the total order: -0 < +0.
@@ -711,6 +735,7 @@ fn ieee_comparisons_charge_operands_and_retain_and_decide_by_their_own_rule() {
 }
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn an_ieee_value_converts_to_an_exact_rational_with_signed_zero_loss() {
     use numeric::{bits as b, ieee_to_rational};
     // 0.75 = 3/4: operands width 64 and one occurrence, exact-intermediate maxparts(3/4) = 3.
@@ -782,6 +807,7 @@ fn retain_one() -> numeric::Row {
 }
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn quantity_addition_in_one_unit_charges_two_reads_one_event_and_the_retain() {
     // 3 ms + 4 ms = 7 ms, no edge.
     // read 1: one operand read, maxparts(3/1) = max(bits(3), bits(1)) = 2.
@@ -813,6 +839,7 @@ fn quantity_addition_in_one_unit_charges_two_reads_one_event_and_the_retain() {
 }
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn quantity_negation_keeps_the_unit_and_charges_one_read() {
     // -(3 ms): read maxparts 2; the unary event max(bits(3), bits(1)) = 2.
     let mut body = Body::new();
@@ -834,6 +861,7 @@ fn quantity_negation_keeps_the_unit_and_charges_one_read() {
 }
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn quantity_multiplication_walks_both_root_paths_before_its_events() {
     // 3 ms * 2 ms: each side is one edge from ms to s, charged as unit_edges 1 then 2,
     // all before any rational event. Each edge has two events (scale, then offset);
@@ -881,6 +909,7 @@ fn quantity_multiplication_walks_both_root_paths_before_its_events() {
 }
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn quantity_division_by_a_zero_quantity_is_undefined_before_any_edge() {
     let mut body = Body::new();
     let l = quantity_literal(&mut body, 3, 1, millisecond());
@@ -900,6 +929,7 @@ fn quantity_division_by_a_zero_quantity_is_undefined_before_any_edge() {
 }
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn quantity_integer_power_converts_to_the_root_and_raises_the_exact_value() {
     // (3 ms)^2: one edge (unit_edges 1), the edge's two events, then the power event
     // max(1, |2| * maxparts(3/1000)) = 2 * max(bits(3), bits(1000)) = 2 * 10 = 20.
@@ -933,6 +963,7 @@ fn quantity_integer_power_converts_to_the_root_and_raises_the_exact_value() {
 }
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn quantity_scaling_keeps_the_unit_and_charges_one_read_one_event_and_the_retain() {
     // 3 ms * 2 = 6 ms. read maxparts(3/1) = 2; event N = bits(3)+bits(1) = 3... for `*`:
     // N = bits(a)+bits(c) = 2 + 2 = 4, D = bits(b)+bits(d) = 1 + 1 = 2, so 4. No edge and no
@@ -979,6 +1010,7 @@ fn quantity_scaling_keeps_the_unit_and_charges_one_read_one_event_and_the_retain
 }
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn a_rational_factor_scales_a_quantity_and_a_zero_divisor_is_undefined_after_the_read() {
     // 3 ms * (1/4) = 3/4 ms.
     let mut body = Body::new();
@@ -1023,6 +1055,7 @@ use filament_exact::ValueType;
 use numeric::convert_scalar;
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn an_integer_converts_to_a_rational_and_an_integral_rational_to_an_integer_without_charge() {
     let mut body = Body::new();
     let five = body.int(5);
@@ -1056,6 +1089,7 @@ fn an_integer_converts_to_a_rational_and_an_integral_rational_to_an_integer_with
 }
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn a_decimal_converts_to_a_rational_by_the_decimal_to_exact_schedule() {
     // 1.25 = (125, 2) -> 5/4.
     // operands: bits(125) = 7, digits 3, one occurrence.
@@ -1088,6 +1122,7 @@ fn a_decimal_converts_to_a_rational_by_the_decimal_to_exact_schedule() {
 }
 
 #[test]
+#[trace("FR-015-AC-9")]
 fn a_quantity_converts_between_units_along_its_root_paths() {
     // 3 s -> ms: the source is the root (no edge); the target ms is one edge from the root,
     // walked in reverse: subtract the offset 0, then divide by the scale 1/1000.
@@ -1504,6 +1539,7 @@ fn kind_cases() -> Vec<KindCase> {
 
 #[trace("FR-015-AC-9")]
 #[test]
+#[trace("FR-015-AC-9")]
 fn every_numeric_kind_completes_with_its_value_and_its_ordered_charge_list() {
     // One table case per numeric node kind (both IEEE fma widths separately). Each
     // asserts the completed value and the full ordered list of charge points with

@@ -15,6 +15,7 @@ use filament_checked::node::CheckedNode;
 use filament_checked::NodeKind;
 use filament_exact::{form, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
+use ix_trace_rs::implements;
 
 use crate::interp::env::ObservedRead;
 use crate::interp::machine::{fault, Flow, Machine, Stop};
@@ -127,6 +128,7 @@ fn context<'a>(
 /// # Errors
 ///
 /// A broken invariant.
+#[implements("FR-017-AC-3")]
 pub(super) fn step(
     machine: &mut Machine<'_>,
     node: CheckedNode<'_>,

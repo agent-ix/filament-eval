@@ -48,6 +48,7 @@ fn count_package() -> Package {
 }
 
 #[test]
+#[trace("FR-015-AC-3")]
 fn count_three_completes_with_four_function_calls() {
     let package = count_package();
     let (result, meter) = call(&package, &key(1), vec![int(3)], 10_000);
@@ -61,6 +62,7 @@ fn count_three_completes_with_four_function_calls() {
 }
 
 #[test]
+#[trace("FR-016-AC-1")]
 fn registry_admission_table() {
     let package = count_package();
     let mut registry = package.registry();
@@ -307,6 +309,7 @@ fn population_parameter_runs() {
 }
 
 #[test]
+#[trace("FR-016-AC-3")]
 fn cancelled_handle_before_charge() {
     let package = count_package();
     let mut registry = package.registry();
@@ -336,6 +339,7 @@ fn cancelled_handle_before_charge() {
 }
 
 #[test]
+#[trace("FR-015-AC-12")]
 fn unhandled_kind_is_typed_unsupported_in_clause_node_order() {
     // `top(x) = (callee(x)) + present(x)`; `callee(x) = seq(...)`. Both `seq`
     // and `present` are not evaluated yet. Pre-order enters `callee` at its
@@ -391,6 +395,7 @@ fn unhandled_kind_is_typed_unsupported_in_clause_node_order() {
 /// call can resolve (`callable_by_name` false) is still applied when a checked
 /// call node names it; only `Begin` and registration are limited to callables.
 #[test]
+#[trace("FR-015-AC-11")]
 fn child_request_applies_a_callee_not_callable_by_name() {
     let mut helper = Body::new();
     helper.int(5);
@@ -472,6 +477,7 @@ fn registry_admits_each_root_call_and_refuses_an_unknown_identity() {
 /// A call node whose function index no unit holds is refused before any
 /// charge, never treated as covered.
 #[test]
+#[trace("FR-015-AC-11")]
 fn unresolvable_callee_is_a_typed_refusal_before_any_charge() {
     let mut root = Body::new();
     root.call(9, Vec::new());

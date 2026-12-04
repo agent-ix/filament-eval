@@ -87,6 +87,7 @@ fn population_objects_expression(name: &str) -> CheckedExpression {
 }
 
 #[test]
+#[trace("FR-017-AC-4")]
 fn population_objects_forms_the_members_in_the_environment_order() {
     let (a, b) = (reference("a"), reference("b"));
     let (expected, expected_charges) = kernel_formation(&[a.clone(), b.clone()]);
@@ -121,6 +122,7 @@ fn population_objects_forms_the_members_in_the_environment_order() {
 }
 
 #[test]
+#[trace("FR-017-AC-4")]
 fn population_objects_is_the_same_on_ten_runs() {
     let members = vec![reference("a"), reference("b"), reference("c")];
     let mut runs = Vec::new();
@@ -139,6 +141,7 @@ fn population_objects_is_the_same_on_ten_runs() {
 }
 
 #[test]
+#[trace("FR-017-AC-4")]
 fn population_objects_reads_the_side_the_read_map_gives() {
     let (own_member, pre_member) = (reference("own"), reference("pre"));
     let (body, index) = population_objects_body("P");
@@ -161,6 +164,7 @@ fn population_objects_reads_the_side_the_read_map_gives() {
 }
 
 #[test]
+#[trace("FR-017-AC-4")]
 fn pre_sets_the_population_anchor_for_its_operand_and_restores_it() {
     // let x = pre(objects P) in objects P: the first read observes `pre`, the
     // second, after the anchor is restored, observes `post`.
@@ -219,6 +223,7 @@ fn pre_sets_the_population_anchor_for_its_operand_and_restores_it() {
 }
 
 #[test]
+#[trace("FR-017-AC-4")]
 fn pre_returns_its_operands_value_with_no_charge_of_its_own() {
     let mut plain = Body::new();
     let (one, two) = (plain.int(1), plain.int(2));
@@ -251,6 +256,7 @@ fn pre_returns_its_operands_value_with_no_charge_of_its_own() {
 }
 
 #[test]
+#[trace("FR-017-AC-4")]
 fn population_objects_unlisted_or_without_environment_is_a_fault() {
     let expression = population_objects_expression("P");
     let unlisted =
@@ -277,6 +283,7 @@ fn population_objects_unlisted_or_without_environment_is_a_fault() {
 }
 
 #[test]
+#[trace("FR-017-AC-4")]
 fn population_objects_reports_the_read_before_its_first_charge() {
     // A meter that denies the formation's first charge: the membership read is
     // still reported, once.
@@ -323,6 +330,7 @@ fn history_expression(object: &ObjectReference) -> (CheckedExpression, usize) {
 }
 
 #[test]
+#[trace("FR-017-AC-4")]
 fn history_returns_the_value_the_environment_holds_with_no_charge() {
     let object = reference("r");
     let (expression, index) = history_expression(&object);
@@ -356,6 +364,7 @@ fn history_returns_the_value_the_environment_holds_with_no_charge() {
 }
 
 #[test]
+#[trace("FR-017-AC-4")]
 fn history_without_a_value_is_refused_naming_the_field() {
     let object = reference("r");
     let (expression, index) = history_expression(&object);
@@ -387,6 +396,7 @@ fn history_without_a_value_is_refused_naming_the_field() {
 }
 
 #[test]
+#[trace("FR-017-AC-3")]
 fn history_reads_follow_the_read_map_and_report_once_in_evaluation_order() {
     let first_object = reference("first");
     let second_object = reference("second");
@@ -502,6 +512,7 @@ fn history_reads_follow_the_read_map_and_report_once_in_evaluation_order() {
 }
 
 #[test]
+#[trace("FR-017-AC-4")]
 fn the_value_entry_still_faults_for_every_clause_only_node_with_no_charge() {
     // `pre(allInstances<T>(p))` through the value entry, as FSL FR-406-AC-2
     // names, and each other clause-only node.
@@ -585,6 +596,8 @@ fn unsupported_form(run: &Run) -> String {
 }
 
 #[test]
+#[trace("FR-015-AC-12")]
+#[trace("FR-017-AC-4")]
 fn an_unhandled_node_is_unsupported_in_clause_node_order_before_any_charge() {
     // `callee(p0) + P` and `P + callee(p0)`: pre-order visits the call's
     // operands, then the callee's body, then the later sibling.
@@ -647,6 +660,7 @@ fn an_unhandled_node_is_unsupported_in_clause_node_order_before_any_charge() {
 }
 
 #[test]
+#[trace("FR-017-AC-1")]
 fn a_body_form_evaluates_over_its_frame_from_a_subnode() {
     // `s0 + s1 + 100` rooted at `s0 + s1` over the frame [2, 5] gives 7.
     let mut body = Body::new();
@@ -690,6 +704,8 @@ fn a_body_form_evaluates_over_its_frame_from_a_subnode() {
 }
 
 #[test]
+#[trace("FR-015-AC-12")]
+#[trace("FR-017-AC-4")]
 fn an_unhandled_node_in_an_imported_callee_is_unsupported_before_any_charge() {
     // The root package applies `imported(x)` through an `ImportedCall`; the
     // imported package's function holds a `seq`, which no family evaluates.
@@ -721,6 +737,7 @@ fn an_unhandled_node_in_an_imported_callee_is_unsupported_before_any_charge() {
 }
 
 #[test]
+#[trace("FR-017-AC-1")]
 fn a_callee_the_closure_does_not_hold_is_a_fault_before_any_charge() {
     // A `Call` to a function index outside its package, and an `ImportedCall`
     // whose identity no package holds, are broken terms: a typed fault, never

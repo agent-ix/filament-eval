@@ -25,8 +25,8 @@ test-support = []
 
 [dependencies]
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
-filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "d3cca99db1ceb0b8968758c98cf7dc4ae23ee46e", default-features = false }
-filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "cef7f7ba6064067474b9f286a5ec2d3c4f1a933f", default-features = false }
+filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "547547e04ac445709030dfa9a976aae2131b68a3", default-features = false }
+filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "2c22cfdc71c7506c6f1a75019cb1240281dd642c", default-features = false }
 quire-canonical = { git = "https://github.com/agent-ix/quire-canonical", rev = "cfa18d4abcd14bf944d7c99e8eec8be5ccf0c860", default-features = false }
 serde = { version = "1.0.228", default-features = false, features = ["derive", "alloc"] }
 thiserror = { version = "2.0.20", default-features = false }

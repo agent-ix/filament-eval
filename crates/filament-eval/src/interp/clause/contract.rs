@@ -91,4 +91,3 @@ pub trait ClauseEnvironment: Debug + Send + Sync {
     /// answered from and the observation it observes.
     fn report(&self, side: Side, observation: Observation, read: ObservedRead);
 }
-

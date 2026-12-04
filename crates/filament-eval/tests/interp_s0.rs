@@ -507,6 +507,7 @@ fn counting_environment_sees_no_reads_for_a_program_with_no_object_node() {
     use filament_eval::interp::env::{
         ClosureEnvironment, ObservedRead, PopulationBindingRead, QueryAnswer, ValueEnvironment,
     };
+    use filament_semantic_value::object_closure::ObjectClosure;
     use std::cell::RefCell;
     struct Counting {
         inner: ClosureEnvironment,
@@ -640,6 +641,55 @@ fn counting_environment_sees_no_reads_for_a_program_with_no_object_node() {
         &mut meter,
     );
     assert!(refused.is_err());
+    assert_eq!(
+        *environment.reads.borrow(),
+        vec!["references_unresolved", "object_closure"]
+    );
+
+    // A reference held by the object closure is admitted, then returned from
+    // the function's local without any additional environment reads.
+    let object = dangling_object_type();
+    let reference = filament_exact::ObjectReference::new(
+        filament_exact::UniverseId::new(key(60)),
+        object.clone(),
+        filament_exact::ObjectId::new("present").expect("a non-empty identity"),
+    );
+    let types = dangling_types(&object);
+    let closure = ObjectClosure::new(&types, [(reference.clone(), Vec::new())], &[])
+        .expect("the object closure admits");
+    let mut body = Body::new();
+    body.local(0, ValueType::Reference(object.clone()));
+    let holder = term::function(
+        key(5),
+        "reference_holder",
+        vec![ValueType::Reference(object.clone())],
+        ValueType::Reference(object),
+        body.finish(),
+    );
+    let package = Package::with_types(vec![holder], types);
+    let mut registry = package.registry_for::<Counting>();
+    let environment = Counting {
+        inner: ClosureEnvironment::new(closure),
+        reads: RefCell::new(Vec::new()),
+    };
+    let mut meter = term::meter(10_000);
+    let evaluation = registry
+        .begin_call(
+            key(5),
+            vec![filament_exact::Value::Reference(reference.clone())],
+            filament_eval::SessionLimits::default(),
+            &environment,
+            &mut meter,
+        )
+        .expect("the object-backed reference is admitted")
+        .run()
+        .expect("the local reference runs");
+    let FamilyOutcome::Evaluated(Outcome::Completed(filament_exact::Value::Reference(actual))) =
+        evaluation.outcome
+    else {
+        panic!("the admitted reference completes unchanged");
+    };
+    assert_eq!(actual, reference);
     assert_eq!(
         *environment.reads.borrow(),
         vec!["references_unresolved", "object_closure"]

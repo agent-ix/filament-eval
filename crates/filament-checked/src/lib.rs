@@ -39,7 +39,8 @@ pub mod construct {
     use crate::model::hyper::{
         ArgumentRead, AtomSlot, CheckedAtomCondition, CheckedHyperClause, CheckedModelRelation,
         CheckedQuantifier, CheckedStepPredicate, CopyGenerator, CopyGroup, HyperForm,
-        HyperIdentity, ObjectParameter, QuantifierKind, RelationExecution, StepRead,
+        HyperIdentity, ObjectParameter, PackageStepPredicate, PackageSteps, QuantifierKind,
+        RelationExecution, StepRead,
     };
     use crate::model::observation::{Observation, Observations};
     use crate::model::occurrence::OccurrenceMap;
@@ -1374,6 +1375,39 @@ pub mod construct {
         body: alloc::vec::Vec<u8>,
     ) -> HyperIdentity {
         HyperIdentity::new(aliases, parameters, prefix, align_skip, body)
+    }
+
+    /// Construct one package-form step predicate from a lowered condition node.
+    pub fn package_step_predicate(
+        variables: alloc::vec::Vec<alloc::string::String>,
+        reads: alloc::vec::Vec<StepRead>,
+        slots: alloc::vec::Vec<StepRead>,
+        condition: NodeKey,
+        condition_slots: usize,
+    ) -> PackageStepPredicate {
+        PackageStepPredicate::new(variables, reads, slots, condition, condition_slots)
+    }
+
+    /// Construct a hyperproperty identity that also carries package-form match
+    /// conjuncts and align-skip operation anchors.
+    #[allow(clippy::too_many_arguments)]
+    pub fn hyper_identity_with_package_steps(
+        aliases: alloc::vec::Vec<alloc::string::String>,
+        parameters: alloc::vec::Vec<ObjectParameter>,
+        prefix: alloc::vec::Vec<(
+            QuantifierKind,
+            alloc::string::String,
+            alloc::vec::Vec<filament_semantic_value::fairness::FairnessConstraint>,
+        )>,
+        align_skip: alloc::vec::Vec<crate::model::operation::OperationKey>,
+        body: alloc::vec::Vec<u8>,
+        mu_universal: alloc::vec::Vec<PackageStepPredicate>,
+        mu_existential: alloc::vec::Vec<PackageStepPredicate>,
+        package_align_skip: alloc::vec::Vec<NodeKey>,
+    ) -> HyperIdentity {
+        HyperIdentity::new(aliases, parameters, prefix, align_skip, body).with_package_steps(
+            PackageSteps::new(mu_universal, mu_existential, package_align_skip),
+        )
     }
 
     /// Construct a source-free checked hyperproperty clause.

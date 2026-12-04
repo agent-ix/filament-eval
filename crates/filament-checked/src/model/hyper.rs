@@ -203,6 +203,87 @@ impl CheckedStepPredicate {
     }
 }
 
+/// One package-form `match` conjunct: a lowered Boolean node over step-label slots.
+///
+/// Mirrors `CheckedHyperClause::package_atoms`: the condition is a node key and
+/// slot count instead of a source-lowered [`CheckedBody`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PackageStepPredicate {
+    variables: Vec<String>,
+    reads: Vec<StepRead>,
+    slots: Vec<StepRead>,
+    condition: NodeKey,
+    condition_slots: usize,
+}
+impl PackageStepPredicate {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        variables: Vec<String>,
+        reads: Vec<StepRead>,
+        slots: Vec<StepRead>,
+        condition: NodeKey,
+        condition_slots: usize,
+    ) -> Self {
+        Self {
+            variables,
+            reads,
+            slots,
+            condition,
+            condition_slots,
+        }
+    }
+    /// Trace variables read by this conjunct.
+    pub fn variables(&self) -> &[String] {
+        &self.variables
+    }
+    /// Typed step-label reads in source order.
+    pub fn reads(&self) -> &[StepRead] {
+        &self.reads
+    }
+    /// Distinct step reads used as condition slots.
+    pub fn slots(&self) -> &[StepRead] {
+        &self.slots
+    }
+    /// Package condition node and its slot count.
+    pub fn condition(&self) -> (&NodeKey, usize) {
+        (&self.condition, self.condition_slots)
+    }
+}
+
+/// Package-form `match` conjuncts and `align_skip` operations of a hyperproperty.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct PackageSteps {
+    mu_universal: Vec<PackageStepPredicate>,
+    mu_existential: Vec<PackageStepPredicate>,
+    align_skip: Vec<NodeKey>,
+}
+impl PackageSteps {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        mu_universal: Vec<PackageStepPredicate>,
+        mu_existential: Vec<PackageStepPredicate>,
+        align_skip: Vec<NodeKey>,
+    ) -> Self {
+        Self {
+            mu_universal,
+            mu_existential,
+            align_skip,
+        }
+    }
+    /// Package conjuncts that read universal variables only.
+    pub fn mu_universal(&self) -> &[PackageStepPredicate] {
+        &self.mu_universal
+    }
+    /// Package conjuncts that read an existential variable.
+    pub fn mu_existential(&self) -> &[PackageStepPredicate] {
+        &self.mu_existential
+    }
+    /// Operation anchors skipped during alignment.
+    pub fn align_skip(&self) -> &[NodeKey] {
+        &self.align_skip
+    }
+}
+
 /// A permutation generator for interchangeable universal traces.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CopyGenerator {
@@ -322,6 +403,7 @@ pub struct HyperIdentity {
     prefix: Vec<(QuantifierKind, String, Vec<FairnessConstraint>)>,
     align_skip: Vec<OperationKey>,
     body: Vec<u8>,
+    package_steps: PackageSteps,
 }
 impl HyperIdentity {
     #[cfg(feature = "construct")]
@@ -338,7 +420,17 @@ impl HyperIdentity {
             prefix,
             align_skip,
             body,
+            package_steps: PackageSteps::default(),
         }
+    }
+    #[cfg(feature = "construct")]
+    pub(crate) fn with_package_steps(mut self, package_steps: PackageSteps) -> Self {
+        self.package_steps = package_steps;
+        self
+    }
+    /// Package-form match conjuncts and align-skip operations; part of identity equality.
+    pub fn package_steps(&self) -> &PackageSteps {
+        &self.package_steps
     }
     /// Model aliases in written order.
     pub fn aliases(&self) -> &[String] {
@@ -504,6 +596,10 @@ impl CheckedHyperClause {
     /// Package atom identities and slot counts.
     pub fn package_atoms(&self) -> &BTreeMap<usize, (NodeKey, usize)> {
         &self.package_atoms
+    }
+    /// Package-form match conjuncts and align-skip operations.
+    pub fn package_steps(&self) -> &PackageSteps {
+        self.identity.package_steps()
     }
     /// Hyperproperty semantic identity members.
     pub fn identity(&self) -> &HyperIdentity {

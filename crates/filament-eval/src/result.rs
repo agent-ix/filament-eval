@@ -210,8 +210,9 @@ pub enum CallFailure {
     #[error("supplied-value {phase} reached the unqualified {family:?} helper", phase = .0.context.phase.as_str(), family = .0.family)]
     UnsupportedHelper(Box<UnsupportedHelperStop>),
     /// An entry the chosen execution backend cannot run (FR-294, FR-296).
-    /// Category unsupported, catalog code `unimplemented_capability`. No
-    /// evaluator in this crate returns it.
+    /// Category unsupported, catalog code `unimplemented_capability`. The
+    /// interpreter returns it for an entry that reaches a node kind it does not
+    /// evaluate yet.
     #[error(transparent)]
     Unsupported(#[from] UnsupportedEntry),
     /// A `PrepareLimits` bound that `prepare` reached (FR-279, FR-294).

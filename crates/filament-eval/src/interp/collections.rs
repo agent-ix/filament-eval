@@ -252,7 +252,7 @@ pub(crate) fn step(
                 return Err(fault("contains-over-map-has-no-charge-order"));
             };
             match scan(machine, node, &collection, &probe) {
-                Scan::Found(_) => Ok(retain_scalar(machine, node, Value::Boolean(true))),
+                Scan::Found => Ok(retain_scalar(machine, node, Value::Boolean(true))),
                 Scan::Missing => Ok(retain_scalar(machine, node, Value::Boolean(false))),
                 Scan::Stopped(flow) => Ok(flow),
             }
@@ -370,8 +370,8 @@ fn collection(
 
 /// The result of the `contains` scan over a collection.
 enum Scan {
-    /// The first member equal to the probe, by position.
-    Found(usize),
+    /// A member equal to the probe.
+    Found,
     /// No member is equal.
     Missing,
     /// A charge was denied, the comparison stopped, or an unavailable
@@ -402,7 +402,7 @@ fn scan(
             continue;
         }
         match member_equal(probe, member, machine.meter) {
-            Outcome::Completed(true) => return Scan::Found(position),
+            Outcome::Completed(true) => return Scan::Found,
             Outcome::Completed(false) => {}
             Outcome::Undefined(reason) => {
                 return Scan::Stopped(stop(node, Outcome::Undefined(reason)));

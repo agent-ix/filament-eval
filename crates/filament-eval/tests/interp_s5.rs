@@ -22,7 +22,8 @@ use filament_eval::{CallFailure, UnsupportedCause};
 use filament_exact::{ChargePoint, PopulationId, Value, ValueType};
 use filament_semantic_value::absence::AbsenceMode;
 use filament_semantic_value::catalog::CatalogCode;
-use filament_semantic_value::location::ExpressionLocation;
+use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
+use ix_trace_rs::trace;
 use term::{completed_int, evaluate, expression, int, key, points, Body, Package};
 
 const FC: ChargePoint = ChargePoint::FunctionCall;
@@ -128,6 +129,10 @@ fn a_step_read_without_a_protocol_position_is_refused_with_no_charge() {
         CatalogCode::new("unknown_required_feature", "unsupported-feature")
     );
     assert_eq!(construct.as_deref(), Some("step-read"));
+    assert_eq!(
+        evaluation.location,
+        Some(ExpressionLocation::at(ExpressionOwner::Expression, &[0]))
+    );
     assert!(points(&meter).is_empty());
 }
 
@@ -263,4 +268,16 @@ fn reads_without_an_answered_contract_stay_typed_unsupported_with_no_charge() {
         build(&mut body);
         assert_eq!(unsupported_form(body), (form.to_owned(), 0), "{form}");
     }
+}
+
+#[trace("FR-015-AC-11")]
+#[test]
+fn every_environment_kind_gives_its_hand_derived_result_and_charge_list() {
+    // `imported_call` (arguments first, one child request, one `function.call`
+    // each, a denied call enters no callee), `protocol_reference` and
+    // `step_read` (each refused at its node with no charge).
+    an_imported_call_evaluates_its_arguments_then_charges_one_function_call_before_the_callee();
+    a_denied_imported_function_call_enters_no_callee();
+    a_protocol_reference_is_refused_unsupported_at_its_node_with_no_charge();
+    a_step_read_without_a_protocol_position_is_refused_with_no_charge();
 }

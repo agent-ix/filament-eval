@@ -30,6 +30,7 @@ use filament_exact::{
     CollectionKind, Integer, LimitKind, Meter, OrderingOperator, Outcome, Refusal, Undefined,
     Value, ValueType,
 };
+use ix_trace_rs::trace;
 use term::{big, evaluate, expression, int_type, Body, Package};
 
 use coll::{
@@ -40,6 +41,13 @@ use coll::{
 };
 use family::{bool_result, incomplete, int_result, undefined};
 use filament_exact::ChargePoint;
+
+fn at(index: usize) -> filament_semantic_value::location::ExpressionLocation {
+    filament_semantic_value::location::ExpressionLocation::at(
+        filament_semantic_value::location::ExpressionOwner::Expression,
+        &[index],
+    )
+}
 
 fn package() -> Package {
     Package::new(Vec::new())
@@ -213,6 +221,8 @@ fn a_bound_violation_refuses_after_the_bound_charge_and_never_retains() {
             Refusal::CardinalityOutOfBound { .. }
         ))
     ));
+    // The refusal is located at the constructor node, the fourth node of the body.
+    assert_eq!(evaluation.location, Some(at(3)));
     assert_eq!(points(&meter), vec![ELEMENT, ELEMENT, ELEMENT, BOUND]);
 }
 
@@ -724,8 +734,11 @@ fn count_visits_every_occurrence_and_retains_into_its_domain() {
         1_000,
         greater_than(7),
     );
+    let evaluation = result.expect("evaluates");
+    // The count node is the fifth node: source, `x`, the limit, the ordering, the query.
+    assert_eq!(evaluation.location, Some(at(4)));
     assert!(matches!(
-        result.expect("evaluates").outcome,
+        evaluation.outcome,
         filament_eval::FamilyOutcome::Evaluated(Outcome::Refused(
             Refusal::IntegerOutOfDomain { .. }
         ))
@@ -1147,4 +1160,39 @@ fn map_conversion_and_only_stay_typed_unsupported_with_no_charge() {
     );
     assert_eq!(form, "query");
     assert!(points(&meter).is_empty());
+}
+
+#[trace("FR-015-AC-10")]
+#[test]
+fn every_collection_kind_gives_its_hand_derived_value_and_charge_list() {
+    // One run of each listed kind's test: `collection` (sequence, set, bag,
+    // ordered set, empty, bound refusal located at the node, denied charge),
+    // `size`, `contains`, `drop_first`, `remove_one`, the `query` forms `map`,
+    // `filter`, `forall`, `exists`, `count` (with its located domain refusal)
+    // and `sum`, `fold` and `reduce`, `flatten`, and `bytes_length` and
+    // `bytes_concat`.
+    a_sequence_constructor_charges_each_element_then_bound_then_retain();
+    an_empty_constructor_charges_bound_zero_and_retains_one_occurrence();
+    a_set_constructor_compares_each_later_occurrence_with_the_retained_members_in_retention_order();
+    a_bag_constructor_keeps_each_occurrence_and_counts_occurrences_for_the_bound();
+    an_ordered_set_constructor_keeps_first_occurrence_order();
+    a_bound_violation_refuses_after_the_bound_charge_and_never_retains();
+    size_is_the_occurrence_or_member_count_and_charges_one_scalar_retain();
+    size_of_a_map_is_its_entry_count();
+    contains_scans_in_visiting_order_and_stops_at_the_first_equal_member();
+    contains_of_an_absent_value_compares_every_member_then_retains_false();
+    contains_visits_each_distinct_bag_member_once();
+    drop_first_charges_only_the_formation_of_the_survivors();
+    remove_one_charges_the_contains_scan_then_the_formation_of_the_survivors();
+    remove_one_of_a_missing_value_scans_everything_and_keeps_every_occurrence();
+    map_visits_each_occurrence_then_forms_the_results();
+    filter_forms_the_survivors_with_no_membership_comparison();
+    forall_stops_at_the_first_false_and_retains_a_scalar();
+    exists_stops_at_the_first_true_and_is_false_for_an_empty_source();
+    count_visits_every_occurrence_and_retains_into_its_domain();
+    sum_seeds_with_the_first_summand_then_adds_each_later_one();
+    fold_visits_and_steps_each_occurrence_then_retains_the_accumulator();
+    reduce_initializes_from_the_first_occurrence_and_steps_the_rest();
+    flatten_visits_each_outer_then_each_inner_occurrence_then_forms_the_result();
+    bytes_length_and_concat_read_octets_and_charge_nothing();
 }

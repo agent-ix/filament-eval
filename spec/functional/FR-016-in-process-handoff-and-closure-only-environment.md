@@ -37,7 +37,10 @@ and it admits a call's arguments and arity before any charge.
    refusal: it stops the application at its charge (FSL FR-262-AC-10). A
    `Population<T>[n]` parameter admits a population of at most its declared
    maximum `n`; a larger or unresolved population faults
-   `child-request-not-admitted`.
+   `child-request-not-admitted`. FSL FR-144-AC-29 admission of a supplied
+   sequence holding an unavailable occurrence lives in filament-semantic-value
+   `SuppliedRun::admit`, shared with the std reference, so the FR-402
+   differential cannot catch it; the gap is routed to that owner.
 5. **Manifest.** `filament-checked` is a normal dependency with default
    features off and no `construct` feature; `construct` and `test-support` are
    enabled by a dev-dependency only.

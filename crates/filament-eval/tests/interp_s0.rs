@@ -94,8 +94,40 @@ impl filament_eval::BodyFactory for NoBody {
 }
 
 #[test]
+#[trace("FR-016-AC-2")]
 fn admission_refusals_before_any_charge() {
-    let package = Package::new(vec![count_function(key(1), 1_000_000), function_ranged()]);
+    let object = dangling_object_type();
+    let mut holder = Body::new();
+    holder.int(1);
+    let holder = term::function(
+        key(4),
+        "holder",
+        vec![ValueType::Reference(object.clone())],
+        ValueType::Integer,
+        holder.finish(),
+    );
+    let package = Package::with_types(
+        vec![count_function(key(1), 1_000_000), function_ranged(), holder],
+        dangling_types(&object),
+    );
+    // A reference the closure does not hold is dangling.
+    let (result, meter) = call(&package, &key(4), vec![dangling_reference(&object)], 10_000);
+    assert_eq!(
+        result.map(|_| ()).unwrap_err(),
+        CallFailure::Input(InputRefusal::DanglingReference { parameter: 0 })
+    );
+    assert!(points(&meter).is_empty());
+    assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
+    // One argument too few.
+    let (result, meter) = call(&package, &key(2), Vec::new(), 10_000);
+    assert_eq!(
+        result.map(|_| ()).unwrap_err(),
+        CallFailure::Input(InputRefusal::Arity {
+            declared: 1,
+            supplied: 0
+        })
+    );
+    assert!(points(&meter).is_empty());
     // Unknown callable.
     let (result, meter) = call(&package, &key(99), vec![int(1)], 10_000);
     assert!(matches!(
@@ -145,6 +177,7 @@ fn function_ranged() -> filament_checked::model::function::CheckedFunction {
 }
 
 #[test]
+#[trace("FR-016-AC-4")]
 fn population_parameter_runs() {
     use filament_eval::interp::env::{
         ClosureEnvironment, PopulationBindingRead, QueryAnswer, ValueEnvironment,
@@ -463,6 +496,7 @@ fn unresolvable_callee_is_a_typed_refusal_before_any_charge() {
 
 /// A program with no object node performs no environment read after admission.
 #[test]
+#[trace("FR-016-AC-5")]
 fn counting_environment_sees_no_reads_for_a_program_with_no_object_node() {
     use filament_eval::interp::env::{
         ClosureEnvironment, ObservedRead, PopulationBindingRead, QueryAnswer, ValueEnvironment,
@@ -573,4 +607,66 @@ fn counting_environment_sees_no_reads_for_a_program_with_no_object_node() {
     // Admission checks the one Int argument for references once; the nodes of
     // `count` (locals, literals, arithmetic, equality, calls) read nothing.
     assert_eq!(*environment.reads.borrow(), vec!["references_unresolved"]);
+    // A program with an object parameter reads, in program order, the unresolved
+    // flag and then the closure for its reference argument.
+    let object = dangling_object_type();
+    let mut holder = Body::new();
+    holder.int(1);
+    let holder = term::function(
+        key(4),
+        "holder",
+        vec![ValueType::Reference(object.clone())],
+        ValueType::Integer,
+        holder.finish(),
+    );
+    let package = Package::with_types(vec![holder], dangling_types(&object));
+    let mut registry = package.registry_for::<Counting>();
+    let environment = Counting {
+        inner: term::environment(),
+        reads: RefCell::new(Vec::new()),
+    };
+    let mut meter = term::meter(10_000);
+    let refused = registry.begin_call(
+        key(4),
+        vec![dangling_reference(&object)],
+        filament_eval::SessionLimits::default(),
+        &environment,
+        &mut meter,
+    );
+    assert!(refused.is_err());
+    assert_eq!(
+        *environment.reads.borrow(),
+        vec!["references_unresolved", "object_closure"]
+    );
+}
+
+fn dangling_object_type() -> filament_exact::EffectiveId {
+    filament_exact::EffectiveId::new(
+        None,
+        filament_exact::OriginalDeclarationKey::new("p", "Thing"),
+    )
+}
+
+fn dangling_types(
+    object: &filament_exact::EffectiveId,
+) -> filament_semantic_value::declaration::TypeEnvironment {
+    filament_semantic_value::declaration::TypeEnvironment::new(
+        [],
+        [
+            filament_semantic_value::declaration::ObjectTypeDeclaration::new(
+                object.clone(),
+                "Thing",
+                Vec::new(),
+            ),
+        ],
+    )
+    .expect("the object type admits")
+}
+
+fn dangling_reference(object: &filament_exact::EffectiveId) -> filament_exact::Value {
+    filament_exact::Value::Reference(filament_exact::ObjectReference::new(
+        filament_exact::UniverseId::new(key(60)),
+        object.clone(),
+        filament_exact::ObjectId::new("absent").expect("a non-empty identity"),
+    ))
 }

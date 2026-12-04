@@ -1,11 +1,31 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Structured nodes (S2b): `Let`, field and tuple reads, `Case`, unions and `Seq`.
+//! Structured nodes (S2b): `Let`, `Field`, `Tuple`, `TupleProject`, `Index`,
+//! `Value`, `Present`, `Case` and `UnionValue`.
+//!
+//! Charges follow `filament.value.accounting/v1`: a tuple or union
+//! construction charges `composite.result-retain` after its last argument, an
+//! index read charges `collection.element` then `collection.result-retain`,
+//! and `Let`, field and position reads, `Present`, `Value` and `Case`
+//! selection charge nothing. A `Case` evaluates only the selected arm.
+//!
+//! `Seq` and `ReferenceLiteral` are not handled here; the coverage scan
+//! reports them as typed `Unsupported` until the questions on IR-590 are
+//! answered (the charge order of a `seq` element, and the universe of a
+//! reference literal).
 
-use filament_checked::node::CheckedNode;
+use alloc::boxed::Box;
+use alloc::vec::Vec;
+
+use filament_checked::node::{CheckedNode, IndexedKind};
 use filament_checked::NodeKind;
+use filament_exact::{
+    compare_keys, Charge, ChargePoint, FieldValue, LimitKind, Meter, OptionValue, Outcome,
+    Undefined, Value,
+};
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::declaration::CompositeShape;
 
-use super::machine::{fault, Flow, Machine};
+use super::machine::{fault, stop, Flow, Machine};
 
 /// Whether this family evaluates `kind`.
 pub(crate) fn handles(kind: &NodeKind) -> bool {
@@ -17,10 +37,9 @@ pub(crate) fn handles(kind: &NodeKind) -> bool {
         | NodeKind::Index { .. }
         | NodeKind::Value(_)
         | NodeKind::Present(_)
-        | NodeKind::ReferenceLiteral { .. }
         | NodeKind::Case { .. }
-        | NodeKind::UnionValue { .. }
-        | NodeKind::Seq { .. } => false,
+        | NodeKind::UnionValue { .. } => true,
+        NodeKind::ReferenceLiteral { .. } | NodeKind::Seq { .. } => false,
         _ => false,
     }
 }
@@ -45,17 +64,264 @@ pub(crate) fn form_name(kind: &NodeKind) -> &'static str {
 
 /// Run one step of `node` at `phase`.
 ///
-/// Phase 0 enters the node; a family defines every later phase for its own
-/// nodes. The coverage scan refuses a kind that [`handles`] does not accept
-/// before any charge, so this is unreachable for such a kind.
-///
 /// # Errors
 ///
 /// A broken invariant.
 pub(crate) fn step(
-    _machine: &mut Machine<'_>,
-    _node: CheckedNode<'_>,
-    _phase: u32,
+    machine: &mut Machine<'_>,
+    node: CheckedNode<'_>,
+    phase: u32,
 ) -> Result<Flow, InternalFault> {
-    Err(fault("unreachable-family"))
+    match node.kind() {
+        NodeKind::Let {
+            slot, value, body, ..
+        } => match phase {
+            0 => {
+                machine.schedule_operands(node.id(), 1, &[node.at(*value)]);
+                Ok(Flow::Continue)
+            }
+            _ => {
+                let bound = machine.pop()?;
+                machine.bind_slot(*slot, Some(bound))?;
+                machine.schedule(*body, 0);
+                Ok(Flow::Continue)
+            }
+        },
+        NodeKind::Case {
+            scrutinee,
+            declaration,
+            arms,
+        } => match phase {
+            0 => {
+                machine.schedule_operands(node.id(), 1, &[node.at(*scrutinee)]);
+                Ok(Flow::Continue)
+            }
+            _ => {
+                let Value::Union(union) = machine.pop()? else {
+                    return Err(fault("case-scrutinee-not-union"));
+                };
+                let members = union_members(machine, declaration)?;
+                let arm = arms
+                    .iter()
+                    .find(|arm| {
+                        members
+                            .get(arm.member)
+                            .and_then(|member| member.member())
+                            .is_some_and(|binding| binding.variant() == union.variant())
+                    })
+                    .ok_or_else(|| fault("case-arm-matches-no-member"))?;
+                if arm.binders.len() != union.payload().len() {
+                    return Err(fault("case-binders-differ-from-payload"));
+                }
+                for (slot, payload) in arm.binders.iter().zip(union.payload()) {
+                    machine.bind_slot(*slot, Some(payload.clone()))?;
+                }
+                machine.schedule(arm.body, 0);
+                Ok(Flow::Continue)
+            }
+        },
+        _ if phase == 0 => {
+            let operands = node.children();
+            machine.schedule_operands(node.id(), 1, &operands);
+            Ok(Flow::Continue)
+        }
+        NodeKind::Field {
+            field, optional, ..
+        } => {
+            let operand = machine.pop()?;
+            let Value::Composite(composite) = operand else {
+                return Err(fault("field-operand-not-record"));
+            };
+            let types = machine.unit.scope.types();
+            let declared = match types.composite(field.declaration()) {
+                Some(declaration) => match declaration.shape() {
+                    CompositeShape::Record(fields) => fields,
+                    CompositeShape::Tuple(_) | CompositeShape::Union(_) => {
+                        return Err(fault("field-declaration-not-a-record"));
+                    }
+                },
+                None => return Err(fault("field-declaration-unknown")),
+            };
+            let position = declared
+                .iter()
+                .position(|declared| declared.name() == field.name())
+                .ok_or_else(|| fault("field-not-declared"))?;
+            let slot = composite
+                .slots()
+                .get(position)
+                .ok_or_else(|| fault("field-slot-outside-record"))?;
+            if *optional {
+                // An optional field reads as an option: present for a present
+                // slot, none for an absent or null one.
+                let payload_type = declared[position].value_type().clone();
+                let option = match slot {
+                    FieldValue::Present(value) => OptionValue::present(payload_type, value.clone())
+                        .map_err(|_| fault("optional-field-not-admitted"))?,
+                    FieldValue::Absent | FieldValue::Null => OptionValue::none(payload_type),
+                };
+                machine.push(option);
+            } else {
+                match slot {
+                    FieldValue::Present(value) => machine.push(value.clone()),
+                    FieldValue::Absent | FieldValue::Null => {
+                        return Err(fault("required-field-has-no-value"));
+                    }
+                }
+            }
+            Ok(Flow::Continue)
+        }
+        NodeKind::TupleProject { position, .. } => {
+            let Value::Composite(tuple) = machine.pop()? else {
+                return Err(fault("tuple-project-operand-not-tuple"));
+            };
+            match tuple.slots().get(*position) {
+                Some(FieldValue::Present(value)) => {
+                    machine.push(value.clone());
+                    Ok(Flow::Continue)
+                }
+                Some(FieldValue::Absent | FieldValue::Null) | None => {
+                    Err(fault("tuple-position-has-no-value"))
+                }
+            }
+        }
+        NodeKind::Tuple {
+            declaration,
+            arguments,
+        } => {
+            let mut values = machine.pop_many(arguments.len())?.into_iter();
+            let positions = arguments
+                .iter()
+                .map(|_| {
+                    let value = values.next();
+                    let deferred: filament_exact::Deferred<'_> =
+                        Box::new(move |_: &mut Meter| match value {
+                            Some(value) => Outcome::Completed(value),
+                            None => Outcome::Completed(Value::UnavailableSequenceOccurrence),
+                        });
+                    deferred
+                })
+                .collect::<Vec<_>>();
+            match machine.unit.scope.types().evaluate_tuple(
+                declaration.clone(),
+                positions,
+                machine.meter,
+            ) {
+                Ok(outcome) => Ok(machine.finish(node, outcome)),
+                Err(_) => Err(fault("tuple-construction-refused")),
+            }
+        }
+        NodeKind::UnionValue {
+            declaration,
+            member,
+            arguments,
+        } => {
+            let mut values = machine.pop_many(arguments.len())?.into_iter();
+            let members = union_members(machine, declaration)?;
+            let variant = members
+                .get(*member)
+                .and_then(|member| member.member())
+                .map(|binding| binding.variant().clone())
+                .ok_or_else(|| fault("union-member-unsealed"))?;
+            let payload = arguments
+                .iter()
+                .map(|_| {
+                    let value = values.next();
+                    let deferred: filament_exact::Deferred<'_> =
+                        Box::new(move |_: &mut Meter| match value {
+                            Some(value) => Outcome::Completed(value),
+                            None => Outcome::Completed(Value::UnavailableSequenceOccurrence),
+                        });
+                    deferred
+                })
+                .collect::<Vec<_>>();
+            match machine.unit.scope.types().evaluate_union(
+                declaration.clone(),
+                variant,
+                payload,
+                machine.meter,
+            ) {
+                Ok(outcome) => Ok(machine.finish(node, outcome)),
+                Err(_) => Err(fault("union-construction-refused")),
+            }
+        }
+        NodeKind::Present(_) => {
+            let Value::Option(option) = machine.pop()? else {
+                return Err(fault("present-operand-not-option"));
+            };
+            machine.push(Value::Boolean(option.payload().is_some()));
+            Ok(Flow::Continue)
+        }
+        NodeKind::Value(_) => {
+            let Value::Option(option) = machine.pop()? else {
+                return Err(fault("value-operand-not-option"));
+            };
+            match option.payload() {
+                Some(payload) => {
+                    machine.push(payload.clone());
+                    Ok(Flow::Continue)
+                }
+                None => Ok(stop(node, Outcome::Undefined(Undefined::NoneValue))),
+            }
+        }
+        NodeKind::Index { kind, .. } => {
+            let operands = machine.pop_many(2)?;
+            let element = match (kind, &operands[0], &operands[1]) {
+                (IndexedKind::Sequence | IndexedKind::OrderedSet, Value::Collection(c), index) => {
+                    let Value::Integer(index) = index else {
+                        return Err(fault("index-operand-not-integer"));
+                    };
+                    index
+                        .to_u64()
+                        .and_then(|position| usize::try_from(position).ok())
+                        .and_then(|position| c.elements().get(position))
+                }
+                (IndexedKind::Map, Value::Map(map), key) => map
+                    .entries()
+                    .iter()
+                    .find(|(candidate, _)| {
+                        compare_keys(candidate, key) == Some(core::cmp::Ordering::Equal)
+                    })
+                    .map(|(_, value)| value),
+                _ => return Err(fault("index-operands-do-not-match-kind")),
+            };
+            // An unmet index obligation is undefined, located at the index,
+            // before the `collection.element` charge.
+            let Some(element) = element else {
+                return Ok(stop(node, Outcome::Undefined(Undefined::NoElement)));
+            };
+            if let Err(denied) = machine
+                .meter
+                .charge(Charge::new(ChargePoint::CollectionElement))
+            {
+                return Ok(stop(node, Outcome::Incomplete(denied)));
+            }
+            let occ = element.occ();
+            let retain = Charge::new(ChargePoint::CollectionResultRetain)
+                .exact_size(LimitKind::ValueOccurrences, occ.clone())
+                .exact_results(occ);
+            if let Err(denied) = machine.meter.charge(retain) {
+                return Ok(stop(node, Outcome::Incomplete(denied)));
+            }
+            machine.push(element.clone());
+            Ok(Flow::Continue)
+        }
+        _ => Err(fault("unreachable-family")),
+    }
+}
+
+/// The resolved members of the union `declaration`, in declaration order.
+fn union_members<'m>(
+    machine: &Machine<'m>,
+    declaration: &filament_exact::NodeKey,
+) -> Result<&'m [filament_semantic_value::declaration::UnionMemberDeclaration], InternalFault> {
+    let types = machine.unit.scope.types();
+    match types.composite(declaration.clone()) {
+        Some(declared) => match declared.shape() {
+            CompositeShape::Union(members) => Ok(members),
+            CompositeShape::Record(_) | CompositeShape::Tuple(_) => {
+                Err(fault("union-declaration-not-a-union"))
+            }
+        },
+        None => Err(fault("union-declaration-unknown")),
+    }
 }

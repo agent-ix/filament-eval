@@ -7,6 +7,12 @@
 //! clause context, the clause-only nodes and `Registry::begin_clause` are
 //! filled in by the clause slice (S7).
 
+mod causes;
+
+pub use causes::{
+    HistoryUnresolved, NamedPopulationIncomplete, ProtocolClauseSnapshot, ProtocolClauseUnsupported,
+};
+
 use filament_checked::node::{CheckedNode, NodeId};
 use filament_checked::{CheckedBody, NodeKind};
 use filament_exact::{Meter, Value};

@@ -51,8 +51,6 @@ fn count_100000_on_512kib_w_wminus1_w() {
 /// `pair(first, second)` is applied to `(7 div 2, -3)`: the first argument's
 /// charges (`integer-division.*`) precede the second's (`integer-arithmetic.*`),
 /// and both precede the `function.call` of `pair` itself.
-#[test]
-#[trace("FR-015-AC-3")]
 fn two_argument_call_order() {
     let mut pair = Body::new();
     let a = pair.local(0, ValueType::Integer);
@@ -114,7 +112,6 @@ fn two_argument_call_order() {
     assert_eq!(points.iter().filter(|point| **point == FC).count(), 2);
 }
 
-#[test]
 fn short_circuit_skips_right_operand_charges() {
     // `false and (count(2) = 0)`: only the Boolean retention of the decided
     // result is charged, none of the right operand's calls.
@@ -178,8 +175,6 @@ fn short_circuit_skips_right_operand_charges() {
 
 /// A chain `top() -> mid() -> leaf() = 1` holds three frames of one
 /// occurrence each (no arguments) at its deepest, so its peak is 3.
-#[test]
-#[trace("FR-015-AC-4")]
 fn nested_call_peak_live_occurrences() {
     let chain = |name: &str, identity, callee: Option<usize>| {
         let mut body = Body::new();
@@ -212,7 +207,6 @@ fn nested_call_peak_live_occurrences() {
 
 /// `top -> mid -> leaf`, where `leaf` is `1 div 0`: the undefined result is
 /// located at the division node in `leaf`'s body, with two callers above it.
-#[test]
 fn child_stop_location_and_frame_depth() {
     let mut leaf = Body::new();
     let one = leaf.int(1);
@@ -261,4 +255,26 @@ fn child_stop_location_and_frame_depth() {
         ))
     );
     assert_eq!(evaluation.frame_depth, 2);
+}
+
+#[test]
+#[trace("FR-015-AC-3")]
+fn charges_per_application_order_and_short_circuit() {
+    // Four `function.call` charges for `count(3)`.
+    let package = Package::new(vec![count_function(key(1), 1_000_000)]);
+    let (result, meter) = call(&package, &key(1), vec![int(3)], 10_000);
+    assert_eq!(completed_int(&result.expect("runs")), Some(term::big(3)));
+    assert_eq!(
+        points(&meter).iter().filter(|point| **point == FC).count(),
+        4
+    );
+    two_argument_call_order();
+    short_circuit_skips_right_operand_charges();
+}
+
+#[test]
+#[trace("FR-015-AC-4")]
+fn live_occurrences_and_stop_location() {
+    nested_call_peak_live_occurrences();
+    child_stop_location_and_frame_depth();
 }

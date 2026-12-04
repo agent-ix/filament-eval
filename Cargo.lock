@@ -71,13 +71,35 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
+name = "filament-canonical"
+version = "0.3.3"
+source = "git+https://github.com/agent-ix/quire-canonical?rev=6f636b267b6795ca5fa0a035f68b0cd95d30e029#6f636b267b6795ca5fa0a035f68b0cd95d30e029"
+dependencies = [
+ "filament-canonical-derive",
+ "ryu-js",
+ "serde",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
+name = "filament-canonical-derive"
+version = "0.3.0"
+source = "git+https://github.com/agent-ix/quire-canonical?rev=6f636b267b6795ca5fa0a035f68b0cd95d30e029#6f636b267b6795ca5fa0a035f68b0cd95d30e029"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
+]
+
+[[package]]
 name = "filament-checked"
 version = "0.1.6"
 dependencies = [
+ "filament-canonical",
  "filament-exact",
  "filament-semantic-value",
  "ix-trace-rs",
- "quire-canonical",
  "serde",
  "thiserror",
 ]

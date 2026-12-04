@@ -16,7 +16,7 @@ use filament_eval::{
     CallFailure, Evaluation, FamilyOutcome, FamilyResult, Registry, SessionLimits,
 };
 use filament_exact::{Meter, NodeKey, Value, ValueType};
-use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
+use filament_semantic_value::catalog::CatalogCode;
 
 use super::term::{environment, function, key, meter, Body, Package};
 

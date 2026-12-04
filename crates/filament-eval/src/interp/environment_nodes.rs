@@ -25,12 +25,14 @@ use crate::result::{FamilyOutcome, FamilyResult};
 
 use super::machine::{fault, Flow, Machine, Stop};
 
-/// Whether this family evaluates `kind`.
+/// Whether this family evaluates `kind`. Every kind is named, so a new
+/// checked node kind does not compile until it is placed here.
 pub(crate) fn handles(kind: &NodeKind) -> bool {
     match kind {
         NodeKind::ImportedCall { .. }
         | NodeKind::ProtocolReference { .. }
         | NodeKind::StepRead { .. } => true,
+        // Typed `Unsupported` until the questions on IR-590 are answered.
         NodeKind::Attribute { .. }
         | NodeKind::Navigate { .. }
         | NodeKind::PlaceReference { .. }
@@ -41,7 +43,69 @@ pub(crate) fn handles(kind: &NodeKind) -> bool {
         | NodeKind::Reaches { .. }
         | NodeKind::ReachesEnd { .. }
         | NodeKind::Dispatch { .. } => false,
-        _ => false,
+        // Other families.
+        NodeKind::Literal(_)
+        | NodeKind::ReferenceLiteral { .. }
+        | NodeKind::Coerce(..)
+        | NodeKind::Local(_)
+        | NodeKind::Let { .. }
+        | NodeKind::If { .. }
+        | NodeKind::Arithmetic(..)
+        | NodeKind::IntegerDivision { .. }
+        | NodeKind::Negate(_)
+        | NodeKind::Divide { .. }
+        | NodeKind::Rational { .. }
+        | NodeKind::RationalNegate(..)
+        | NodeKind::Decimal { .. }
+        | NodeKind::DecimalNegate(..)
+        | NodeKind::Ieee(..)
+        | NodeKind::IeeeSquareRoot(..)
+        | NodeKind::IeeeFloat32Fma(..)
+        | NodeKind::IeeeFloat64Fma(..)
+        | NodeKind::Quantity(..)
+        | NodeKind::QuantityScale { .. }
+        | NodeKind::QuantityScaleDiv { .. }
+        | NodeKind::QuantityNegate(_)
+        | NodeKind::QuantityPower(..)
+        | NodeKind::ConvertDecimal(..)
+        | NodeKind::Order(..)
+        | NodeKind::Equality(..)
+        | NodeKind::IeeeNumericEquality(..)
+        | NodeKind::IeeeTotalOrder(..)
+        | NodeKind::IeeeBitIdentical(..)
+        | NodeKind::Connective(..)
+        | NodeKind::Not(_)
+        | NodeKind::Field { .. }
+        | NodeKind::TupleProject { .. }
+        | NodeKind::Index { .. }
+        | NodeKind::Present(_)
+        | NodeKind::Value(_)
+        | NodeKind::OptionSome(_)
+        | NodeKind::Call { .. }
+        | NodeKind::Tuple { .. }
+        | NodeKind::Record { .. }
+        | NodeKind::ConvertScalar(..)
+        | NodeKind::ConvertText(..)
+        | NodeKind::IeeeToRational(..)
+        | NodeKind::Case { .. }
+        | NodeKind::UnionValue { .. }
+        | NodeKind::Seq { .. }
+        | NodeKind::Pre(_)
+        | NodeKind::PopulationObjects { .. }
+        | NodeKind::NamedPopulation { .. }
+        | NodeKind::History { .. }
+        | NodeKind::Collection { .. }
+        | NodeKind::Map { .. }
+        | NodeKind::ConvertCollection { .. }
+        | NodeKind::Query { .. }
+        | NodeKind::Flatten(_)
+        | NodeKind::Fold { .. }
+        | NodeKind::Size(_)
+        | NodeKind::Contains(..)
+        | NodeKind::BytesLength(_)
+        | NodeKind::BytesConcat(..)
+        | NodeKind::DropFirst(_)
+        | NodeKind::RemoveOne(..) => false,
     }
 }
 
@@ -61,7 +125,69 @@ pub(crate) fn form_name(kind: &NodeKind) -> &'static str {
         NodeKind::Dispatch { .. } => "dispatch",
         NodeKind::ImportedCall { .. } => "call",
         NodeKind::ProtocolReference { .. } => "protocol_reference",
-        _ => "environment",
+        // Other families never reach this family's form name.
+        NodeKind::Literal(_)
+        | NodeKind::ReferenceLiteral { .. }
+        | NodeKind::Coerce(..)
+        | NodeKind::Local(_)
+        | NodeKind::Let { .. }
+        | NodeKind::If { .. }
+        | NodeKind::Arithmetic(..)
+        | NodeKind::IntegerDivision { .. }
+        | NodeKind::Negate(_)
+        | NodeKind::Divide { .. }
+        | NodeKind::Rational { .. }
+        | NodeKind::RationalNegate(..)
+        | NodeKind::Decimal { .. }
+        | NodeKind::DecimalNegate(..)
+        | NodeKind::Ieee(..)
+        | NodeKind::IeeeSquareRoot(..)
+        | NodeKind::IeeeFloat32Fma(..)
+        | NodeKind::IeeeFloat64Fma(..)
+        | NodeKind::Quantity(..)
+        | NodeKind::QuantityScale { .. }
+        | NodeKind::QuantityScaleDiv { .. }
+        | NodeKind::QuantityNegate(_)
+        | NodeKind::QuantityPower(..)
+        | NodeKind::ConvertDecimal(..)
+        | NodeKind::Order(..)
+        | NodeKind::Equality(..)
+        | NodeKind::IeeeNumericEquality(..)
+        | NodeKind::IeeeTotalOrder(..)
+        | NodeKind::IeeeBitIdentical(..)
+        | NodeKind::Connective(..)
+        | NodeKind::Not(_)
+        | NodeKind::Field { .. }
+        | NodeKind::TupleProject { .. }
+        | NodeKind::Index { .. }
+        | NodeKind::Present(_)
+        | NodeKind::Value(_)
+        | NodeKind::OptionSome(_)
+        | NodeKind::Call { .. }
+        | NodeKind::Tuple { .. }
+        | NodeKind::Record { .. }
+        | NodeKind::ConvertScalar(..)
+        | NodeKind::ConvertText(..)
+        | NodeKind::IeeeToRational(..)
+        | NodeKind::Case { .. }
+        | NodeKind::UnionValue { .. }
+        | NodeKind::Seq { .. }
+        | NodeKind::Pre(_)
+        | NodeKind::PopulationObjects { .. }
+        | NodeKind::NamedPopulation { .. }
+        | NodeKind::History { .. }
+        | NodeKind::Collection { .. }
+        | NodeKind::Map { .. }
+        | NodeKind::ConvertCollection { .. }
+        | NodeKind::Query { .. }
+        | NodeKind::Flatten(_)
+        | NodeKind::Fold { .. }
+        | NodeKind::Size(_)
+        | NodeKind::Contains(..)
+        | NodeKind::BytesLength(_)
+        | NodeKind::BytesConcat(..)
+        | NodeKind::DropFirst(_)
+        | NodeKind::RemoveOne(..) => "environment",
     }
 }
 

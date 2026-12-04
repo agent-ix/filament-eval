@@ -166,9 +166,12 @@ fn relationship() -> DeclarationKey {
     }
 }
 
+/// One body builder per unsupported form.
+type Case = (&'static str, Box<dyn Fn(&mut Body)>);
+
 #[test]
 fn reads_without_an_answered_contract_stay_typed_unsupported_with_no_charge() {
-    let cases: Vec<(&str, Box<dyn Fn(&mut Body)>)> = vec![
+    let cases: Vec<Case> = vec![
         (
             "all_instances",
             Box::new(|body: &mut Body| {

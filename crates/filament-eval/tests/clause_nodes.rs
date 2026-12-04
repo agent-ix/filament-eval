@@ -415,7 +415,7 @@ fn history_reads_follow_the_read_map_and_report_once_in_evaluation_order() {
         },
         ValueType::Integer,
     );
-    let sum = body.arithmetic(Arithmetic::Add, first, second);
+    body.arithmetic(Arithmetic::Add, first, second);
     let expression = expression(Vec::new(), body.finish());
     let read_map: ReadMap = [
         (location(first.index()), Observation::Pre),

@@ -104,7 +104,6 @@ impl ClauseState {
     pub(crate) fn environment(&self) -> Option<Arc<dyn ClauseEnvironment>> {
         self.environment.clone()
     }
-
 }
 
 /// The body a clause frame evaluates.

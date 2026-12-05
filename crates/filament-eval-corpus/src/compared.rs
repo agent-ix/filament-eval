@@ -8,6 +8,7 @@ use filament_eval::{CallFailure, Evaluation, FamilyOutcome, FamilyResult};
 use filament_exact::{LimitKind, Meter, Outcome, Undefined, Value as Kernel};
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner, OperationClauseKind};
 use filament_semantic_value::loss::{LocatedLoss, ValueLoss};
+use ix_trace_rs::implements;
 use serde_json::{Map, Value};
 
 use crate::encode::{dec, is_canonical_u64, jcs, token};
@@ -543,6 +544,7 @@ fn consumed_ok(value: Option<&Value>) -> bool {
             .all(|kind| is_unsigned(map.get(kind.as_str())))
 }
 
+#[implements("FR-018-AC-4", "FR-018-AC-6")]
 fn charges_ok(value: Option<&Value>) -> bool {
     match value {
         Some(Value::Null) => true,
@@ -554,8 +556,7 @@ fn charges_ok(value: Option<&Value>) -> bool {
                 && is_text(map.get("point"))
                 && matches!(map.get("sizes"), Some(Value::Object(sizes))
                 if sizes.iter().all(|(name, amount)| {
-                    LimitKind::from_code(name).is_some_and(|kind| kind != LimitKind::WorkUnits
-                        && kind != LimitKind::ResultUnits)
+                    LimitKind::from_code(name).is_some_and(|kind| !kind.is_cumulative())
                         && is_unsigned(Some(amount))
                 }))
         }),

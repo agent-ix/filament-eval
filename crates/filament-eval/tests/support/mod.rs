@@ -188,6 +188,7 @@ pub fn meter(work_units: u64) -> Meter {
         value_occurrences: limit,
         work_units,
         result_units: limit,
+        projection_bytes: 0,
     })
 }
 

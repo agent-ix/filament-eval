@@ -49,6 +49,7 @@ pub fn limits(work_units: u64) -> ScalarLimits {
         value_occurrences: limit,
         work_units,
         result_units: limit,
+        projection_bytes: 0,
     }
 }
 

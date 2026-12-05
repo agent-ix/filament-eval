@@ -26,6 +26,7 @@ fn limits(work_units: u64) -> ScalarLimits {
         value_occurrences: 64,
         work_units,
         result_units: 64,
+        projection_bytes: 0,
     }
 }
 
@@ -63,8 +64,36 @@ fn consumed(work: &str) -> Json {
         "integer_bits": "0", "decimal_digits": "0", "scale_expansion": "0",
         "text_input_bytes": "0", "text_scalars": "0", "normalized_scalars": "0",
         "unit_edges": "0", "value_occurrences": "5", "work_units": work,
-        "result_units": "0",
+        "result_units": "0", "projection_bytes": "0",
     })
+}
+
+#[trace("FR-018-AC-4", "FR-018-AC-6")]
+#[test]
+fn compared_record_preserves_projection_bytes_only_as_a_cumulative_counter() {
+    let mut scalar = limits(10);
+    scalar.projection_bytes = 2;
+    let mut meter = Meter::new(scalar);
+    meter
+        .charge(Charge::new(ChargePoint::FunctionCall).projection_bytes(2))
+        .expect("the selected projection-byte allowance admits the charge");
+    let record = build(
+        Ok(evaluation(Outcome::Completed(Value::Boolean(true)))),
+        &meter,
+    );
+    assert_eq!(record["consumed"]["projection_bytes"], "2");
+    assert!(ComparedRecord::from_value(record.clone()).is_some());
+
+    let mut missing_counter = record.clone();
+    missing_counter["consumed"]
+        .as_object_mut()
+        .expect("the compared record has a consumed object")
+        .remove("projection_bytes");
+    assert!(ComparedRecord::from_value(missing_counter).is_none());
+
+    let mut cumulative_size = record;
+    cumulative_size["charges"][0]["sizes"]["projection_bytes"] = json!("2");
+    assert!(ComparedRecord::from_value(cumulative_size).is_none());
 }
 
 #[trace("TC-008", "FR-018-AC-4")]

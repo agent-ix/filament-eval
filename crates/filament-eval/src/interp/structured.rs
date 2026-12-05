@@ -16,6 +16,7 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
+use filament_canonical::{Node, NodeRef};
 use filament_checked::node::{CheckedNode, IndexedKind, StepIdentityMember};
 use filament_checked::NodeKind;
 use filament_exact::{
@@ -23,8 +24,8 @@ use filament_exact::{
     PathSegment, Undefined, Value,
 };
 use filament_semantic_value::catalog::InternalFault;
-use ix_trace_rs::implements;
 use filament_semantic_value::declaration::CompositeShape;
+use ix_trace_rs::implements;
 
 use super::dispatch::{control_kinds, integer_kinds, record_kinds};
 use super::machine::{fault, stop, Flow, Machine, Stop};
@@ -111,9 +112,65 @@ fn identity_bytes<'v>(value: &'v Value, wire: &str) -> Option<&'v [u8]> {
     }
 }
 
-/// The canonical byte ceiling a decoded delivery identity may be re-encoded
-/// under; a delivery identity is a few hundred bytes.
-const IDENTITY_LIMIT: u64 = 1 << 16;
+fn identity_text<'d>(value: NodeRef<'d>, name: &str) -> Option<&'d str> {
+    match value.get(name)?.node() {
+        Node::String(text) => Some(text),
+        _ => None,
+    }
+}
+
+fn identity_fields(value: NodeRef<'_>, names: &[&str]) -> bool {
+    let Node::Object(members) = value.node() else {
+        return false;
+    };
+    members.len() == names.len() && members.into_iter().all(|(name, _)| names.contains(&name))
+}
+
+fn identity_ordinal(value: NodeRef<'_>, name: &str) -> Option<u64> {
+    let digits = identity_text(value, name)?;
+    if digits.is_empty()
+        || (digits.len() > 1 && digits.starts_with('0'))
+        || !digits.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+/// The canonical shape emitted by FSL's `MessageOccurrence::enc`,
+/// `ThreadPath::enc` and `PathStep::enc`, including every identity component.
+fn message_identity(value: NodeRef<'_>) -> Option<()> {
+    if !identity_fields(value, &["type", "instance", "node", "path", "ordinal"])
+        || identity_text(value, "type")? != "message-occurrence"
+    {
+        return None;
+    }
+    let instance = identity_ordinal(value, "instance")?;
+    identity_text(value, "node")?;
+    identity_ordinal(value, "ordinal")?;
+    let path = value.get("path")?;
+    if !identity_fields(path, &["type", "instance", "steps"])
+        || identity_text(path, "type")? != "thread-path"
+        || identity_ordinal(path, "instance")? != instance
+    {
+        return None;
+    }
+    let Node::Array(steps) = path.get("steps")?.node() else {
+        return None;
+    };
+    for step in steps {
+        if identity_fields(step, &["node", "branch", "ordinal"]) {
+            identity_text(step, "node")?;
+            identity_text(step, "branch")?;
+        } else if identity_fields(step, &["template", "ordinal"]) {
+            identity_text(step, "template")?;
+        } else {
+            return None;
+        }
+        identity_ordinal(step, "ordinal")?;
+    }
+    Some(())
+}
 
 /// Decode a delivery identity (FSpec FR-828 "Identities and types"): the
 /// canonical object `{"type":"delivery-identity","message":<message>,
@@ -126,41 +183,36 @@ pub fn project_step_identity(
     member: StepIdentityMember,
     result_type: &filament_exact::ValueType,
 ) -> Result<Value, StepIdentityProjectRefused> {
-    use filament_canonical::{read, Limits, Node};
+    use filament_canonical::{read, Limits};
     let refuse = |reason| StepIdentityProjectRefused { reason };
     let bytes = identity_bytes(operand, "delivery")
         .ok_or_else(|| refuse(StepIdentityProjectRefusal::NotDelivery))?;
     let malformed = || refuse(StepIdentityProjectRefusal::Malformed);
-    let document = read(bytes, IDENTITY_LIMIT).map_err(|_| malformed())?;
+    // The operand has already passed the caller's identity admission. A
+    // projection must not impose a second, smaller identity byte allowance.
+    let admitted_bytes = u64::try_from(bytes.len()).map_err(|_| malformed())?;
+    let document = read(bytes, admitted_bytes).map_err(|_| malformed())?;
     let root = document.root();
-    let text = |name: &str| match root.get(name)?.node() {
-        Node::String(text) => Some(text),
-        _ => None,
-    };
-    if text("type") != Some("delivery-identity") {
+    if !identity_fields(root, &["type", "message", "index"])
+        || identity_text(root, "type") != Some("delivery-identity")
+    {
         return Err(malformed());
     }
-    // Both members read a well-formed delivery: a bad index refuses a
-    // `message` projection too.
-    let digits = text("index").ok_or_else(malformed)?;
-    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+    let index = identity_ordinal(root, "index").ok_or_else(malformed)?;
+    let message = root.get("message").ok_or_else(malformed)?;
+    message_identity(message).ok_or_else(malformed)?;
+    let canonical =
+        filament_canonical::to_vec(&root, Limits::new(admitted_bytes)).map_err(|_| malformed())?;
+    if canonical != bytes {
         return Err(malformed());
     }
-    let index = digits.parse::<u64>().map_err(|_| malformed())?;
     match member {
         StepIdentityMember::Index => Ok(Value::Integer(filament_exact::Integer::from(index))),
         StepIdentityMember::Message => {
             let filament_exact::ValueType::Composite(key) = result_type else {
                 return Err(malformed());
             };
-            let message = root.get("message").ok_or_else(malformed)?;
-            if !matches!(
-                message.get("type").map(|t| t.node()),
-                Some(Node::String("message-occurrence"))
-            ) {
-                return Err(malformed());
-            }
-            let encoded = filament_canonical::to_vec(&message, Limits::new(IDENTITY_LIMIT))
+            let encoded = filament_canonical::to_vec(&message, Limits::new(admitted_bytes))
                 .map_err(|_| malformed())?;
             Ok(filament_exact::from_admitted_slots(
                 key.clone(),

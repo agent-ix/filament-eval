@@ -178,3 +178,109 @@ fn a_non_delivery_operand_is_refused_not_panicked() {
     let evaluation = project(integer, StepIdentityMember::Index, ValueType::Integer);
     assert_eq!(refused_reason(&evaluation), "not-delivery");
 }
+
+#[trace("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9")]
+#[test]
+fn an_admitted_delivery_larger_than_64k_projects_both_members() {
+    let node = "n".repeat(70_000);
+    let delivery = String::from_utf8(bytes_of(&Delivery(3, "7".into())))
+        .unwrap()
+        .replace("Main/Tx", &node)
+        .into_bytes();
+    assert!(delivery.len() > 1 << 16);
+    assert!(
+        u64::try_from(delivery.len()).unwrap()
+            <= filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes
+    );
+    let evaluation = project(
+        identity("delivery", delivery.clone()),
+        StepIdentityMember::Index,
+        ValueType::Integer,
+    );
+    assert_eq!(completed_int(&evaluation), Some(term::big(7)));
+    let expected = String::from_utf8(bytes_of(&Occurrence(3)))
+        .unwrap()
+        .replace("Main/Tx", &node)
+        .into_bytes();
+    let projected = filament_eval::project_step_identity(
+        &identity("delivery", delivery).0,
+        StepIdentityMember::Message,
+        &identity_type("message"),
+    )
+    .unwrap();
+    let Value::Composite(message) = projected else {
+        panic!("not a message identity");
+    };
+    let [FieldValue::Present(Value::Bytes(bytes))] = message.slots() else {
+        panic!("not a message identity's bytes slot");
+    };
+    assert_eq!(*bytes, expected);
+}
+
+#[trace("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9")]
+#[test]
+fn both_members_refuse_incomplete_or_malformed_identity_components() {
+    let valid = String::from_utf8(bytes_of(&Delivery(3, "7".into()))).unwrap();
+    let cases = [
+        r#"{"type":"delivery-identity","index":"7"}"#.to_owned(),
+        r#"{"type":"delivery-identity","message":{"type":"message-occurrence"},"index":"7"}"#
+            .to_owned(),
+        valid.replace(r#""instance":"0","#, ""),
+        valid.replace(r#""node":"Main/Tx","#, ""),
+        valid.replace(r#""ordinal":"3","#, ""),
+        valid.replace(
+            r#""path":{"instance":"0","steps":[],"type":"thread-path"},"#,
+            "",
+        ),
+        valid.replace(r#""node":"Main/Tx""#, r#""node":3"#),
+        valid.replace(r#""instance":"0""#, r#""instance":"-1""#),
+        valid.replace(r#""ordinal":"3""#, r#""ordinal":"03""#),
+        valid.replace(r#""index":"7""#, r#""index":"07""#),
+        valid.replace(r#""steps":[]"#, r#""steps":{}"#),
+        valid.replace(r#""steps":[]"#, r#""steps":[{}]"#),
+        valid.replace(r#""steps":[]"#, r#""steps":[{"node":"P","ordinal":"0"}]"#),
+        valid.replace(
+            r#""steps":[]"#,
+            r#""steps":[{"template":"T","ordinal":"x"}]"#,
+        ),
+        valid.replace(r#""steps":[]"#, r#""steps":[{"template":3,"ordinal":"0"}]"#),
+        valid.replace(r#""type":"thread-path""#, r#""type":"other""#),
+        valid.replace(
+            r#""type":"message-occurrence""#,
+            r#""extra":"x","type":"message-occurrence""#,
+        ),
+        valid.replace(r#""path":{"instance":"0""#, r#""path":{"instance":"1""#),
+    ];
+    for bytes in cases {
+        assert_ne!(bytes, valid, "mutant must alter a component");
+        for (member, result) in [
+            (StepIdentityMember::Index, ValueType::Integer),
+            (StepIdentityMember::Message, identity_type("message")),
+        ] {
+            let evaluation = project(
+                identity("delivery", bytes.as_bytes().to_vec()),
+                member,
+                result,
+            );
+            assert_eq!(refused_reason(&evaluation), "malformed", "{bytes}");
+        }
+    }
+}
+
+#[trace("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9")]
+#[test]
+fn a_delivery_with_branch_and_compensation_path_components_projects() {
+    let valid = String::from_utf8(bytes_of(&Delivery(0, "0".into()))).unwrap();
+    for steps in [
+        r#"[{"branch":"left","node":"Main/P","ordinal":"0"}]"#,
+        r#"[{"ordinal":"0","template":"Recover"}]"#,
+    ] {
+        let bytes = valid.replace(r#""steps":[]"#, &format!(r#""steps":{steps}"#));
+        let evaluation = project(
+            identity("delivery", bytes.into_bytes()),
+            StepIdentityMember::Index,
+            ValueType::Integer,
+        );
+        assert_eq!(completed_int(&evaluation), Some(term::big(0)));
+    }
+}

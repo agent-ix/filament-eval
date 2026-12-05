@@ -107,6 +107,7 @@ dependencies = [
 name = "filament-eval"
 version = "0.1.6"
 dependencies = [
+ "filament-canonical",
  "filament-checked",
  "filament-exact",
  "filament-semantic-value",

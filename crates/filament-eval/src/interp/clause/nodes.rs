@@ -87,6 +87,7 @@ macro_rules! outside_clause {
             | NodeKind::Reaches { .. }
             | NodeKind::ReachesEnd { .. }
             | NodeKind::StepRead { .. }
+            | NodeKind::StepIdentityProject { .. }
             | NodeKind::Dispatch { .. }
             | NodeKind::ImportedCall { .. }
             | NodeKind::ProtocolReference { .. }

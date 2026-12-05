@@ -40,8 +40,8 @@ pub mod bytes;
 mod cause;
 mod closure;
 pub mod collection;
-pub mod interp;
 mod integer;
+pub mod interp;
 mod live_context;
 mod prepare_limit;
 mod registry;
@@ -53,11 +53,12 @@ mod unsupported;
 pub use body::{Body, BodyFactory, BodyFailure, ChildRequest, Resume, Transition};
 pub use cause::{
     PreconditionFailure, ProtocolReferenceUnsupported, ReferenceUnresolved, StateModelUndefined,
-    StepReadNoProtocolPosition,
+    StepIdentityProjectRefusal, StepIdentityProjectRefused, StepReadNoProtocolPosition,
 };
 pub use closure::{CheckedClosure, RequestRefusal};
 pub use filament_semantic_value::admission::ObservationAdmission;
 pub use integer::modulo;
+pub use interp::structured::project_step_identity;
 pub use live_context::LiveContext;
 pub use prepare_limit::{PrepareLimitReached, PrepareSetting};
 pub use registry::{Admission, Registry};

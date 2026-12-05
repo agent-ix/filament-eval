@@ -42,6 +42,16 @@ pub enum StepIdentityField {
     Effect,
 }
 
+/// The member of a delivery identity a [`NodeKind::StepIdentityProject`]
+/// reads (FR-828, `filament.op.step_identity.project`).
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum StepIdentityMember {
+    /// The delivery index, an `Integer`.
+    Index,
+    /// The message the delivery is of, a message identity.
+    Message,
+}
+
 /// One typed step-identity read: what is read and the protocol node it reads.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct StepIdentityRead {
@@ -703,6 +713,15 @@ pub enum NodeKind<Child = NodeId, Literal = CheckedLiteral> {
         /// The protocol control node whose step is read.
         node: ProtocolNodeId,
     },
+    /// Project a member of a delivery identity (FR-828 `d.index`,
+    /// `d.message`): the operand is a delivery identity, `Index` yields an
+    /// `Integer` and `Message` the message identity.
+    StepIdentityProject {
+        /// The delivery identity operand.
+        operand: Child,
+        /// Which member is read.
+        member: StepIdentityMember,
+    },
     /// Select a union case arm.
     Case {
         /// The union value being selected.
@@ -1015,6 +1034,7 @@ fn try_for_each_node_child<E>(
         | NodeKind::Negate(operand)
         | NodeKind::QuantityNegate(operand)
         | NodeKind::Not(operand)
+        | NodeKind::StepIdentityProject { operand, .. }
         | NodeKind::Field { operand, .. }
         | NodeKind::Attribute {
             reference: operand, ..
@@ -1357,6 +1377,10 @@ impl<Child, Literal> NodeKind<Child, Literal> {
                 K::Connective(*op, *origin, child(left), child(right))
             }
             K::Not(value) => K::Not(child(value)),
+            K::StepIdentityProject { operand, member } => K::StepIdentityProject {
+                operand: child(operand),
+                member: *member,
+            },
             K::Field {
                 operand,
                 field,

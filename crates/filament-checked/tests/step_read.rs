@@ -10,7 +10,9 @@ use filament_checked::model::temporal::{
     Activation, CaptureSite, CheckedAggregateConditions, CheckedTemporalClauseNode, FormulaNode,
     FormulaNodeId, TemporalProfile,
 };
-use filament_checked::node::{CheckedBody, StepIdentityField, StepIdentityRead};
+use filament_checked::node::{
+    CheckedBody, StepIdentityField, StepIdentityMember, StepIdentityRead,
+};
 use filament_checked::NodeKind;
 use filament_exact::{NodeKey, PathSegment, ValueType};
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
@@ -212,4 +214,46 @@ fn a_clause_enumerates_the_read_in_each_aggregate_body() {
         vec![],
     );
     assert_eq!(clause.step_reads(), BTreeSet::from([threshold]));
+}
+
+/// `d.index` and `d.message` over a delivery read: the projection holds its
+/// operand as its one child and its member, and holds no step read itself.
+#[trace("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9")]
+#[test]
+fn a_step_identity_projection_keeps_its_operand_and_member() {
+    for member in [StepIdentityMember::Index, StepIdentityMember::Message] {
+        let operand = construct::node_id(0);
+        let body = construct::checked_body(vec![
+            construct::node(
+                construct::step_read(
+                    StepIdentityField::Delivery,
+                    0,
+                    construct::protocol_node_id(1),
+                ),
+                ValueType::Boolean,
+                location(),
+            ),
+            construct::node(
+                construct::step_identity_project(operand, member),
+                ValueType::Integer,
+                location(),
+            ),
+        ])
+        .unwrap();
+        match body.root().kind() {
+            NodeKind::StepIdentityProject {
+                operand: child,
+                member: kept,
+            } => {
+                assert_eq!(*child, operand);
+                assert_eq!(*kept, member);
+            }
+            other => panic!("not a projection: {other:?}"),
+        }
+        assert_eq!(body.root().children().len(), 1);
+        assert_eq!(
+            body.step_reads(),
+            BTreeSet::from([read(StepIdentityField::Delivery, 0, 1)])
+        );
+    }
 }

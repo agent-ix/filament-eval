@@ -19,7 +19,7 @@ use filament_semantic_value::declaration::{
 use filament_semantic_value::enumeration::EnumMemberIndex;
 use ix_trace_rs::trace;
 
-#[trace("FR-400-AC-11")]
+#[trace("FR-400-AC-11", "FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9")]
 #[test]
 fn every_operation_projects_all_children_and_retains_metadata() {
     let key = NodeKey::new("fixture", vec![PathSegment::Text("node".into())], 0).unwrap();
@@ -385,6 +385,20 @@ fn every_operation_projects_all_children_and_retains_metadata() {
             vec![],
         ),
         (
+            NodeKind::StepIdentityProject {
+                operand: 1,
+                member: filament_checked::node::StepIdentityMember::Index,
+            },
+            vec![1],
+        ),
+        (
+            NodeKind::StepIdentityProject {
+                operand: 2,
+                member: filament_checked::node::StepIdentityMember::Message,
+            },
+            vec![2],
+        ),
+        (
             NodeKind::Case {
                 scrutinee: 1,
                 declaration: key.clone(),
@@ -446,7 +460,7 @@ fn every_operation_projects_all_children_and_retains_metadata() {
         ),
     ];
 
-    assert_eq!(cases.len(), 73, "a canonical variant was omitted");
+    assert_eq!(cases.len(), 75, "a canonical variant was omitted");
     for (stored, expected_children) in cases {
         let mut seen = Vec::new();
         let mut literal_reads = 0;

@@ -710,6 +710,14 @@ pub mod construct {
         }
     }
 
+    /// Construct a projection of `member` from the delivery identity `operand`.
+    pub const fn step_identity_project(
+        operand: crate::node::NodeId,
+        member: crate::node::StepIdentityMember,
+    ) -> NodeKind {
+        NodeKind::StepIdentityProject { operand, member }
+    }
+
     /// Construct a protocol control identity.
     pub const fn protocol_node_id(index: usize) -> ProtocolNodeId {
         ProtocolNodeId::new(index)

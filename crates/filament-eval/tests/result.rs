@@ -103,7 +103,7 @@ fn a_kernel_outcome_passes_through_the_seam_unchanged() {
     ));
 }
 
-#[trace("FR-014-AC-1", "FSpec-FR-331-AC-87")]
+#[trace("FR-014-AC-1")]
 #[test]
 fn a_semantic_incomplete_cause_passes_through_the_family_arm() {
     let path = RuntimeValuePath {

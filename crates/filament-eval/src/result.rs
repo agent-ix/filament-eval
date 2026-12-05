@@ -32,7 +32,8 @@ use crate::unsupported::UnsupportedEntry;
 /// lists every family's causes (FR-090 Behavior).
 ///
 /// There is no `Clone`, `PartialEq` or `Eq`: a consumer matches the arm and
-/// compares `catalog_code()`, `catalog_fields()` or `undefined_record()`.
+/// compares `catalog_code()`, a typed incomplete path, funded incomplete
+/// fields or `undefined_record()`.
 #[derive(Debug)]
 pub enum FamilyResult {
     /// Category `refusal`.

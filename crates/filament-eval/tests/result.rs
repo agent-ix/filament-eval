@@ -6,12 +6,17 @@ mod support;
 use filament_eval::{CallFailure, EvalOutcome, FamilyOutcome, FamilyResult};
 use filament_exact::{CancelCause, Outcome, Value};
 use filament_semantic_value::call::InputRefusal;
+use filament_semantic_value::catalog::projection::incomplete_fields_with_funding;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::{Category, InternalFault};
 use filament_semantic_value::incomplete::UnavailableObservation;
 use filament_semantic_value::supplied_stop::{
     AttemptedCount, SuppliedCause, SuppliedContext, SuppliedFailure, SuppliedLimit,
     SuppliedLimitKind, SuppliedPhase, SuppliedStop,
+};
+use filament_semantic_value::value_path::{
+    InvocationBinding, InvocationIdentity, ObservationIdentity, RuntimeValuePath, ValuePathStep,
+    ValuePathSubject,
 };
 use ix_trace_rs::trace;
 
@@ -98,10 +103,26 @@ fn a_kernel_outcome_passes_through_the_seam_unchanged() {
     ));
 }
 
-#[trace("FR-014-AC-1")]
+#[trace("FR-014-AC-1", "FSpec-FR-331-AC-87")]
 #[test]
 fn a_semantic_incomplete_cause_passes_through_the_family_arm() {
-    let cause = UnavailableObservation::new(3);
+    let path = RuntimeValuePath {
+        observation: ObservationIdentity {
+            authority: "native".to_owned(),
+            identity: "observation-1".to_owned(),
+        },
+        subject: ValuePathSubject::Invocation {
+            invocation: InvocationIdentity::Observation(ObservationIdentity {
+                authority: "native".to_owned(),
+                identity: "invocation-1".to_owned(),
+            }),
+            binding: InvocationBinding::Result,
+        },
+        steps: vec![ValuePathStep::Member("senders".to_owned())],
+    };
+    let cause = UnavailableObservation::new(3)
+        .attach_value_path(path, 3, &mut |_| Ok::<(), core::convert::Infallible>(()))
+        .expect("owner funds source index attachment");
     assert_eq!(cause.index(), 3);
     assert_eq!(cause.category(), Category::Incomplete);
     let result = FamilyOutcome::<Value>::from(EvalOutcome::Family(FamilyResult::Incomplete(
@@ -114,8 +135,29 @@ fn a_semantic_incomplete_cause_passes_through_the_family_arm() {
         carried.catalog_code(),
         CatalogCode::new("unavailable_observation", "missing-required-valuation")
     );
-    assert_eq!(carried.catalog_fields(), None);
     assert_eq!(carried.occurrence_index(), Some(3));
+    let path = carried.value_path().expect("path survives the family arm");
+    assert_eq!(path.observation.authority, "native");
+    assert_eq!(path.observation.identity, "observation-1");
+    assert!(matches!(
+        &path.subject,
+        ValuePathSubject::Invocation {
+            invocation: InvocationIdentity::Observation(identity),
+            binding: InvocationBinding::Result,
+        } if identity.authority == "native" && identity.identity == "invocation-1"
+    ));
+    assert!(matches!(
+        path.steps.as_slice(),
+        [ValuePathStep::Member(member), ValuePathStep::Index(3)] if member == "senders"
+    ));
+
+    let mut requests = 0;
+    let projected = incomplete_fields_with_funding(&*carried, &mut |_| {
+        requests += 1;
+        Ok::<(), core::convert::Infallible>(())
+    });
+    assert!(matches!(projected, Ok(Ok(None))));
+    assert_eq!(requests, 1);
 }
 
 #[trace("FR-014-AC-2")]

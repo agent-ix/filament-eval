@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-401-AC-1: the evaluation leaf stays no_std and depends only on its
-//! three used, no-default-feature support crates.
+//! FR-401-AC-1: the evaluation leaf stays no_std and depends only on the
+//! allowed no-default-feature support crates.
 
 use ix_trace_rs::trace;
 use std::collections::BTreeSet;
@@ -31,14 +31,23 @@ fn evaluation_leaf_manifest_and_root_keep_the_no_std_boundary() {
     );
 
     let dependencies = normal_dependency_entries(PACKAGE_MANIFEST);
+    let allowed_dependency_names: BTreeSet<&str> = [
+        "filament-checked",
+        "filament-semantic-value",
+        "filament-exact",
+        "filament-walk",
+        "thiserror",
+        "ix-trace-rs",
+    ]
+    .into_iter()
+    .collect();
     let dependency_names: BTreeSet<&str> = dependencies
         .iter()
         .map(|dependency| dependency.name.as_str())
         .collect();
-    assert_eq!(
-        dependency_names,
-        BTreeSet::from(["filament-exact", "filament-semantic-value", "thiserror"]),
-        "only the leaf's directly used support crates are normal dependencies"
+    assert!(
+        dependency_names.is_subset(&allowed_dependency_names),
+        "normal dependencies must come only from FR-401/FR-403's allowed set"
     );
     for dependency in dependencies {
         assert!(

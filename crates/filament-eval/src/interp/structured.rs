@@ -139,6 +139,7 @@ fn identity_ordinal(value: NodeRef<'_>, name: &str) -> Option<u64> {
 
 /// The canonical shape emitted by FSL's `MessageOccurrence::enc`,
 /// `ThreadPath::enc` and `PathStep::enc`, including every identity component.
+#[implements("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9")]
 fn message_identity(value: NodeRef<'_>) -> Option<()> {
     if !identity_fields(value, &["type", "instance", "node", "path", "ordinal"])
         || identity_text(value, "type")? != "message-occurrence"

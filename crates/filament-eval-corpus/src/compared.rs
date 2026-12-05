@@ -554,8 +554,7 @@ fn charges_ok(value: Option<&Value>) -> bool {
                 && is_text(map.get("point"))
                 && matches!(map.get("sizes"), Some(Value::Object(sizes))
                 if sizes.iter().all(|(name, amount)| {
-                    LimitKind::from_code(name).is_some_and(|kind| kind != LimitKind::WorkUnits
-                        && kind != LimitKind::ResultUnits)
+                    LimitKind::from_code(name).is_some_and(|kind| !kind.is_cumulative())
                         && is_unsigned(Some(amount))
                 }))
         }),

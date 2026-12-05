@@ -34,6 +34,7 @@ impl CaseEvaluator for Fixed {
             value_occurrences: 64,
             work_units: 10,
             result_units: 64,
+            projection_bytes: 0,
         });
         meter
             .charge(Charge::new(ChargePoint::FunctionCall).size(LimitKind::ValueOccurrences, size))

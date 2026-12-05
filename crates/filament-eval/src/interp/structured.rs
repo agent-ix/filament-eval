@@ -23,6 +23,7 @@ use filament_exact::{
     PathSegment, Undefined, Value,
 };
 use filament_semantic_value::catalog::InternalFault;
+use ix_trace_rs::implements;
 use filament_semantic_value::declaration::CompositeShape;
 
 use super::dispatch::{control_kinds, integer_kinds, record_kinds};
@@ -98,8 +99,7 @@ fn identity_bytes<'v>(value: &'v Value, wire: &str) -> Option<&'v [u8]> {
         return None;
     };
     let path = composite.declaration().path();
-    let [PathSegment::Text(a), PathSegment::Text(b), PathSegment::Text(c)] = path.as_slice()
-    else {
+    let [PathSegment::Text(a), PathSegment::Text(b), PathSegment::Text(c)] = path.as_slice() else {
         return None;
     };
     if a != "protocol" || b != "step_identity_type" || c != wire {
@@ -120,6 +120,7 @@ const IDENTITY_LIMIT: u64 = 1 << 16;
 /// "index":"<decimal>"}` into its `member`, the message identity typed
 /// `result_type` or the index. Refuses, never panics, on a non-delivery
 /// operand or malformed bytes.
+#[implements("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9")]
 fn project_delivery(
     operand: &Value,
     member: StepIdentityMember,
@@ -139,22 +140,24 @@ fn project_delivery(
     if text("type") != Some("delivery-identity") {
         return Err(malformed());
     }
+    // Both members read a well-formed delivery: a bad index refuses a
+    // `message` projection too.
+    let digits = text("index").ok_or_else(malformed)?;
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(malformed());
+    }
+    let index = digits.parse::<u64>().map_err(|_| malformed())?;
     match member {
-        StepIdentityMember::Index => {
-            let digits = text("index").ok_or_else(malformed)?;
-            if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-                return Err(malformed());
-            }
-            let index = digits.parse::<u64>().map_err(|_| malformed())?;
-            Ok(Value::Integer(filament_exact::Integer::from(index)))
-        }
+        StepIdentityMember::Index => Ok(Value::Integer(filament_exact::Integer::from(index))),
         StepIdentityMember::Message => {
             let filament_exact::ValueType::Composite(key) = result_type else {
                 return Err(malformed());
             };
             let message = root.get("message").ok_or_else(malformed)?;
-            if !matches!(message.get("type").map(|t| t.node()), Some(Node::String("message-occurrence")))
-            {
+            if !matches!(
+                message.get("type").map(|t| t.node()),
+                Some(Node::String("message-occurrence"))
+            ) {
                 return Err(malformed());
             }
             let encoded = filament_canonical::to_vec(&message, Limits::new(IDENTITY_LIMIT))

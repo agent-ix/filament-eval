@@ -1322,7 +1322,10 @@ fn package_step_predicates_and_align_skip_build_read_and_affect_identity_equalit
     assert_eq!(predicate.variables(), ["left".to_owned()]);
     assert_eq!(predicate.reads().len(), 2);
     assert_eq!(predicate.slots().len(), 2);
-    assert!(predicate.slots().iter().all(|s| predicate.reads().contains(s)));
+    assert!(predicate
+        .slots()
+        .iter()
+        .all(|s| predicate.reads().contains(s)));
     assert_eq!(predicate.condition(), (&node("mu-condition"), 2));
     assert_eq!(steps.align_skip(), [node("advance")]);
     let clause = construct::checked_hyper_clause(

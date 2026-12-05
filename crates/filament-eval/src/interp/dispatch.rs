@@ -101,7 +101,6 @@ macro_rules! later_family_kinds {
             | NodeKind::Reaches { .. }
             | NodeKind::ReachesEnd { .. }
             | NodeKind::StepRead { .. }
-        | NodeKind::StepIdentityProject { .. }
             | NodeKind::StepIdentityProject { .. }
             | NodeKind::Dispatch { .. }
             | NodeKind::ImportedCall { .. }
@@ -150,6 +149,7 @@ pub(crate) fn family(kind: &NodeKind) -> Family {
         | NodeKind::Index { .. }
         | NodeKind::Value(_)
         | NodeKind::Present(_)
+        | NodeKind::StepIdentityProject { .. }
         | NodeKind::ReferenceLiteral { .. }
         | NodeKind::Case { .. }
         | NodeKind::UnionValue { .. }
@@ -197,7 +197,6 @@ pub(crate) fn family(kind: &NodeKind) -> Family {
         | NodeKind::Reaches { .. }
         | NodeKind::ReachesEnd { .. }
         | NodeKind::StepRead { .. }
-        | NodeKind::StepIdentityProject { .. }
         | NodeKind::Dispatch { .. }
         | NodeKind::ImportedCall { .. }
         | NodeKind::ProtocolReference { .. } => Family::Environment,

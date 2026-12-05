@@ -75,6 +75,7 @@ pub(crate) fn handles(kind: &NodeKind) -> bool {
         | NodeKind::IeeeBitIdentical(..)
         | NodeKind::Connective(..)
         | NodeKind::Not(_)
+        | NodeKind::StepIdentityProject { .. }
         | NodeKind::Field { .. }
         | NodeKind::TupleProject { .. }
         | NodeKind::Index { .. }
@@ -122,6 +123,7 @@ pub(crate) fn form_name(kind: &NodeKind) -> &'static str {
         NodeKind::Reaches { .. } => "reaches",
         NodeKind::ReachesEnd { .. } => "reaches_end",
         NodeKind::StepRead { .. } => "step_read",
+        NodeKind::StepIdentityProject { .. } => "step_identity_project",
         NodeKind::Dispatch { .. } => "dispatch",
         NodeKind::ImportedCall { .. } => "call",
         NodeKind::ProtocolReference { .. } => "protocol_reference",

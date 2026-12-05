@@ -120,10 +120,10 @@ fn identity_text<'d>(value: NodeRef<'d>, name: &str) -> Option<&'d str> {
 }
 
 fn identity_fields(value: NodeRef<'_>, names: &[&str]) -> bool {
-    let Node::Object(members) = value.node() else {
+    let Node::Object(mut members) = value.node() else {
         return false;
     };
-    members.len() == names.len() && members.into_iter().all(|(name, _)| names.contains(&name))
+    members.len() == names.len() && members.all(|(name, _)| names.contains(&name))
 }
 
 fn identity_ordinal(value: NodeRef<'_>, name: &str) -> Option<u64> {

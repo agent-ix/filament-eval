@@ -121,7 +121,7 @@ const IDENTITY_LIMIT: u64 = 1 << 16;
 /// `result_type` or the index. Refuses, never panics, on a non-delivery
 /// operand or malformed bytes.
 #[implements("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9")]
-fn project_delivery(
+pub fn project_step_identity(
     operand: &Value,
     member: StepIdentityMember,
     result_type: &filament_exact::ValueType,
@@ -272,7 +272,7 @@ pub(crate) fn step(
         }
         NodeKind::StepIdentityProject { member, .. } => {
             let operand = machine.pop()?;
-            match project_delivery(&operand, *member, node.value_type()) {
+            match project_step_identity(&operand, *member, node.value_type()) {
                 Ok(value) => {
                     machine.push(value);
                     Ok(Flow::Continue)

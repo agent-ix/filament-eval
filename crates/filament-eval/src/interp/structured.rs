@@ -16,17 +16,19 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use filament_checked::node::{CheckedNode, IndexedKind};
+use filament_checked::node::{CheckedNode, IndexedKind, StepIdentityMember};
 use filament_checked::NodeKind;
 use filament_exact::{
     compare_keys, Charge, ChargePoint, FieldValue, LimitKind, Meter, OptionValue, Outcome,
-    Undefined, Value,
+    PathSegment, Undefined, Value,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::CompositeShape;
 
 use super::dispatch::{control_kinds, integer_kinds, record_kinds};
-use super::machine::{fault, stop, Flow, Machine};
+use super::machine::{fault, stop, Flow, Machine, Stop};
+use crate::cause::{StepIdentityProjectRefusal, StepIdentityProjectRefused};
+use crate::result::{FamilyOutcome, FamilyResult};
 
 /// Every node kind that another family evaluates.
 macro_rules! outside_structured {
@@ -88,6 +90,83 @@ macro_rules! outside_structured {
     };
 }
 
+/// The `Bytes` encoding an identity composite of kind `wire` holds, when
+/// `value` is one: a composite of the checker-local step identity type
+/// `protocol/step_identity_type/<wire>` with one `Bytes` slot.
+fn identity_bytes<'v>(value: &'v Value, wire: &str) -> Option<&'v [u8]> {
+    let Value::Composite(composite) = value else {
+        return None;
+    };
+    let path = composite.declaration().path();
+    let [PathSegment::Text(a), PathSegment::Text(b), PathSegment::Text(c)] = path.as_slice()
+    else {
+        return None;
+    };
+    if a != "protocol" || b != "step_identity_type" || c != wire {
+        return None;
+    }
+    match composite.slots() {
+        [FieldValue::Present(Value::Bytes(bytes))] => Some(bytes),
+        _ => None,
+    }
+}
+
+/// The canonical byte ceiling a decoded delivery identity may be re-encoded
+/// under; a delivery identity is a few hundred bytes.
+const IDENTITY_LIMIT: u64 = 1 << 16;
+
+/// Decode a delivery identity (FSpec FR-828 "Identities and types"): the
+/// canonical object `{"type":"delivery-identity","message":<message>,
+/// "index":"<decimal>"}` into its `member`, the message identity typed
+/// `result_type` or the index. Refuses, never panics, on a non-delivery
+/// operand or malformed bytes.
+fn project_delivery(
+    operand: &Value,
+    member: StepIdentityMember,
+    result_type: &filament_exact::ValueType,
+) -> Result<Value, StepIdentityProjectRefused> {
+    use filament_canonical::{read, Limits, Node};
+    let refuse = |reason| StepIdentityProjectRefused { reason };
+    let bytes = identity_bytes(operand, "delivery")
+        .ok_or_else(|| refuse(StepIdentityProjectRefusal::NotDelivery))?;
+    let malformed = || refuse(StepIdentityProjectRefusal::Malformed);
+    let document = read(bytes, IDENTITY_LIMIT).map_err(|_| malformed())?;
+    let root = document.root();
+    let text = |name: &str| match root.get(name)?.node() {
+        Node::String(text) => Some(text),
+        _ => None,
+    };
+    if text("type") != Some("delivery-identity") {
+        return Err(malformed());
+    }
+    match member {
+        StepIdentityMember::Index => {
+            let digits = text("index").ok_or_else(malformed)?;
+            if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+                return Err(malformed());
+            }
+            let index = digits.parse::<u64>().map_err(|_| malformed())?;
+            Ok(Value::Integer(filament_exact::Integer::from(index)))
+        }
+        StepIdentityMember::Message => {
+            let filament_exact::ValueType::Composite(key) = result_type else {
+                return Err(malformed());
+            };
+            let message = root.get("message").ok_or_else(malformed)?;
+            if !matches!(message.get("type").map(|t| t.node()), Some(Node::String("message-occurrence")))
+            {
+                return Err(malformed());
+            }
+            let encoded = filament_canonical::to_vec(&message, Limits::new(IDENTITY_LIMIT))
+                .map_err(|_| malformed())?;
+            Ok(filament_exact::from_admitted_slots(
+                key.clone(),
+                Box::new([FieldValue::Present(Value::Bytes(encoded))]),
+            ))
+        }
+    }
+}
+
 /// Whether this family evaluates `kind`.
 pub(crate) fn handles(kind: &NodeKind) -> bool {
     match kind {
@@ -98,6 +177,7 @@ pub(crate) fn handles(kind: &NodeKind) -> bool {
         | NodeKind::Index { .. }
         | NodeKind::Value(_)
         | NodeKind::Present(_)
+        | NodeKind::StepIdentityProject { .. }
         | NodeKind::Case { .. }
         | NodeKind::UnionValue { .. } => true,
         NodeKind::ReferenceLiteral { .. } | NodeKind::Seq { .. } => false,
@@ -115,6 +195,7 @@ pub(crate) fn form_name(kind: &NodeKind) -> &'static str {
         NodeKind::Index { .. } => "index",
         NodeKind::Value(_) => "value",
         NodeKind::Present(_) => "present",
+        NodeKind::StepIdentityProject { .. } => "step_identity_project",
         NodeKind::ReferenceLiteral { .. } => "reference_literal",
         NodeKind::Case { .. } => "case",
         NodeKind::UnionValue { .. } => "union_value",
@@ -185,6 +266,21 @@ pub(crate) fn step(
             let operands = node.children();
             machine.schedule_operands(node.id(), 1, &operands);
             Ok(Flow::Continue)
+        }
+        NodeKind::StepIdentityProject { member, .. } => {
+            let operand = machine.pop()?;
+            match project_delivery(&operand, *member, node.value_type()) {
+                Ok(value) => {
+                    machine.push(value);
+                    Ok(Flow::Continue)
+                }
+                Err(refusal) => Ok(Flow::Stop(Stop {
+                    outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(Box::new(
+                        refusal,
+                    ))),
+                    location: node.location().clone(),
+                })),
+            }
         }
         NodeKind::Field {
             field, optional, ..

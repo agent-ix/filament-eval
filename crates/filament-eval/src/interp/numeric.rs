@@ -102,6 +102,7 @@ pub(crate) fn handles(kind: &NodeKind) -> bool {
         | NodeKind::Reaches { .. }
         | NodeKind::ReachesEnd { .. }
         | NodeKind::StepRead { .. }
+        | NodeKind::StepIdentityProject { .. }
         | NodeKind::Dispatch { .. }
         | NodeKind::ImportedCall { .. }
         | NodeKind::ProtocolReference { .. }
@@ -182,6 +183,7 @@ pub(crate) fn form_name(kind: &NodeKind) -> &'static str {
         | NodeKind::Reaches { .. }
         | NodeKind::ReachesEnd { .. }
         | NodeKind::StepRead { .. }
+        | NodeKind::StepIdentityProject { .. }
         | NodeKind::Dispatch { .. }
         | NodeKind::ImportedCall { .. }
         | NodeKind::ProtocolReference { .. }

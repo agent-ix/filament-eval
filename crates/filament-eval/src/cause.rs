@@ -190,3 +190,38 @@ impl CatalogCoded for StepReadNoProtocolPosition {
         Some(BTreeMap::from([("construct", "step-read".to_string())]))
     }
 }
+
+/// Why a step-identity projection (FR-828 `d.index`, `d.message`) is refused.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum StepIdentityProjectRefusal {
+    /// The operand is not a delivery identity.
+    NotDelivery,
+    /// The operand's bytes are not a canonical delivery identity.
+    Malformed,
+}
+
+/// A projection of a delivery identity that is refused, typed: a non-delivery
+/// operand or malformed bytes never panic and never produce a value.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct StepIdentityProjectRefused {
+    /// Why the projection is refused.
+    pub reason: StepIdentityProjectRefusal,
+}
+
+impl CatalogCoded for StepIdentityProjectRefused {
+    /// `ill_typed`/`operator-ineligible`, naming the construct and the reason.
+    fn catalog_code(&self) -> CatalogCode {
+        CatalogCode::new("ill_typed", "operator-ineligible")
+    }
+
+    fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
+        let reason = match self.reason {
+            StepIdentityProjectRefusal::NotDelivery => "not-delivery",
+            StepIdentityProjectRefusal::Malformed => "malformed",
+        };
+        Some(BTreeMap::from([
+            ("construct", "step-identity-project".to_string()),
+            ("reason", reason.to_string()),
+        ]))
+    }
+}

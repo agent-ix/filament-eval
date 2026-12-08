@@ -94,7 +94,7 @@ dependencies = [
 
 [[package]]
 name = "filament-checked"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "filament-exact",
  "filament-semantic-value",
@@ -105,7 +105,7 @@ dependencies = [
 
 [[package]]
 name = "filament-eval"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "filament-canonical",
  "filament-checked",
@@ -117,7 +117,7 @@ dependencies = [
 
 [[package]]
 name = "filament-eval-corpus"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "filament-eval",
  "filament-eval-corpus",
@@ -483,7 +483,7 @@ dependencies = [
 
 [[package]]
 name = "unsafe-audit"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "ix-trace-rs",
  "serde",

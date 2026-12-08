@@ -174,7 +174,7 @@ impl Body {
     }
 
     pub fn finish(self) -> CheckedBody {
-        construct::checked_body(self.nodes).expect("a non-empty body")
+        construct::checked_body(construct::body_identity(), self.nodes).expect("a non-empty body")
     }
 }
 

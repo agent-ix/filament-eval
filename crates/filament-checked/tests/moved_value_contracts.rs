@@ -58,11 +58,14 @@ fn rational(value: i64) -> Rational {
 
 fn boolean_body(owner: &str) -> (filament_checked::node::CheckedBody, ExpressionLocation) {
     let location = ExpressionLocation::root(ExpressionOwner::Expression);
-    let body = construct::checked_body(vec![construct::node(
-        NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
-        filament_exact::ValueType::Boolean,
-        location.clone(),
-    )])
+    let body = construct::checked_body(
+        construct::body_identity(),
+        vec![construct::node(
+            NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
+            filament_exact::ValueType::Boolean,
+            location.clone(),
+        )],
+    )
     .unwrap_or_else(|| panic!("fixture body `{owner}` has a root"));
     (body, location)
 }
@@ -1322,7 +1325,10 @@ fn package_step_predicates_and_align_skip_build_read_and_affect_identity_equalit
     assert_eq!(predicate.variables(), ["left".to_owned()]);
     assert_eq!(predicate.reads().len(), 2);
     assert_eq!(predicate.slots().len(), 2);
-    assert!(predicate.slots().iter().all(|s| predicate.reads().contains(s)));
+    assert!(predicate
+        .slots()
+        .iter()
+        .all(|s| predicate.reads().contains(s)));
     assert_eq!(predicate.condition(), (&node("mu-condition"), 2));
     assert_eq!(steps.align_skip(), [node("advance")]);
     let clause = construct::checked_hyper_clause(
@@ -1580,11 +1586,14 @@ fn timed_model_projection_preserves_nested_clock_semantics_and_order() {
             ("item".to_owned(), filament_exact::ValueType::Integer),
         ],
         Some(
-            construct::checked_body(vec![construct::node(
-                NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
-                filament_exact::ValueType::Boolean,
-                ExpressionLocation::root(ExpressionOwner::Expression),
-            )])
+            construct::checked_body(
+                construct::body_identity(),
+                vec![construct::node(
+                    NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
+                    filament_exact::ValueType::Boolean,
+                    ExpressionLocation::root(ExpressionOwner::Expression),
+                )],
+            )
             .unwrap(),
         ),
         Some(construct::package_predicate(

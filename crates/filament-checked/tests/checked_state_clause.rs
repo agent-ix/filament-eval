@@ -38,11 +38,14 @@ fn checked_state_clause_preserves_evaluator_data_without_source_spans() {
         index: 0,
     };
     let body_location = ExpressionLocation::root(owner);
-    let body = construct::checked_body(vec![construct::node(
-        NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
-        ValueType::Boolean,
-        body_location.clone(),
-    )])
+    let body = construct::checked_body(
+        construct::body_identity(),
+        vec![construct::node(
+            NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
+            ValueType::Boolean,
+            body_location.clone(),
+        )],
+    )
     .expect("checked state clause has a body root");
     let observations: Observations =
         construct::observations(vec![(body_location.clone(), Observation::Post)]);
@@ -117,11 +120,14 @@ fn checked_state_clause_kind_selects_its_observation_and_invariant_role() {
             clause: name.clone(),
             index,
         });
-        let body = construct::checked_body(vec![construct::node(
-            NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
-            ValueType::Boolean,
-            location,
-        )])
+        let body = construct::checked_body(
+            construct::body_identity(),
+            vec![construct::node(
+                NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
+                ValueType::Boolean,
+                location,
+            )],
+        )
         .expect("checked body has a root");
         let clause: CheckedStateClause = construct::checked_state_clause(
             name.clone(),

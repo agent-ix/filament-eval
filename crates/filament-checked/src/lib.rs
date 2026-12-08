@@ -20,7 +20,10 @@ pub mod key;
 pub mod model;
 pub mod node;
 
-pub use node::{CheckedBody, CheckedNode, Node, NodeKind, NodeRead};
+pub use node::{
+    BodyIdentity, BodyLookupKey, CheckedBody, CheckedChildren, CheckedNode, Node, NodeChildIds,
+    NodeKind, NodeRead,
+};
 
 /// The only constructors of a checked term. Enabled by the checker alone.
 #[cfg(feature = "construct")]
@@ -100,7 +103,7 @@ pub mod construct {
         CheckedTypeNode, CompositeForm, ScalarShape, SumVariant, SumVariants,
     };
     use crate::node::AuthoredBound;
-    use crate::node::{CheckedBody, Node, NodeId};
+    use crate::node::{BodyIdentity, CheckedBody, Node, NodeId};
     use crate::NodeKind;
     use filament_semantic_value::temporal::StateClauseKind;
 
@@ -1530,10 +1533,15 @@ pub mod construct {
         Node::new(kind, value_type, location)
     }
 
-    /// Construct a checked body whose final node is its root. Returns `None`
-    /// for an empty node arena.
-    pub fn checked_body(nodes: Vec<Node>) -> Option<CheckedBody> {
-        CheckedBody::try_new(nodes)
+    /// Mint the process-local identity of a body about to be built.
+    pub fn body_identity() -> BodyIdentity {
+        BodyIdentity::mint()
+    }
+
+    /// Construct a checked body whose final node is its root, owned by
+    /// `identity`. Returns `None` for an empty node arena.
+    pub fn checked_body(identity: BodyIdentity, nodes: Vec<Node>) -> Option<CheckedBody> {
+        CheckedBody::try_new(identity, nodes)
     }
 
     /// Create the node id assigned to one position in a checked body.

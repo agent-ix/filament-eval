@@ -112,7 +112,7 @@ fn checked_expression_terms_are_readable_but_not_forgeable() {
 
     assert_unavailable_from_external_crate(
         "FR-400-AC-4-checked-body-private-fields",
-        "use filament_checked::node::CheckedBody;\nfn forge() -> CheckedBody { CheckedBody { nodes: vec![] } }\nfn main() {}\n",
+        "use filament_checked::node::CheckedBody;\nfn forge() -> CheckedBody { CheckedBody { nodes: vec![], identity: todo!() } }\nfn main() {}\n",
         "CheckedBody",
         "E0451",
         "private",
@@ -204,7 +204,8 @@ fn checked_body_reader_preserves_local_frame_requirements() {
         ValueType::Integer,
         location,
     );
-    let body = construct::checked_body(vec![local, root]).expect("one node is a root");
+    let body = construct::checked_body(construct::body_identity(), vec![local, root])
+        .expect("one node is a root");
 
     assert_eq!(body.frame_slots(0), 3);
     assert!(body.reads_local(2));
@@ -221,6 +222,67 @@ fn checked_body_reader_preserves_local_frame_requirements() {
     })
     .expect("infallible visitor");
     assert_eq!(visited, vec![0]);
+}
+
+/// The body identity can be read anywhere, and neither minted nor forged
+/// outside the checker.
+#[cfg(not(feature = "construct"))]
+#[trace("FR-400-AC-26")]
+#[test]
+fn body_identity_is_read_only_without_construct() {
+    assert_compiles_from_external_crate(
+        "FR-400-AC-26-identity-read",
+        "use filament_checked::{BodyIdentity, CheckedBody};\nfn read(body: &CheckedBody) -> &BodyIdentity { body.identity() }\nfn main() {}\n",
+    );
+    assert_unavailable_from_external_crate(
+        "FR-400-AC-26-construct-module",
+        "fn main() { let _ = filament_checked::construct::body_identity(); }\n",
+        "construct",
+        "E0433",
+        "construct",
+    );
+    assert_unavailable_from_external_crate(
+        "FR-400-AC-26-private-mint",
+        "fn main() { let _ = filament_checked::BodyIdentity::mint(); }\n",
+        "mint",
+        "E0599",
+        "mint",
+    );
+}
+
+/// The token has no ordering or hash, and neither it nor its key gives out an
+/// address.
+#[trace("FR-400-AC-27")]
+#[test]
+fn body_identity_exposes_no_order_hash_or_address() {
+    assert_compiles_from_external_crate(
+        "FR-400-AC-27-lookup-key-orders",
+        "use filament_checked::{BodyIdentity, BodyLookupKey};\nfn map(token: &BodyIdentity) -> std::collections::BTreeMap<BodyLookupKey, ()> { [(token.lookup_key(), ())].into() }\nfn main() {}\n",
+    );
+    for (probe, bound) in [
+        ("partial-ord", "PartialOrd"),
+        ("ord", "Ord"),
+        ("hash", "std::hash::Hash"),
+    ] {
+        assert_unavailable_from_external_crate(
+            &format!("FR-400-AC-27-{probe}"),
+            &format!("fn require<T: {bound}>() {{}}\nfn main() {{ require::<filament_checked::BodyIdentity>(); }}\n"),
+            "BodyIdentity",
+            "E0277",
+            "BodyIdentity",
+        );
+    }
+    for (probe, ty) in [("token", "BodyIdentity"), ("key", "BodyLookupKey")] {
+        assert_unavailable_from_external_crate(
+            &format!("FR-400-AC-27-private-{probe}"),
+            &format!(
+                "fn read(value: &filament_checked::{ty}) {{ let _ = &value.0; }}\nfn main() {{}}\n"
+            ),
+            ty,
+            "E0616",
+            "private",
+        );
+    }
 }
 
 fn assert_unavailable_from_external_crate(

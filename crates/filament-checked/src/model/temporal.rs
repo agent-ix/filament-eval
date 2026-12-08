@@ -2,15 +2,21 @@
 //! Checked temporal formula values read by evaluators (FR-400).
 
 use super::protocol::CheckedProtocolFairness;
-use crate::node::{CheckedBody, CheckedNode, StepIdentityRead};
+use super::task::ClockOp;
+use crate::node::{CheckedBody, CheckedNode, NodeId, NodeKind, StepIdentityRead};
+use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
-use filament_exact::Rational;
-use filament_exact::{NodeKey, Origin, ValueType};
+use core::fmt;
+use filament_exact::{Integer, NodeKey, Origin, Rational, ValueType};
 use filament_semantic_value::bound::{DomainKind, TemporalInterval, TemporalUpper, TimedInterval};
 use filament_semantic_value::fairness::FairnessConstraint;
-use filament_semantic_value::fairness::FairnessKind;
+use filament_semantic_value::fairness::{FairnessKind, PropertyForm};
+use filament_semantic_value::node_table::{
+    standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList, With,
+};
+use ix_trace_rs::implements;
 
 use super::capability::Capability;
 use super::population::PopulationDomain;
@@ -352,6 +358,189 @@ pub enum CaptureSite {
     Activations,
 }
 
+/// A window aggregate's kind.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AggregateKind {
+    /// `count`.
+    Count,
+    /// `sum`.
+    Sum,
+    /// `min`.
+    Min,
+    /// `max`.
+    Max,
+    /// `fraction holds(P)`.
+    Fraction,
+    /// `quantile q`, with its exact level `0 < q < 1`.
+    Quantile(Rational),
+}
+
+/// A checked `past[a, b]` window.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AggregateWindow {
+    /// Position offsets, under the event-position profile.
+    Positions {
+        /// The nearest offset `a`.
+        lower: u64,
+        /// The farthest offset `b`.
+        upper: u64,
+    },
+    /// Durations, under the timestamped-event profile.
+    Duration(Box<DurationWindow>),
+}
+
+/// A checked duration window: both bounds in one time unit.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DurationWindow {
+    lower: Rational,
+    upper: Rational,
+    unit: NodeKey,
+}
+impl DurationWindow {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(lower: Rational, upper: Rational, unit: NodeKey) -> Self {
+        Self { lower, upper, unit }
+    }
+    /// The nearest age `a`.
+    #[implements("FR-400-AC-44")]
+    pub fn lower(&self) -> &Rational {
+        &self.lower
+    }
+    /// The farthest age `b`.
+    #[implements("FR-400-AC-44")]
+    pub fn upper(&self) -> &Rational {
+        &self.upper
+    }
+    /// The node of the time unit both bounds are expressed in.
+    #[implements("FR-400-AC-44")]
+    pub fn unit(&self) -> &NodeKey {
+        &self.unit
+    }
+}
+
+/// The checked term of one window aggregate atom, beside its typed value,
+/// filter, predicate and threshold expressions.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CheckedAggregate {
+    kind: AggregateKind,
+    window: AggregateWindow,
+    min_count: u64,
+    comparison: ClockOp,
+}
+impl CheckedAggregate {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        kind: AggregateKind,
+        window: AggregateWindow,
+        min_count: u64,
+        comparison: ClockOp,
+    ) -> Self {
+        Self {
+            kind,
+            window,
+            min_count,
+            comparison,
+        }
+    }
+    /// The aggregate kind.
+    #[implements("FR-400-AC-44")]
+    pub fn kind(&self) -> &AggregateKind {
+        &self.kind
+    }
+    /// The past window.
+    #[implements("FR-400-AC-44")]
+    pub fn window(&self) -> &AggregateWindow {
+        &self.window
+    }
+    /// The normalized minimum count.
+    #[implements("FR-400-AC-44")]
+    pub const fn min_count(&self) -> u64 {
+        self.min_count
+    }
+    /// The comparison with the threshold.
+    #[implements("FR-400-AC-44", "FR-400-AC-47")]
+    pub const fn comparison(&self) -> ClockOp {
+        self.comparison
+    }
+}
+
+/// A timed clause's property form (FR-234 "Forms").
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub enum TimedPropertyForm {
+    /// `always holds(I)`.
+    TimedInvariant,
+    /// Activation `on origin` with only bounded interval operators.
+    BoundedWindow {
+        /// The sum of the formula's upper bounds, in the binding's unit.
+        horizon: Rational,
+    },
+    /// A formula in the safety fragment.
+    TimedSafety,
+    /// Any other admitted formula.
+    TimedLiveness,
+}
+
+impl TimedPropertyForm {
+    /// The form of a timed clause with `formula` and `activation`, tried in
+    /// FR-234's order.
+    #[implements("FR-400-AC-46")]
+    pub fn of(formula: &CheckedFormula, activation: Activation) -> Self {
+        let nodes = formula.nodes();
+        let invariant = match nodes.get(formula.root().index()) {
+            Some(FormulaNode::Unary {
+                operator: UnaryTemporal::Always,
+                interval: None,
+                operand,
+            }) => matches!(nodes.get(operand.index()), Some(FormulaNode::Holds)),
+            _ => false,
+        };
+        if invariant {
+            return Self::TimedInvariant;
+        }
+        let only_interval_operators = nodes
+            .iter()
+            .filter(|node| matches!(node, FormulaNode::Unary { .. } | FormulaNode::Binary { .. }))
+            .all(|node| timed_interval(node).is_some_and(TimedInterval::is_bounded));
+        if activation == Activation::Origin && only_interval_operators {
+            let horizon = nodes
+                .iter()
+                .filter_map(timed_interval)
+                .filter_map(TimedInterval::upper)
+                .fold(Rational::from_integer(Integer::zero()), |sum, upper| {
+                    sum.add(upper)
+                });
+            return Self::BoundedWindow { horizon };
+        }
+        if formula.is_safety() {
+            Self::TimedSafety
+        } else {
+            Self::TimedLiveness
+        }
+    }
+}
+
+fn timed_interval(node: &FormulaNode) -> Option<&TimedInterval> {
+    match node {
+        FormulaNode::Unary {
+            interval: Some(CheckedInterval::Timed(interval)),
+            ..
+        }
+        | FormulaNode::Binary {
+            interval: Some(CheckedInterval::Timed(interval)),
+            ..
+        } => Some(interval),
+        FormulaNode::Unary { .. }
+        | FormulaNode::Binary { .. }
+        | FormulaNode::Constant(_)
+        | FormulaNode::Holds
+        | FormulaNode::Aggregate
+        | FormulaNode::Not(_)
+        | FormulaNode::And(..)
+        | FormulaNode::Or(..)
+        | FormulaNode::Implies(..) => None,
+    }
+}
+
 /// One formula aggregate's checked expressions and evaluation slot counts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CheckedAggregateConditions {
@@ -426,7 +615,7 @@ pub struct CheckedAggregateConditionsRef<'a> {
 }
 
 /// A checked temporal clause with its evaluator-readable expressions.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct CheckedTemporalClause {
     name: String,
     profile: TemporalProfile,
@@ -442,6 +631,60 @@ pub struct CheckedTemporalClause {
     protocol_fairness: Vec<CheckedProtocolFairness>,
     claim: TemporalClaim,
     capture_site: CaptureSite,
+    aggregates: BTreeMap<usize, CheckedAggregate>,
+    property_form: Option<PropertyForm>,
+    timed_form: Option<TimedPropertyForm>,
+}
+
+impl DebugWith for CheckedTemporalClause {
+    #[implements("FR-400-AC-61")]
+    fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
+        let Self {
+            name,
+            profile,
+            over,
+            clock,
+            clock_binding,
+            horizon,
+            formula,
+            activation,
+            trigger,
+            captures,
+            fairness,
+            protocol_fairness,
+            claim,
+            capture_site,
+            aggregates,
+            property_form,
+            timed_form,
+        } = self;
+        f.debug_struct("CheckedTemporalClause")
+            .field("name", name)
+            .field("profile", profile)
+            .field("over", over)
+            .field("clock", clock)
+            .field("clock_binding", &NodeKeyDebug(clock_binding, table))
+            .field("horizon", horizon)
+            .field("claim", claim)
+            .field("formula", formula)
+            .field("activation", activation)
+            .field("trigger", trigger)
+            .field("captures", captures)
+            .field("fairness", fairness)
+            .field("protocol_fairness", protocol_fairness)
+            .field("aggregates", aggregates)
+            .field("property_form", property_form)
+            .field("timed_form", timed_form)
+            .field("capture_site", capture_site)
+            .finish()
+    }
+}
+
+impl fmt::Debug for CheckedTemporalClause {
+    #[implements("FR-400-AC-61")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        standalone(f, self)
+    }
 }
 impl CheckedTemporalClause {
     #[cfg(feature = "construct")]
@@ -461,7 +704,11 @@ impl CheckedTemporalClause {
         protocol_fairness: Vec<CheckedProtocolFairness>,
         claim: TemporalClaim,
         capture_site: CaptureSite,
+        aggregates: BTreeMap<usize, CheckedAggregate>,
+        property_form: Option<PropertyForm>,
+        time_bound: bool,
     ) -> Self {
+        let timed_form = time_bound.then(|| TimedPropertyForm::of(&formula, activation));
         Self {
             name,
             profile,
@@ -477,7 +724,26 @@ impl CheckedTemporalClause {
             protocol_fairness,
             claim,
             capture_site,
+            aggregates,
+            property_form,
+            timed_form,
         }
+    }
+    /// Each window aggregate's term, keyed by formula node index.
+    #[implements("FR-400-AC-44")]
+    pub fn aggregates(&self) -> &BTreeMap<usize, CheckedAggregate> {
+        &self.aggregates
+    }
+    /// The property form the checker classified the clause as, if any.
+    #[implements("FR-400-AC-45")]
+    pub const fn property_form(&self) -> Option<PropertyForm> {
+        self.property_form
+    }
+    /// The FR-234 form of a clause whose intervals are read in a time
+    /// binding; none for any other clause.
+    #[implements("FR-400-AC-46")]
+    pub fn timed_form(&self) -> Option<&TimedPropertyForm> {
+        self.timed_form.as_ref()
     }
     /// Clause name.
     pub fn name(&self) -> &str {
@@ -538,7 +804,7 @@ impl CheckedTemporalClause {
 }
 
 /// A formula aggregate attached to its owning temporal clause claim.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct CheckedTemporalClauseNode {
     clause: CheckedTemporalClause,
     identity: NodeKey,
@@ -549,6 +815,41 @@ pub struct CheckedTemporalClauseNode {
     aggregates: BTreeMap<usize, CheckedAggregateConditions>,
     guard: Option<(CheckedBody, usize)>,
     captures: Vec<(CheckedBody, usize)>,
+}
+
+impl DebugWith for CheckedTemporalClauseNode {
+    #[implements("FR-400-AC-61")]
+    fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
+        let Self {
+            clause,
+            identity,
+            claim,
+            over,
+            formula_nodes,
+            conditions,
+            aggregates,
+            guard,
+            captures,
+        } = self;
+        f.debug_struct("CheckedTemporalClauseNode")
+            .field("clause", &With(clause, table))
+            .field("identity", &NodeKeyDebug(identity, table))
+            .field("claim", claim)
+            .field("over", &NodeKeyDebug(over, table))
+            .field("formula_nodes", &NodeList(formula_nodes.iter(), table))
+            .field("conditions", conditions)
+            .field("aggregates", aggregates)
+            .field("guard", guard)
+            .field("captures", captures)
+            .finish()
+    }
+}
+
+impl fmt::Debug for CheckedTemporalClauseNode {
+    #[implements("FR-400-AC-61")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        standalone(f, self)
+    }
 }
 impl CheckedTemporalClauseNode {
     #[cfg(feature = "construct")]
@@ -613,6 +914,110 @@ impl CheckedTemporalClauseNode {
         &self.captures
     }
 
+    /// The slots the clause's captures take: after `over` and the trigger
+    /// binder, when there is one.
+    fn capture_slots(&self) -> core::ops::Range<usize> {
+        let first = 1 + usize::from(self.clause.trigger().is_some());
+        first..first + self.clause.captures().len()
+    }
+
+    /// The index among the captures that `kind` reads, if it reads one.
+    fn capture_read_by(slots: &core::ops::Range<usize>, kind: &NodeKind<NodeId>) -> Option<usize> {
+        match kind {
+            NodeKind::Local(slot) if slots.contains(slot) => Some(slot - slots.start),
+            _ => None,
+        }
+    }
+
+    /// Whether the `holds` or aggregate atom `atom` reads one of the clause's
+    /// captures, so that its value depends on the activation it is read for.
+    #[implements("FR-400-AC-48")]
+    pub fn atom_reads_captures(&self, atom: FormulaNodeId) -> bool {
+        let slots = self.capture_slots();
+        if slots.is_empty() {
+            return false;
+        }
+        let reads = |root: CheckedNode<'_>| {
+            subtree(root).any(|node| Self::capture_read_by(&slots, node.kind()).is_some())
+        };
+        if let Some((body, _)) = self.conditions.get(&atom.index()) {
+            return reads(body.root());
+        }
+        self.aggregates.get(&atom.index()).is_some_and(|aggregate| {
+            let aggregate = aggregate.read();
+            [aggregate.value, aggregate.filter, aggregate.predicate]
+                .into_iter()
+                .flatten()
+                .chain([aggregate.threshold])
+                .any(|(root, _)| reads(root))
+        })
+    }
+
+    /// The first capture, in source order, that a `holds` condition reads.
+    #[implements("FR-400-AC-49")]
+    pub fn captured_read(&self) -> Option<usize> {
+        self.captured_reads().into_iter().next()
+    }
+
+    /// Every capture a `holds` condition reads, ascending and each once.
+    #[implements("FR-400-AC-49")]
+    pub fn captured_reads(&self) -> Vec<usize> {
+        let slots = self.capture_slots();
+        let reads: BTreeSet<usize> = self
+            .conditions
+            .values()
+            .flat_map(|(body, _)| subtree(body.root()))
+            .filter_map(|node| Self::capture_read_by(&slots, node.kind()))
+            .collect();
+        reads.into_iter().collect()
+    }
+
+    /// The captures among [`Self::captured_reads`] whose every read in a
+    /// `holds` condition is a direct operand of `=` or `!=` whose other
+    /// operand reads a step identity and no capture. Once the protocol
+    /// instance an obligation is bound to is removed, no comparison can
+    /// depend on such a value.
+    #[implements("FR-400-AC-50")]
+    pub fn dead_capture_reads(&self) -> Vec<usize> {
+        let slots = self.capture_slots();
+        let mut total = alloc::vec![0_usize; slots.len()];
+        let mut shielded = alloc::vec![0_usize; slots.len()];
+        for (body, _) in self.conditions.values() {
+            for node in subtree(body.root()) {
+                if let Some(count) = Self::capture_read_by(&slots, node.kind())
+                    .and_then(|index| total.get_mut(index))
+                {
+                    *count += 1;
+                }
+                let NodeKind::Equality(_, _, left, right) = node.kind() else {
+                    continue;
+                };
+                for (operand, other) in [(*left, *right), (*right, *left)] {
+                    let Some(index) = Self::capture_read_by(&slots, node.at(operand).kind()) else {
+                        continue;
+                    };
+                    let other = node.at(other);
+                    let reads_step = subtree(other)
+                        .any(|inner| matches!(inner.kind(), NodeKind::StepRead { .. }));
+                    let reads_capture = subtree(other)
+                        .any(|inner| Self::capture_read_by(&slots, inner.kind()).is_some());
+                    if reads_step && !reads_capture {
+                        if let Some(count) = shielded.get_mut(index) {
+                            *count += 1;
+                        }
+                    }
+                }
+            }
+        }
+        total
+            .iter()
+            .zip(&shielded)
+            .enumerate()
+            .filter(|(_, (total, shielded))| **total > 0 && total == shielded)
+            .map(|(index, _)| index)
+            .collect()
+    }
+
     /// The step-identity reads held by this clause's own expression bodies:
     /// holds conditions, aggregate expressions, activation guard and capture
     /// initializers.
@@ -644,6 +1049,16 @@ impl CheckedTemporalClauseNode {
             .flat_map(CheckedBody::step_reads)
             .collect()
     }
+}
+
+/// `root` and every node under it, without recursion.
+fn subtree(root: CheckedNode<'_>) -> impl Iterator<Item = CheckedNode<'_>> {
+    let mut pending = alloc::vec![root];
+    core::iter::from_fn(move || {
+        let node = pending.pop()?;
+        pending.extend(node.children_iter());
+        Some(node)
+    })
 }
 
 /// The kind of a timed model's time source.

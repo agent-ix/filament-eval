@@ -3,6 +3,9 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::fmt;
+use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug, With};
+use ix_trace_rs::implements;
 
 use filament_exact::{EffectiveId, NodeKey, ValueType};
 
@@ -10,7 +13,7 @@ use crate::key::DeclarationKey;
 use crate::node::{CheckedBody, CheckedNode};
 
 /// A type identity over which a checked type invariant applies.
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum TypeSlot {
     /// A record value type or event type, identified by its declaration node.
     Composite(NodeKey),
@@ -18,8 +21,27 @@ pub enum TypeSlot {
     Object(EffectiveId),
 }
 
+impl DebugWith for TypeSlot {
+    #[implements("FR-400-AC-61")]
+    fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
+        match self {
+            Self::Composite(node) => f
+                .debug_tuple("Composite")
+                .field(&NodeKeyDebug(node, table))
+                .finish(),
+            Self::Object(object) => f.debug_tuple("Object").field(object).finish(),
+        }
+    }
+}
+
+impl fmt::Debug for TypeSlot {
+    #[implements("FR-400-AC-61")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        standalone(f, self)
+    }
+}
+
 /// One checked type invariant and the types whose values it constrains.
-#[derive(Debug)]
 pub struct CheckedTypeInvariant {
     clause: DeclarationKey,
     owner: DeclarationKey,
@@ -27,6 +49,35 @@ pub struct CheckedTypeInvariant {
     parameters: Vec<(String, ValueType)>,
     body: CheckedBody,
     slots: usize,
+}
+
+impl DebugWith for CheckedTypeInvariant {
+    #[implements("FR-400-AC-61")]
+    fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
+        let Self {
+            clause,
+            owner,
+            applies_to,
+            parameters,
+            body,
+            slots,
+        } = self;
+        f.debug_struct("CheckedTypeInvariant")
+            .field("clause", clause)
+            .field("owner", owner)
+            .field("applies_to", &With(applies_to, table))
+            .field("parameters", parameters)
+            .field("body", body)
+            .field("slots", slots)
+            .finish()
+    }
+}
+
+impl fmt::Debug for CheckedTypeInvariant {
+    #[implements("FR-400-AC-61")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        standalone(f, self)
+    }
 }
 
 impl CheckedTypeInvariant {

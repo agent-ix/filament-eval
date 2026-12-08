@@ -4,17 +4,25 @@
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::fmt;
 use filament_exact::{EffectiveId, NodeKey, Rational, ValueType};
+use filament_semantic_value::node_table::{
+    standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList,
+};
 
 use crate::key::DeclarationKey;
 use crate::model::operation::ClauseOperation;
-use crate::node::CheckedBody;
+use crate::model::task::ClockOp;
+use crate::model::temporal::TimeSourceKind;
+use crate::node::{CheckedBody, CheckedNode};
+use ix_trace_rs::implements;
 
 /// Stable index of a clock in a checked timed model.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ClockId(usize);
 impl ClockId {
-    pub(crate) const fn new(index: usize) -> Self {
+    /// The clock at `index`. An id names a position and admits nothing.
+    pub const fn from_index(index: usize) -> Self {
         Self(index)
     }
     /// The position in the model's ordered clock table.
@@ -179,34 +187,6 @@ impl ClockElementBinding {
     }
 }
 
-/// Comparison applied to a clock value.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum ClockComparison {
-    /// Strictly less than the bound.
-    Less,
-    /// Less than or equal to the bound.
-    LessOrEqual,
-    /// Equal to the bound.
-    Equal,
-    /// Greater than or equal to the bound.
-    GreaterOrEqual,
-    /// Strictly greater than the bound.
-    Greater,
-}
-impl ClockComparison {
-    /// Whether a clock value satisfies the checked comparison.
-    pub fn holds(self, value: &Rational, bound: &Rational) -> bool {
-        let order = value.cmp(bound);
-        match self {
-            Self::Less => order.is_lt(),
-            Self::LessOrEqual => order.is_le(),
-            Self::Equal => order.is_eq(),
-            Self::GreaterOrEqual => order.is_ge(),
-            Self::Greater => order.is_gt(),
-        }
-    }
-}
-
 /// One checked clock constraint, detached from its source site.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CheckedClockConstraint {
@@ -214,7 +194,7 @@ pub struct CheckedClockConstraint {
     via: Vec<ClockPlaceStep>,
     slots: Vec<ClockSlotRef>,
     binding: Option<ClockElementBinding>,
-    op: ClockComparison,
+    op: ClockOp,
     bound: Rational,
     parameter: Option<usize>,
 }
@@ -225,7 +205,7 @@ impl CheckedClockConstraint {
         via: Vec<ClockPlaceStep>,
         slots: Vec<ClockSlotRef>,
         binding: Option<ClockElementBinding>,
-        op: ClockComparison,
+        op: ClockOp,
         bound: Rational,
         parameter: Option<usize>,
     ) -> Self {
@@ -256,7 +236,8 @@ impl CheckedClockConstraint {
         self.binding.as_ref()
     }
     /// Checked comparison operator.
-    pub const fn op(&self) -> ClockComparison {
+    #[implements("FR-400-AC-47")]
+    pub const fn op(&self) -> ClockOp {
         self.op
     }
     /// Exact clock bound.
@@ -314,6 +295,21 @@ impl CheckedTimedPredicate {
     /// Admitted package predicate and its slot bindings, if package-backed.
     pub fn package_expression(&self) -> Option<&super::state_graph::PackagePredicate> {
         self.package.as_ref()
+    }
+}
+
+impl super::state_graph::StatePredicate for CheckedTimedPredicate {
+    #[implements("FR-400-AC-43")]
+    fn body(&self) -> Option<CheckedNode<'_>> {
+        self.body.as_ref().map(CheckedBody::root)
+    }
+    #[implements("FR-400-AC-43")]
+    fn package_expression(&self) -> Option<&super::state_graph::PackagePredicate> {
+        self.package.as_ref()
+    }
+    #[implements("FR-400-AC-43")]
+    fn slots(&self) -> usize {
+        self.slots
     }
 }
 
@@ -797,20 +793,74 @@ pub enum CheckedUrgency {
 }
 
 /// A source-free model identity used by the evaluator's time-source match.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct CheckedTimeSourceRef {
     model: String,
     model_node: NodeKey,
+    source: TimeSourceKind,
+    tick_operation_key: Option<DeclarationKey>,
+}
+
+impl DebugWith for CheckedTimeSourceRef {
+    #[implements("FR-400-AC-61")]
+    fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
+        let Self {
+            model,
+            model_node,
+            source,
+            tick_operation_key,
+        } = self;
+        f.debug_struct("CheckedTimeSourceRef")
+            .field("model", model)
+            .field("model_node", &NodeKeyDebug(model_node, table))
+            .field("tick_operation_key", tick_operation_key)
+            .field("source", source)
+            .finish()
+    }
+}
+
+impl fmt::Debug for CheckedTimeSourceRef {
+    #[implements("FR-400-AC-61")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        standalone(f, self)
+    }
 }
 impl CheckedTimeSourceRef {
     #[cfg(feature = "construct")]
-    pub(crate) fn new(model: String, model_node: NodeKey) -> Self {
-        Self { model, model_node }
+    pub(crate) fn new(
+        model: String,
+        model_node: NodeKey,
+        source: TimeSourceKind,
+        tick_operation_key: Option<DeclarationKey>,
+    ) -> Self {
+        Self {
+            model,
+            model_node,
+            source,
+            tick_operation_key,
+        }
+    }
+    /// The model the time declaration belongs to.
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+    /// The model node of the timed state object.
+    pub fn model_node(&self) -> &NodeKey {
+        &self.model_node
+    }
+    /// The kind of the time source.
+    #[implements("FR-400-AC-53")]
+    pub fn source(&self) -> &TimeSourceKind {
+        &self.source
+    }
+    /// The declaration key of a tick source's operation.
+    #[implements("FR-400-AC-53")]
+    pub fn tick_operation_key(&self) -> Option<&DeclarationKey> {
+        self.tick_operation_key.as_ref()
     }
 }
 
 /// Source-free checked timed model used by the evaluator.
-#[derive(Debug)]
 pub struct CheckedTimedModel {
     model: String,
     model_node: NodeKey,
@@ -822,6 +872,43 @@ pub struct CheckedTimedModel {
     invariants: Vec<CheckedTimeInvariant>,
     urgency: Vec<CheckedUrgency>,
     place_nodes: Vec<NodeKey>,
+}
+
+impl DebugWith for CheckedTimedModel {
+    #[implements("FR-400-AC-61")]
+    fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
+        let Self {
+            model,
+            model_node,
+            clocks,
+            clock_parameters,
+            dimensions,
+            guards,
+            resets,
+            invariants,
+            urgency,
+            place_nodes,
+        } = self;
+        f.debug_struct("CheckedTimedModel")
+            .field("model", model)
+            .field("model_node", &NodeKeyDebug(model_node, table))
+            .field("clocks", clocks)
+            .field("clock_parameters", clock_parameters)
+            .field("dimensions", dimensions)
+            .field("guards", guards)
+            .field("resets", resets)
+            .field("invariants", invariants)
+            .field("urgency", urgency)
+            .field("place_nodes", &NodeList(place_nodes.iter(), table))
+            .finish()
+    }
+}
+
+impl fmt::Debug for CheckedTimedModel {
+    #[implements("FR-400-AC-61")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        standalone(f, self)
+    }
 }
 impl CheckedTimedModel {
     #[cfg(feature = "construct")]
@@ -875,7 +962,7 @@ impl CheckedTimedModel {
         self.clocks
             .iter()
             .enumerate()
-            .map(|(i, field)| (ClockId::new(i), field))
+            .map(|(i, field)| (ClockId::from_index(i), field))
     }
     /// Static clock dimension of an object type, if it is in the model.
     pub fn dimension(&self, owner: &EffectiveId) -> Option<u64> {

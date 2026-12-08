@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Source-free checked probabilistic claims and model values (FR-400).
 
-use super::task::ProbabilisticOperation;
+use super::task::{ProbabilisticOperation, Workload};
+
+mod predicate;
 use super::temporal::{CheckedFormula, TemporalProfile};
+use crate::key::DeclarationKey;
+use crate::model::domain_package::DomainPackageRef;
 use crate::node::CheckedBody;
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -11,6 +15,7 @@ use alloc::vec::Vec;
 use filament_exact::{Identifier, NodeKey, Rational, ValueType};
 use filament_semantic_value::fairness::FairnessConstraint;
 use ix_trace_rs::implements;
+pub use predicate::{CheckedPredicate, ClaimClockPart};
 
 /// One value and exact probability in a checked random support.
 #[derive(Clone, Debug, PartialEq)]
@@ -353,37 +358,36 @@ pub enum Bound {
     AtMost(Rational),
 }
 
-/// A checked Boolean predicate used by a probabilistic claim.
-#[derive(Clone, Debug, PartialEq)]
-pub struct CheckedPredicate {
-    body: Option<CheckedBody>,
-    package_node: Option<NodeKey>,
-    slots: usize,
+/// The model a claim is over: the `model` alias it names and the domain
+/// package the alias selects. A plain value that admits nothing.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ModelSubjectRef {
+    /// The `model` alias, as written.
+    pub alias: String,
+    /// The domain package the alias selects.
+    pub package: DomainPackageRef,
 }
-impl CheckedPredicate {
-    #[cfg(feature = "construct")]
-    pub(crate) fn new(
-        body: Option<CheckedBody>,
-        package_node: Option<NodeKey>,
-        slots: usize,
-    ) -> Self {
-        Self {
-            body,
-            package_node,
-            slots,
-        }
+
+impl ModelSubjectRef {
+    /// Whether the operation of `model` with the declaration key `key` is an
+    /// operation of this subject's model. Two units may bind one alias to two
+    /// packages (FR-480), so the alias alone does not name the model.
+    #[implements("FR-400-AC-55", "FR-480-AC-20")]
+    pub fn owns_operation(&self, model: &str, key: &DeclarationKey) -> bool {
+        self.owns(model, &key.package)
     }
-    /// Source-checked body, absent for a package predicate.
-    pub fn body(&self) -> Option<&CheckedBody> {
-        self.body.as_ref()
+
+    /// Whether `workload` is declared on this subject's model.
+    #[implements("FR-400-AC-55", "FR-480-AC-20")]
+    pub fn owns_workload(&self, workload: &Workload) -> bool {
+        self.owns(workload.model(), workload.package())
     }
-    /// Package expression node, absent for a source body.
-    pub fn package_node(&self) -> Option<&NodeKey> {
-        self.package_node.as_ref()
-    }
-    /// Evaluation slot count.
-    pub const fn slots(&self) -> usize {
-        self.slots
+
+    /// Whether the model `alias` on the package `package` is this subject's
+    /// model, for a record that carries the two as its own parts.
+    #[implements("FR-400-AC-55", "FR-480-AC-20")]
+    pub fn owns(&self, alias: &str, package: &str) -> bool {
+        alias == self.alias && package == self.package.identity
     }
 }
 
@@ -638,7 +642,7 @@ impl ClaimActivation {
 #[derive(Clone, Debug, PartialEq)]
 pub struct CheckedProbabilisticClaim {
     name: String,
-    subject: String,
+    subject: ModelSubjectRef,
     profile: TemporalProfile,
     scheduler: ProbScheduler,
     fairness: Vec<FairnessConstraint>,
@@ -655,7 +659,7 @@ impl CheckedProbabilisticClaim {
     )]
     pub(crate) fn new(
         name: String,
-        subject: String,
+        subject: ModelSubjectRef,
         profile: TemporalProfile,
         scheduler: ProbScheduler,
         fairness: Vec<FairnessConstraint>,
@@ -680,8 +684,9 @@ impl CheckedProbabilisticClaim {
     pub fn name(&self) -> &str {
         &self.name
     }
-    /// Selected model alias.
-    pub fn subject(&self) -> &str {
+    /// The selected model alias and the package it selects.
+    #[implements("FR-400-AC-54")]
+    pub fn subject(&self) -> &ModelSubjectRef {
         &self.subject
     }
     /// Checked temporal profile.

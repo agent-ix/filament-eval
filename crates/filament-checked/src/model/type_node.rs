@@ -2,6 +2,9 @@
 //! Checked type declarations read from a checked graph (FR-400).
 
 use alloc::vec::Vec;
+use core::fmt;
+use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
+use ix_trace_rs::implements;
 
 use filament_exact::{
     DecimalType, FloatType, Identifier, IntegerInterval, NodeKey, RationalDomain, TextType, UnitId,
@@ -94,7 +97,7 @@ pub enum CompositeForm {
 /// The variant payloads are non-exhaustive so other crates may read the
 /// record but can construct it only through the checker-gated
 /// `construct` module.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub enum CheckedTypeNode {
     /// A scalar type declaration.
     #[non_exhaustive]
@@ -130,6 +133,46 @@ pub enum CheckedTypeNode {
         /// The declared variants and enum ordering.
         variants: SumVariants,
     },
+}
+
+impl DebugWith for CheckedTypeNode {
+    #[implements("FR-400-AC-61")]
+    fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
+        match self {
+            Self::Scalar { node, shape } => f
+                .debug_struct("Scalar")
+                .field("node", &NodeKeyDebug(node, table))
+                .field("shape", shape)
+                .finish(),
+            Self::Composite {
+                node,
+                declaration,
+                form,
+            } => f
+                .debug_struct("Composite")
+                .field("node", &NodeKeyDebug(node, table))
+                .field("declaration", &NodeKeyDebug(declaration, table))
+                .field("form", form)
+                .finish(),
+            Self::BoundedDomain { node, bound } => f
+                .debug_struct("BoundedDomain")
+                .field("node", &NodeKeyDebug(node, table))
+                .field("bound", bound)
+                .finish(),
+            Self::Sum { node, variants } => f
+                .debug_struct("Sum")
+                .field("node", &NodeKeyDebug(node, table))
+                .field("variants", variants)
+                .finish(),
+        }
+    }
+}
+
+impl fmt::Debug for CheckedTypeNode {
+    #[implements("FR-400-AC-61")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        standalone(f, self)
+    }
 }
 
 impl CheckedTypeNode {

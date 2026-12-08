@@ -5,12 +5,16 @@ use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::fmt;
 use filament_exact::NodeKey;
 use filament_exact::{EffectiveId, ValueType};
 use filament_semantic_value::fairness::FairnessConstraint;
 use filament_semantic_value::location::ExpressionLocation;
+use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use filament_semantic_value::provenance::OccurrenceKey;
+use ix_trace_rs::implements;
 
+use super::observation::Observation;
 use super::operation::OperationKey;
 use super::temporal::{FormulaNodeId, TemporalClaim, TemporalProfile};
 use crate::node::CheckedBody;
@@ -28,18 +32,28 @@ pub enum QuantifierKind {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ObjectParameter {
     name: String,
+    alias: String,
     object: EffectiveId,
 }
 
 impl ObjectParameter {
     #[cfg(feature = "construct")]
-    pub(crate) fn new(name: String, object: EffectiveId) -> Self {
-        Self { name, object }
+    pub(crate) fn new(name: String, alias: String, object: EffectiveId) -> Self {
+        Self {
+            name,
+            alias,
+            object,
+        }
     }
 
     /// Parameter name.
     pub fn name(&self) -> &str {
         &self.name
+    }
+    /// The model alias whose model declares the type.
+    #[implements("FR-400-AC-51")]
+    pub fn alias(&self) -> &str {
+        &self.alias
     }
     /// Admitted object type.
     pub fn object(&self) -> &EffectiveId {
@@ -396,11 +410,16 @@ impl CheckedAtomCondition {
 }
 
 /// Normal-form identity members of a checked hyperproperty.
+///
+/// Equality compares every member held here. A parameter's overlapping
+/// populations are a checker-side fact and no part of it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HyperIdentity {
     aliases: Vec<String>,
     parameters: Vec<ObjectParameter>,
     prefix: Vec<(QuantifierKind, String, Vec<FairnessConstraint>)>,
+    mu_universal: Vec<u8>,
+    mu_existential: Vec<u8>,
     align_skip: Vec<OperationKey>,
     body: Vec<u8>,
     package_steps: PackageSteps,
@@ -411,6 +430,8 @@ impl HyperIdentity {
         aliases: Vec<String>,
         parameters: Vec<ObjectParameter>,
         prefix: Vec<(QuantifierKind, String, Vec<FairnessConstraint>)>,
+        mu_universal: Vec<u8>,
+        mu_existential: Vec<u8>,
         align_skip: Vec<OperationKey>,
         body: Vec<u8>,
     ) -> Self {
@@ -418,6 +439,8 @@ impl HyperIdentity {
             aliases,
             parameters,
             prefix,
+            mu_universal,
+            mu_existential,
             align_skip,
             body,
             package_steps: PackageSteps::default(),
@@ -443,6 +466,18 @@ impl HyperIdentity {
     /// Quantifier prefix with alias and fairness bindings.
     pub fn prefix(&self) -> &[(QuantifierKind, String, Vec<FairnessConstraint>)] {
         &self.prefix
+    }
+    /// Normal-form bytes of the universal `match` conjunction; empty
+    /// without a `match`.
+    #[implements("FR-400-AC-40")]
+    pub fn mu_universal(&self) -> &[u8] {
+        &self.mu_universal
+    }
+    /// Normal-form bytes of the existential `match` conjunction; empty
+    /// without a `match`.
+    #[implements("FR-400-AC-40")]
+    pub fn mu_existential(&self) -> &[u8] {
+        &self.mu_existential
     }
     /// Aligned operations skipped by the clause.
     pub fn align_skip(&self) -> &[OperationKey] {
@@ -642,26 +677,69 @@ impl RelationExecution {
 }
 
 /// A span-free checked relation over model executions.
-#[derive(Debug)]
 pub struct CheckedModelRelation {
     name: String,
     executions: Vec<RelationExecution>,
     aliases: Vec<String>,
     typed_body: CheckedBody,
     parameters: Vec<(String, ValueType)>,
+    component_reads: BTreeMap<ExpressionLocation, (usize, Observation)>,
     claim: TemporalClaim,
     identity: Option<NodeKey>,
     occurrence: Option<OccurrenceKey>,
 }
 
+impl DebugWith for CheckedModelRelation {
+    #[implements("FR-400-AC-61")]
+    fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
+        let Self {
+            name,
+            executions,
+            aliases,
+            typed_body,
+            parameters,
+            component_reads,
+            claim,
+            identity,
+            occurrence,
+        } = self;
+        f.debug_struct("CheckedModelRelation")
+            .field("name", name)
+            .field("executions", executions)
+            .field("aliases", aliases)
+            .field("typed_body", typed_body)
+            .field("parameters", parameters)
+            .field("component_reads", component_reads)
+            .field("claim", claim)
+            .field(
+                "identity",
+                &identity.as_ref().map(|key| NodeKeyDebug(key, table)),
+            )
+            .field("occurrence", occurrence)
+            .finish()
+    }
+}
+
+impl fmt::Debug for CheckedModelRelation {
+    #[implements("FR-400-AC-61")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        standalone(f, self)
+    }
+}
+
 impl CheckedModelRelation {
     #[cfg(feature = "construct")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "field-for-field checked projection constructor; grouping would duplicate the record schema"
+    )]
     pub(crate) fn new(
         name: String,
         executions: Vec<RelationExecution>,
         aliases: Vec<String>,
         typed_body: CheckedBody,
         parameters: Vec<(String, ValueType)>,
+        component_reads: BTreeMap<ExpressionLocation, (usize, Observation)>,
         claim: TemporalClaim,
         identity: Option<NodeKey>,
         occurrence: Option<OccurrenceKey>,
@@ -672,6 +750,7 @@ impl CheckedModelRelation {
             aliases,
             typed_body,
             parameters,
+            component_reads,
             claim,
             identity,
             occurrence,
@@ -696,6 +775,11 @@ impl CheckedModelRelation {
     /// Body binders in slot order.
     pub fn parameters(&self) -> &[(String, ValueType)] {
         &self.parameters
+    }
+    /// The execution index and observation selected by each model read.
+    #[implements("FR-400-AC-35")]
+    pub fn component_reads(&self) -> &BTreeMap<ExpressionLocation, (usize, Observation)> {
+        &self.component_reads
     }
     /// Claim metadata.
     pub fn claim(&self) -> &TemporalClaim {

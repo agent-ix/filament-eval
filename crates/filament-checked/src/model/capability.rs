@@ -32,6 +32,9 @@ pub enum Capability {
     ProbabilisticSatisfaction,
     /// Real-time schedulability.
     Schedulability,
+    /// Probe-only variant that forces consumers to handle new kinds.
+    #[cfg(seam_probe)]
+    __SeamProbe,
 }
 
 /// The declaration family that owns a claim in the checked package.

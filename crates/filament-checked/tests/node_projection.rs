@@ -6,7 +6,7 @@ use filament_checked::node::{
     Arithmetic, AuthoredBound, CaseArm, CheckedLiteral, Connective, ConnectiveOrigin, EndSide,
     IndexedKind, IntegerDivisionOperator, OrderedKind, RecordField, RecordSlot, Visit,
 };
-use filament_checked::{NodeKind, NodeRead};
+use filament_checked::{NodeChildIds, NodeKind, NodeRead};
 use filament_exact::{
     ArithmeticOperator, CollectionKind, CollectionType, DecimalType, EffectiveId, Integer,
     IntegerInterval, MapType, NodeKey, OrderingOperator, OriginalDeclarationKey, PathSegment,
@@ -19,9 +19,9 @@ use filament_semantic_value::declaration::{
 use filament_semantic_value::enumeration::EnumMemberIndex;
 use ix_trace_rs::trace;
 
-#[trace("FR-400-AC-11", "FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9")]
-#[test]
-fn every_operation_projects_all_children_and_retains_metadata() {
+/// One case per operation variant: the operation and its operands in
+/// evaluation order.
+fn every_operation() -> Vec<(NodeKind<usize>, Vec<usize>)> {
     let key = NodeKey::new("fixture", vec![PathSegment::Text("node".into())], 0).unwrap();
     let tuple_declaration =
         NodeKey::new("fixture", vec![PathSegment::Text("tuple".into())], 0).unwrap();
@@ -62,7 +62,7 @@ fn every_operation_projects_all_children_and_retains_metadata() {
 
     // Each entry is a distinct variant. Operand ids are unique within each
     // operation so the observed sequence detects swaps, omissions and copies.
-    let cases: Vec<(NodeKind<usize>, Vec<usize>)> = vec![
+    vec![
         (
             NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
             vec![],
@@ -380,7 +380,7 @@ fn every_operation_projects_all_children_and_retains_metadata() {
             NodeKind::StepRead {
                 field: filament_checked::node::StepIdentityField::Delivery,
                 protocol: 4,
-                node: filament_checked::construct::protocol_node_id(2),
+                node: filament_checked::model::protocol::ProtocolNodeId::new(2),
             },
             vec![],
         ),
@@ -458,8 +458,13 @@ fn every_operation_projects_all_children_and_retains_metadata() {
             },
             vec![1, 2, 3],
         ),
-    ];
+    ]
+}
 
+#[trace("FR-400-AC-11", "FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9")]
+#[test]
+fn every_operation_projects_all_children_and_retains_metadata() {
+    let cases = every_operation();
     assert_eq!(cases.len(), 75, "a canonical variant was omitted");
     for (stored, expected_children) in cases {
         let mut seen = Vec::new();
@@ -487,6 +492,35 @@ fn every_operation_projects_all_children_and_retains_metadata() {
             restored, stored,
             "metadata or operand changed for {stored:?}"
         );
+    }
+}
+
+#[trace("FR-400-AC-29")]
+#[test]
+fn every_operation_iterates_its_operands_from_either_end() {
+    for (stored, expected) in every_operation() {
+        let front: Vec<_> = NodeChildIds::new(&stored).collect();
+        assert_eq!(front, expected, "front order for {stored:?}");
+        let back: Vec<_> = NodeChildIds::new(&stored).rev().collect();
+        let reversed: Vec<_> = expected.iter().rev().copied().collect();
+        assert_eq!(back, reversed, "back order for {stored:?}");
+
+        let mut ids = NodeChildIds::new(&stored);
+        let mut remaining: std::collections::VecDeque<_> = expected.into_iter().collect();
+        let mut from_front = true;
+        loop {
+            assert_eq!(ids.len(), remaining.len(), "count for {stored:?}");
+            let (actual, wanted) = if from_front {
+                (ids.next(), remaining.pop_front())
+            } else {
+                (ids.next_back(), remaining.pop_back())
+            };
+            assert_eq!(actual, wanted, "alternating order for {stored:?}");
+            if wanted.is_none() {
+                break;
+            }
+            from_front = !from_front;
+        }
     }
 }
 

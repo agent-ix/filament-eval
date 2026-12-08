@@ -21,10 +21,12 @@ use filament_checked::model::protocol::CheckedOrdering;
 use filament_checked::model::refinement::RefinementEmissionFailure;
 use filament_checked::model::scope::CheckedScopeView;
 use filament_checked::model::state_graph::StateGraphFormView;
+use filament_checked::model::task::ClockOp;
 use filament_checked::model::task::{Arrival, Criticality, ScheduleClaim, SchedulingPolicy, Wcet};
+use filament_checked::model::temporal::TimeSourceKind;
 use filament_checked::model::temporal::{CaptureSite, FormulaNode, FormulaNodeId, TemporalProfile};
 use filament_checked::model::timed::{
-    CheckedTimedModel, CheckedUrgency, ClockComparison, ClockPlaceStep, ClockSlotRef,
+    CheckedTimedModel, CheckedUrgency, ClockPlaceStep, ClockSlotRef,
 };
 use filament_checked::node::{CheckedLiteral, NodeKind};
 use filament_exact::{
@@ -58,13 +60,32 @@ fn rational(value: i64) -> Rational {
 
 fn boolean_body(owner: &str) -> (filament_checked::node::CheckedBody, ExpressionLocation) {
     let location = ExpressionLocation::root(ExpressionOwner::Expression);
-    let body = construct::checked_body(vec![construct::node(
-        NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
-        filament_exact::ValueType::Boolean,
-        location.clone(),
-    )])
+    let body = construct::checked_body(
+        construct::body_identity(),
+        vec![construct::node(
+            NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
+            filament_exact::ValueType::Boolean,
+            location.clone(),
+        )],
+    )
     .unwrap_or_else(|| panic!("fixture body `{owner}` has a root"));
     (body, location)
+}
+
+fn occurrence(name: &str) -> filament_semantic_value::provenance::OccurrenceKey {
+    filament_semantic_value::provenance::OccurrenceKey::new(
+        node(name),
+        filament_exact::Origin::new(filament_exact::Role::new("claim"), 0),
+    )
+}
+
+fn subject() -> filament_checked::model::probabilistic::ModelSubjectRef {
+    filament_checked::model::probabilistic::ModelSubjectRef {
+        alias: "model".to_owned(),
+        package: filament_checked::model::domain_package::DomainPackageRef {
+            identity: "test/orders".to_owned(),
+        },
+    }
 }
 
 #[trace("FR-400-AC-8")]
@@ -78,6 +99,7 @@ fn expression_construct_preserves_parameter_order_body_and_slots() {
         ],
         body,
         2,
+        construct::formed_units(vec![]),
     );
 
     assert_eq!(
@@ -318,7 +340,7 @@ fn protocol_loop_proof_and_control_body_keep_bodies_and_slot_order() {
         NodeKind::Literal(CheckedLiteral(Value::Boolean(true)))
     ));
 
-    let id = construct::protocol_node_id(7);
+    let id = filament_checked::model::protocol::ProtocolNodeId::new(7);
     let (body, _) = boolean_body("control");
     let node_body =
         construct::checked_node_body(id, body, vec!["owner".to_owned(), "amount".to_owned()]);
@@ -330,7 +352,7 @@ fn protocol_loop_proof_and_control_body_keep_bodies_and_slot_order() {
     ));
     let tree = construct::checked_control_tree(vec![construct::checked_control(
         id,
-        filament_checked::model::protocol::ControlKind::Finish,
+        filament_semantic_value::protocol::ProtocolNodeKind::Finish,
         "advance".to_owned(),
         vec![],
         vec![],
@@ -351,8 +373,8 @@ fn checked_protocol_construct_preserves_subrecord_order_and_node_identities() {
         CheckedActivation, CheckedProtocol, CheckedScheduling, CheckedTerminalMember,
     };
 
-    let first = construct::protocol_node_id(2);
-    let second = construct::protocol_node_id(5);
+    let first = filament_checked::model::protocol::ProtocolNodeId::new(2);
+    let second = filament_checked::model::protocol::ProtocolNodeId::new(5);
     let channel_a = construct::checked_channel(
         "first".to_owned(),
         "left".to_owned(),
@@ -377,7 +399,7 @@ fn checked_protocol_construct_preserves_subrecord_order_and_node_identities() {
     );
     let control = construct::checked_control(
         first,
-        filament_checked::model::protocol::ControlKind::Finish,
+        filament_semantic_value::protocol::ProtocolNodeKind::Finish,
         "done".to_owned(),
         vec!["root".to_owned()],
         vec![second],
@@ -482,7 +504,7 @@ fn protocol_node_key_projection_preserves_only_evaluator_identities() {
     let binder_a = construct::checked_protocol_binder_key(
         "item".to_owned(),
         0,
-        Some(construct::protocol_node_id(3)),
+        Some(filament_checked::model::protocol::ProtocolNodeId::new(3)),
         node("binder"),
         node("integer-type"),
     );
@@ -495,8 +517,13 @@ fn protocol_node_key_projection_preserves_only_evaluator_identities() {
     );
     let keys: CheckedProtocolNodeKeys = construct::checked_protocol_node_keys(
         Some(node("clause")),
-        vec![binder_a, binder_b],
+        BTreeMap::new(),
+        BTreeMap::new(),
+        BTreeMap::new(),
         BTreeMap::from([(2, node("compensation-2")), (5, node("compensation-5"))]),
+        None,
+        vec![binder_a, binder_b],
+        vec![],
     );
 
     assert_eq!(keys.clause(), Some(&node("clause")));
@@ -505,7 +532,7 @@ fn protocol_node_key_projection_preserves_only_evaluator_identities() {
     assert_eq!(keys.binders()[0].level(), 0);
     assert_eq!(
         keys.binders()[0].introducing(),
-        Some(construct::protocol_node_id(3))
+        Some(filament_checked::model::protocol::ProtocolNodeId::new(3))
     );
     assert_eq!(keys.binders()[0].node(), &node("binder"));
     assert_eq!(keys.binders()[0].semantic_type(), &node("integer-type"));
@@ -774,6 +801,7 @@ fn probabilistic_model_preserves_values_and_declaration_order_without_sites() {
         5,
         "weights".to_owned(),
         "model".to_owned(),
+        "test/orders".to_owned(),
         Some(key("model")),
         vec![(operation.clone(), rational(8))],
     );
@@ -951,6 +979,9 @@ fn temporal_clause_construct_preserves_claim_formula_and_activation_projection()
         vec![],
         claim.clone(),
         CaptureSite::Activations,
+        BTreeMap::new(),
+        None,
+        false,
     );
 
     assert_eq!(clause.name(), "eventually");
@@ -999,6 +1030,7 @@ fn refinement_construct_preserves_subject_identity_and_emission_outcome() {
         Some(node("concrete-subject")),
         true,
         None,
+        vec![],
     );
 
     assert_eq!(refinement.name(), "r");
@@ -1044,6 +1076,7 @@ fn refinement_construct_preserves_subject_identity_and_emission_outcome() {
         None,
         false,
         Some(RefinementEmissionFailure::MissingSubject),
+        vec![],
     );
     assert_eq!(
         missing_subject.emission(),
@@ -1054,7 +1087,11 @@ fn refinement_construct_preserves_subject_identity_and_emission_outcome() {
 #[trace("FR-400-AC-8")]
 #[test]
 fn probabilistic_claim_construct_preserves_form_activation_and_identity() {
-    let predicate = construct::checked_probabilistic_predicate(None, Some(node("predicate")), 2);
+    let predicate = construct::checked_probabilistic_predicate(
+        None,
+        Some((occurrence("claim"), node("predicate"))),
+        2,
+    );
     let activation = construct::claim_activation(
         Some("item".to_owned()),
         Some(Box::new(filament_exact::ValueType::Integer)),
@@ -1062,7 +1099,7 @@ fn probabilistic_claim_construct_preserves_form_activation_and_identity() {
     );
     let claim = construct::checked_probabilistic_claim(
         "eventually_empty".to_owned(),
-        "model".to_owned(),
+        subject(),
         filament_checked::model::temporal::TemporalProfile::InfiniteTrace,
         ProbScheduler::Every,
         vec![],
@@ -1080,7 +1117,7 @@ fn probabilistic_claim_construct_preserves_form_activation_and_identity() {
     );
 
     assert_eq!(claim.name(), "eventually_empty");
-    assert_eq!(claim.subject(), "model");
+    assert_eq!(claim.subject(), &subject());
     assert_eq!(
         claim.profile(),
         filament_checked::model::temporal::TemporalProfile::InfiniteTrace
@@ -1134,7 +1171,11 @@ fn probabilistic_claim_activation_preserves_absent_guard() {
 #[trace("FR-186-AC-8")]
 #[test]
 fn probabilistic_claim_activation_preserves_package_guard_and_slots() {
-    let guard = construct::checked_probabilistic_predicate(None, Some(node("activation_guard")), 3);
+    let guard = construct::checked_probabilistic_predicate(
+        None,
+        Some((occurrence("claim"), node("activation_guard"))),
+        3,
+    );
     let activation = construct::claim_activation(
         Some("item".to_owned()),
         Some(Box::new(filament_exact::ValueType::Integer)),
@@ -1217,6 +1258,7 @@ fn state_graph_claim_construct_preserves_form_variant_and_outer_claim() {
 fn hyper_clause_construct_preserves_formula_identity_and_evaluator_order() {
     let parameter = construct::hyper_object_parameter(
         "left".to_owned(),
+        "left".to_owned(),
         EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "Counter")),
     );
     let quantifier = construct::checked_quantifier(
@@ -1235,6 +1277,8 @@ fn hyper_clause_construct_preserves_formula_identity_and_evaluator_order() {
         vec!["left".to_owned()],
         vec![parameter.clone()],
         vec![(QuantifierKind::Forall, "left".to_owned(), vec![])],
+        vec![],
+        vec![],
         vec![operation("advance")],
         vec![1, 3, 5],
     );
@@ -1308,6 +1352,8 @@ fn package_step_predicates_and_align_skip_build_read_and_affect_identity_equalit
             vec![],
             vec![],
             vec![],
+            vec![],
+            vec![],
             vec![1],
             vec![predicate],
             vec![],
@@ -1322,7 +1368,10 @@ fn package_step_predicates_and_align_skip_build_read_and_affect_identity_equalit
     assert_eq!(predicate.variables(), ["left".to_owned()]);
     assert_eq!(predicate.reads().len(), 2);
     assert_eq!(predicate.slots().len(), 2);
-    assert!(predicate.slots().iter().all(|s| predicate.reads().contains(s)));
+    assert!(predicate
+        .slots()
+        .iter()
+        .all(|s| predicate.reads().contains(s)));
     assert_eq!(predicate.condition(), (&node("mu-condition"), 2));
     assert_eq!(steps.align_skip(), [node("advance")]);
     let clause = construct::checked_hyper_clause(
@@ -1351,7 +1400,15 @@ fn package_step_predicates_and_align_skip_build_read_and_affect_identity_equalit
     assert_eq!(clause.package_steps().align_skip(), [node("advance")]);
     assert_eq!(identity, build("advance"));
     assert_ne!(identity, build("other"));
-    let plain = construct::hyper_identity(vec!["left".to_owned()], vec![], vec![], vec![], vec![1]);
+    let plain = construct::hyper_identity(
+        vec!["left".to_owned()],
+        vec![],
+        vec![],
+        vec![],
+        vec![],
+        vec![],
+        vec![1],
+    );
     assert_ne!(identity, plain);
     assert!(plain.package_steps().mu_universal().is_empty());
 }
@@ -1413,6 +1470,7 @@ fn model_relation_construct_preserves_execution_aliases_and_identity() {
         vec!["left".to_owned(), "right".to_owned()],
         body,
         vec![("x".to_owned(), filament_exact::ValueType::Integer)],
+        BTreeMap::new(),
         claim.clone(),
         Some(node("relation")),
         None,
@@ -1540,8 +1598,8 @@ fn timed_model_projection_preserves_nested_clock_semantics_and_order() {
     use filament_checked::model::timed::{CheckedClockField, CheckedClockWritten as Written};
 
     let owner = EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "Timer"));
-    let first_id = construct::clock_id(0);
-    let second_id = construct::clock_id(1);
+    let first_id = filament_checked::model::timed::ClockId::from_index(0);
+    let second_id = filament_checked::model::timed::ClockId::from_index(1);
     let shape = construct::clock_collection_shape(true, false, 0, Some(3), false);
     let first_clock: CheckedClockField = construct::checked_clock_field(
         owner.clone(),
@@ -1570,7 +1628,7 @@ fn timed_model_projection_preserves_nested_clock_semantics_and_order() {
         vec![ClockPlaceStep::Field("peer".to_owned())],
         vec![ClockSlotRef::Family],
         Some(binding.clone()),
-        ClockComparison::LessOrEqual,
+        ClockOp::LessOrEqual,
         rational(8),
         Some(2),
     );
@@ -1580,11 +1638,14 @@ fn timed_model_projection_preserves_nested_clock_semantics_and_order() {
             ("item".to_owned(), filament_exact::ValueType::Integer),
         ],
         Some(
-            construct::checked_body(vec![construct::node(
-                NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
-                filament_exact::ValueType::Boolean,
-                ExpressionLocation::root(ExpressionOwner::Expression),
-            )])
+            construct::checked_body(
+                construct::body_identity(),
+                vec![construct::node(
+                    NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
+                    filament_exact::ValueType::Boolean,
+                    ExpressionLocation::root(ExpressionOwner::Expression),
+                )],
+            )
             .unwrap(),
         ),
         Some(construct::package_predicate(
@@ -1706,14 +1767,21 @@ fn timed_model_projection_preserves_nested_clock_semantics_and_order() {
         ],
         vec![node("place-0"), node("place-1")],
     );
-    let source = construct::checked_time_source_ref("Timer".to_owned(), node("model"));
+    let source = construct::checked_time_source_ref(
+        "Timer".to_owned(),
+        node("model"),
+        TimeSourceKind::Dense,
+        None,
+    );
 
     assert_eq!(timed.model(), "Timer");
     assert_eq!(timed.model_node(), &node("model"));
     assert!(timed.is_timed_by(&source));
     assert!(!timed.is_timed_by(&construct::checked_time_source_ref(
         "Other".to_owned(),
-        node("model")
+        node("model"),
+        TimeSourceKind::Dense,
+        None,
     )));
     assert_eq!(
         timed
@@ -1758,7 +1826,7 @@ fn timed_model_projection_preserves_nested_clock_semantics_and_order() {
     assert_eq!(part.binders()[0].slot(), ClockSlotRef::Family);
     assert!(part.empty_collection_branch());
     assert_eq!(part.clocks()[0].parameter(), Some(2));
-    assert_eq!(part.clocks()[0].op(), ClockComparison::LessOrEqual);
+    assert_eq!(part.clocks()[0].op(), ClockOp::LessOrEqual);
     assert_eq!(part.clocks()[0].bound(), &rational(8));
     assert_eq!(
         part.clocks()[0].via(),

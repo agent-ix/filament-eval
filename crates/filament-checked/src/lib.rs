@@ -20,7 +20,10 @@ pub mod key;
 pub mod model;
 pub mod node;
 
-pub use node::{CheckedBody, CheckedNode, Node, NodeKind, NodeRead};
+pub use node::{
+    BodyIdentity, BodyLookupKey, CheckedBody, CheckedChildren, CheckedNode, Node, NodeChildIds,
+    NodeKind, NodeRead,
+};
 
 /// The only constructors of a checked term. Enabled by the checker alone.
 #[cfg(feature = "construct")]
@@ -64,12 +67,12 @@ pub mod construct {
         CheckedControlTree, CheckedDeadline, CheckedFence, CheckedFifoOrdering, CheckedLifetime,
         CheckedLoopProof, CheckedMemory, CheckedNodeBody, CheckedObligations,
         CheckedOperationNodes, CheckedOwner, CheckedParallel, CheckedParallelMemory,
-        CheckedProtocol, CheckedProtocolBinderKey, CheckedProtocolFairness,
-        CheckedProtocolNodeKeys, CheckedProtocolTarget, CheckedRecommendation, CheckedRecovery,
-        CheckedRelated, CheckedRelationship, CheckedRepeat, CheckedReplicatedRole,
-        CheckedRequirement, CheckedRetry, CheckedRole, CheckedScheduling, CheckedSlotBinder,
-        CheckedSlotScopes, CheckedSlots, CheckedTerminalMember, CheckedVia, ConnectionDirection,
-        ControlKind, EdgeKind, Port, PortRef, ProtocolNodeId,
+        CheckedProtocol, CheckedProtocolBinderKey, CheckedProtocolExpressionBindings,
+        CheckedProtocolFairness, CheckedProtocolNodeKeys, CheckedProtocolTarget,
+        CheckedRecommendation, CheckedRecovery, CheckedRelated, CheckedRelationship, CheckedRepeat,
+        CheckedReplicatedRole, CheckedRequirement, CheckedRetry, CheckedRole, CheckedScheduling,
+        CheckedSlotBinder, CheckedSlotScopes, CheckedSlots, CheckedTerminalMember, CheckedVia,
+        ConnectionDirection, EdgeKind, Port, PortRef, ProtocolNodeId,
     };
     use crate::model::refinement::{
         CheckedFieldRow, CheckedHistoryRow, CheckedHistoryUpdate, CheckedObjectRow,
@@ -89,6 +92,7 @@ pub mod construct {
         Arrival, CheckedModeSwitch, CheckedRelease, CheckedScheduleClaim, CheckedTaskSet,
         CheckedTaskSets, Criticality, ProbabilisticOperation, ScheduleClaim, Task, Wcet, Workload,
     };
+    use crate::model::temporal::CheckedAggregate;
     use crate::model::temporal::{
         CaptureSite, CheckedAggregateConditions, CheckedFormula, CheckedTemporalClause,
         CheckedTemporalClauseNode, FormulaNode, FormulaNodeId, ModelTimeBinding, TemporalClaim,
@@ -100,7 +104,7 @@ pub mod construct {
         CheckedTypeNode, CompositeForm, ScalarShape, SumVariant, SumVariants,
     };
     use crate::node::AuthoredBound;
-    use crate::node::{CheckedBody, Node, NodeId};
+    use crate::node::{BodyIdentity, CheckedBody, Node, NodeId};
     use crate::NodeKind;
     use filament_semantic_value::temporal::StateClauseKind;
 
@@ -377,6 +381,7 @@ pub mod construct {
         concrete_subject: Option<NodeKey>,
         proof_eligible: bool,
         emission_failure: Option<RefinementEmissionFailure>,
+        concrete_object_types: alloc::vec::Vec<EffectiveId>,
     ) -> CheckedRefinement {
         CheckedRefinement::new(
             name,
@@ -393,6 +398,7 @@ pub mod construct {
             concrete_subject,
             proof_eligible,
             emission_failure,
+            concrete_object_types,
         )
     }
 
@@ -431,13 +437,30 @@ pub mod construct {
         FractionMeasure::new(predicate, window, timed_window, weight)
     }
 
-    /// Construct a checked probabilistic predicate.
+    /// Construct a probabilistic-claim predicate over the discrete state: a
+    /// source body, or a package predicate's claim occurrence and node.
     pub fn checked_probabilistic_predicate(
         body: Option<CheckedBody>,
-        package_node: Option<NodeKey>,
+        package: Option<(filament_semantic_value::provenance::OccurrenceKey, NodeKey)>,
         slots: usize,
     ) -> CheckedPredicate {
-        CheckedPredicate::new(body, package_node, slots)
+        CheckedPredicate::new(body, package, slots)
+    }
+
+    /// Construct a predicate that reads a clock, from its convex parts.
+    pub fn checked_clocked_predicate(
+        slots: usize,
+        parts: alloc::vec::Vec<crate::model::probabilistic::ClaimClockPart>,
+    ) -> CheckedPredicate {
+        CheckedPredicate::clocked(slots, parts)
+    }
+
+    /// Construct one convex part of a clock-reading predicate.
+    pub fn claim_clock_part(
+        data: Option<CheckedPredicate>,
+        clocks: alloc::vec::Vec<crate::model::timed::CheckedClockConstraint>,
+    ) -> crate::model::probabilistic::ClaimClockPart {
+        crate::model::probabilistic::ClaimClockPart::new(data, clocks)
     }
 
     /// Construct a checked bounded temporal event formula.
@@ -473,7 +496,7 @@ pub mod construct {
     )]
     pub fn checked_probabilistic_claim(
         name: alloc::string::String,
-        subject: alloc::string::String,
+        subject: crate::model::probabilistic::ModelSubjectRef,
         profile: crate::model::temporal::TemporalProfile,
         scheduler: ProbScheduler,
         fairness: alloc::vec::Vec<filament_semantic_value::fairness::FairnessConstraint>,
@@ -620,7 +643,27 @@ pub mod construct {
         CheckedAggregateConditions::new(value, filter, predicate, threshold)
     }
 
-    /// Construct a source-free checked temporal clause.
+    /// Construct a checked duration window.
+    pub fn duration_window(
+        lower: filament_exact::Rational,
+        upper: filament_exact::Rational,
+        unit: NodeKey,
+    ) -> crate::model::temporal::DurationWindow {
+        crate::model::temporal::DurationWindow::new(lower, upper, unit)
+    }
+
+    /// Construct the checked term of one window aggregate.
+    pub fn checked_aggregate(
+        kind: crate::model::temporal::AggregateKind,
+        window: crate::model::temporal::AggregateWindow,
+        min_count: u64,
+        comparison: crate::model::task::ClockOp,
+    ) -> CheckedAggregate {
+        CheckedAggregate::new(kind, window, min_count, comparison)
+    }
+
+    /// Construct a source-free checked temporal clause. `time_bound` says
+    /// the clause's intervals are read in a time binding or role unit.
     #[allow(clippy::too_many_arguments)]
     pub fn checked_temporal_clause(
         name: alloc::string::String,
@@ -637,6 +680,9 @@ pub mod construct {
         protocol_fairness: alloc::vec::Vec<crate::model::protocol::CheckedProtocolFairness>,
         claim: TemporalClaim,
         capture_site: CaptureSite,
+        aggregates: alloc::collections::BTreeMap<usize, CheckedAggregate>,
+        property_form: Option<filament_semantic_value::fairness::PropertyForm>,
+        time_bound: bool,
     ) -> CheckedTemporalClause {
         CheckedTemporalClause::new(
             name,
@@ -653,6 +699,9 @@ pub mod construct {
             protocol_fairness,
             claim,
             capture_site,
+            aggregates,
+            property_form,
+            time_bound,
         )
     }
 
@@ -687,8 +736,9 @@ pub mod construct {
         parameters: alloc::vec::Vec<(alloc::string::String, ValueType)>,
         body: CheckedBody,
         slots: usize,
+        formed_units: FormedUnits,
     ) -> CheckedExpression {
-        CheckedExpression::new(parameters, body, slots)
+        CheckedExpression::new(parameters, body, slots, formed_units)
     }
 
     /// Construct a checked loop proof.
@@ -718,15 +768,10 @@ pub mod construct {
         NodeKind::StepIdentityProject { operand, member }
     }
 
-    /// Construct a protocol control identity.
-    pub const fn protocol_node_id(index: usize) -> ProtocolNodeId {
-        ProtocolNodeId::new(index)
-    }
-
     /// Construct a checked control node.
     pub fn checked_control(
         node: ProtocolNodeId,
-        kind: ControlKind,
+        kind: filament_semantic_value::protocol::ProtocolNodeKind,
         name: alloc::string::String,
         path: alloc::vec::Vec<alloc::string::String>,
         children: alloc::vec::Vec<ProtocolNodeId>,
@@ -862,12 +907,38 @@ pub mod construct {
     }
 
     /// Construct the protocol identity projection consumed by the evaluator.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "field-for-field checked projection constructor; grouping would duplicate the record schema"
+    )]
     pub fn checked_protocol_node_keys(
         clause: Option<NodeKey>,
-        binders: alloc::vec::Vec<CheckedProtocolBinderKey>,
+        nodes: alloc::collections::BTreeMap<ProtocolNodeId, NodeKey>,
+        channels: alloc::collections::BTreeMap<alloc::string::String, NodeKey>,
+        roles: alloc::collections::BTreeMap<alloc::string::String, NodeKey>,
         compensations: alloc::collections::BTreeMap<usize, NodeKey>,
+        terminal: Option<NodeKey>,
+        binders: alloc::vec::Vec<CheckedProtocolBinderKey>,
+        expressions: alloc::vec::Vec<CheckedProtocolExpressionBindings>,
     ) -> CheckedProtocolNodeKeys {
-        CheckedProtocolNodeKeys::new(clause, binders, compensations)
+        CheckedProtocolNodeKeys::new(
+            clause,
+            nodes,
+            channels,
+            roles,
+            compensations,
+            terminal,
+            binders,
+            expressions,
+        )
+    }
+
+    /// Construct the parameter identities of one protocol expression.
+    pub fn checked_protocol_expression_bindings(
+        location: ExpressionLocation,
+        binders: alloc::vec::Vec<CheckedProtocolBinderKey>,
+    ) -> CheckedProtocolExpressionBindings {
+        CheckedProtocolExpressionBindings::new(location, binders)
     }
 
     /// Construct one checked capture initializer.
@@ -1282,10 +1353,11 @@ pub mod construct {
         declared: usize,
         name: alloc::string::String,
         model: alloc::string::String,
+        package: alloc::string::String,
         model_key: Option<DeclarationKey>,
         operations: alloc::vec::Vec<(ProbabilisticOperation, filament_exact::Rational)>,
     ) -> Workload {
-        Workload::new(declared, name, model, model_key, operations)
+        Workload::new(declared, name, model, package, model_key, operations)
     }
 
     /// Construct a resolved probabilistic operation.
@@ -1302,9 +1374,10 @@ pub mod construct {
     /// Construct an admitted hyperproperty object parameter.
     pub fn hyper_object_parameter(
         name: alloc::string::String,
+        alias: alloc::string::String,
         object: EffectiveId,
     ) -> ObjectParameter {
-        ObjectParameter::new(name, object)
+        ObjectParameter::new(name, alias, object)
     }
 
     /// Construct one checked hyperproperty quantifier.
@@ -1371,6 +1444,10 @@ pub mod construct {
     }
 
     /// Construct the source-free semantic identity of a hyperproperty.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "field-for-field checked projection constructor; grouping would duplicate the record schema"
+    )]
     pub fn hyper_identity(
         aliases: alloc::vec::Vec<alloc::string::String>,
         parameters: alloc::vec::Vec<ObjectParameter>,
@@ -1379,10 +1456,20 @@ pub mod construct {
             alloc::string::String,
             alloc::vec::Vec<filament_semantic_value::fairness::FairnessConstraint>,
         )>,
+        mu_universal_bytes: alloc::vec::Vec<u8>,
+        mu_existential_bytes: alloc::vec::Vec<u8>,
         align_skip: alloc::vec::Vec<crate::model::operation::OperationKey>,
         body: alloc::vec::Vec<u8>,
     ) -> HyperIdentity {
-        HyperIdentity::new(aliases, parameters, prefix, align_skip, body)
+        HyperIdentity::new(
+            aliases,
+            parameters,
+            prefix,
+            mu_universal_bytes,
+            mu_existential_bytes,
+            align_skip,
+            body,
+        )
     }
 
     /// Construct one package-form step predicate from a lowered condition node.
@@ -1407,15 +1494,28 @@ pub mod construct {
             alloc::string::String,
             alloc::vec::Vec<filament_semantic_value::fairness::FairnessConstraint>,
         )>,
+        mu_universal_bytes: alloc::vec::Vec<u8>,
+        mu_existential_bytes: alloc::vec::Vec<u8>,
         align_skip: alloc::vec::Vec<crate::model::operation::OperationKey>,
         body: alloc::vec::Vec<u8>,
         mu_universal: alloc::vec::Vec<PackageStepPredicate>,
         mu_existential: alloc::vec::Vec<PackageStepPredicate>,
         package_align_skip: alloc::vec::Vec<NodeKey>,
     ) -> HyperIdentity {
-        HyperIdentity::new(aliases, parameters, prefix, align_skip, body).with_package_steps(
-            PackageSteps::new(mu_universal, mu_existential, package_align_skip),
+        HyperIdentity::new(
+            aliases,
+            parameters,
+            prefix,
+            mu_universal_bytes,
+            mu_existential_bytes,
+            align_skip,
+            body,
         )
+        .with_package_steps(PackageSteps::new(
+            mu_universal,
+            mu_existential,
+            package_align_skip,
+        ))
     }
 
     /// Construct a source-free checked hyperproperty clause.
@@ -1469,18 +1569,31 @@ pub mod construct {
     }
 
     /// Construct a span-free checked model relation.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "field-for-field checked projection constructor; grouping would duplicate the record schema"
+    )]
     pub fn checked_model_relation(
         name: alloc::string::String,
         executions: alloc::vec::Vec<RelationExecution>,
         aliases: alloc::vec::Vec<alloc::string::String>,
         body: CheckedBody,
         parameters: alloc::vec::Vec<(alloc::string::String, ValueType)>,
+        component_reads: alloc::collections::BTreeMap<ExpressionLocation, (usize, Observation)>,
         claim: crate::model::temporal::TemporalClaim,
         identity: Option<NodeKey>,
         occurrence: Option<filament_semantic_value::provenance::OccurrenceKey>,
     ) -> CheckedModelRelation {
         CheckedModelRelation::new(
-            name, executions, aliases, body, parameters, claim, identity, occurrence,
+            name,
+            executions,
+            aliases,
+            body,
+            parameters,
+            component_reads,
+            claim,
+            identity,
+            occurrence,
         )
     }
 
@@ -1530,10 +1643,15 @@ pub mod construct {
         Node::new(kind, value_type, location)
     }
 
-    /// Construct a checked body whose final node is its root. Returns `None`
-    /// for an empty node arena.
-    pub fn checked_body(nodes: Vec<Node>) -> Option<CheckedBody> {
-        CheckedBody::try_new(nodes)
+    /// Mint the process-local identity of a body about to be built.
+    pub fn body_identity() -> BodyIdentity {
+        BodyIdentity::mint()
+    }
+
+    /// Construct a checked body whose final node is its root, owned by
+    /// `identity`. Returns `None` for an empty node arena.
+    pub fn checked_body(identity: BodyIdentity, nodes: Vec<Node>) -> Option<CheckedBody> {
+        CheckedBody::try_new(identity, nodes)
     }
 
     /// Create the node id assigned to one position in a checked body.
@@ -1850,11 +1968,6 @@ pub mod construct {
         SumVariants::from_admitted(variants, ordered)
     }
 
-    /// Construct a checked timed-model clock identity.
-    pub const fn clock_id(index: usize) -> crate::model::timed::ClockId {
-        crate::model::timed::ClockId::new(index)
-    }
-
     /// Construct a checked timed collection shape.
     pub const fn clock_collection_shape(
         ordered: bool,
@@ -1893,7 +2006,7 @@ pub mod construct {
         via: Vec<crate::model::timed::ClockPlaceStep>,
         slots: Vec<crate::model::timed::ClockSlotRef>,
         binding: Option<crate::model::timed::ClockElementBinding>,
-        op: crate::model::timed::ClockComparison,
+        op: crate::model::task::ClockOp,
         bound: filament_exact::Rational,
         parameter: Option<usize>,
     ) -> crate::model::timed::CheckedClockConstraint {
@@ -2057,8 +2170,15 @@ pub mod construct {
     pub fn checked_time_source_ref(
         model: alloc::string::String,
         model_node: NodeKey,
+        source: TimeSourceKind,
+        tick_operation_key: Option<DeclarationKey>,
     ) -> crate::model::timed::CheckedTimeSourceRef {
-        crate::model::timed::CheckedTimeSourceRef::new(model, model_node)
+        crate::model::timed::CheckedTimeSourceRef::new(
+            model,
+            model_node,
+            source,
+            tick_operation_key,
+        )
     }
 
     /// Construct a source-free checked timed model.

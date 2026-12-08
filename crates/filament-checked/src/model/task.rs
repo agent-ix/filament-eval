@@ -4,7 +4,10 @@
 use crate::key::DeclarationKey;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::fmt;
 use filament_exact::{NodeKey, Rational};
+use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug, With};
+use ix_trace_rs::implements;
 
 /// A checked periodic or sporadic arrival model.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -121,25 +124,75 @@ pub enum SchedulingPolicy {
     Amc,
 }
 
-/// A clock comparison operator.
+/// The five-way comparison a clock constraint and a window aggregate apply.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[allow(missing_docs)]
 pub enum ClockOp {
+    /// Strictly less than the bound.
     Less,
+    /// Less than or equal to the bound.
     LessOrEqual,
+    /// Equal to the bound.
     Equal,
+    /// Greater than or equal to the bound.
     GreaterOrEqual,
+    /// Strictly greater than the bound.
     Greater,
+}
+impl ClockOp {
+    /// Whether `value` satisfies the comparison with `bound`.
+    pub fn holds(self, value: &Rational, bound: &Rational) -> bool {
+        let order = value.cmp(bound);
+        match self {
+            Self::Less => order.is_lt(),
+            Self::LessOrEqual => order.is_le(),
+            Self::Equal => order.is_eq(),
+            Self::GreaterOrEqual => order.is_ge(),
+            Self::Greater => order.is_gt(),
+        }
+    }
 }
 
 /// One task set's source-free timing domain and tasks.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct CheckedTaskSet {
     name: String,
     unit: Option<String>,
     unit_node: Option<NodeKey>,
     dimension_node: Option<NodeKey>,
     tasks: Vec<Task>,
+}
+
+impl DebugWith for CheckedTaskSet {
+    #[implements("FR-400-AC-61")]
+    fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
+        let Self {
+            name,
+            unit,
+            unit_node,
+            dimension_node,
+            tasks,
+        } = self;
+        f.debug_struct("CheckedTaskSet")
+            .field("name", name)
+            .field("unit", unit)
+            .field(
+                "unit_node",
+                &unit_node.as_ref().map(|key| NodeKeyDebug(key, table)),
+            )
+            .field(
+                "dimension_node",
+                &dimension_node.as_ref().map(|key| NodeKeyDebug(key, table)),
+            )
+            .field("tasks", tasks)
+            .finish()
+    }
+}
+
+impl fmt::Debug for CheckedTaskSet {
+    #[implements("FR-400-AC-61")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        standalone(f, self)
+    }
 }
 
 impl CheckedTaskSet {
@@ -304,12 +357,37 @@ impl CheckedModeSwitch {
 }
 
 /// Source-free task sets and evaluator-visible scheduling premises.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Default, Eq, PartialEq)]
 pub struct CheckedTaskSets {
     task_sets: Vec<CheckedTaskSet>,
     claims: Vec<CheckedScheduleClaim>,
     releases: Vec<CheckedRelease>,
     mode_switches: Vec<CheckedModeSwitch>,
+}
+
+impl DebugWith for CheckedTaskSets {
+    #[implements("FR-400-AC-61")]
+    fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
+        let Self {
+            task_sets,
+            claims,
+            releases,
+            mode_switches,
+        } = self;
+        f.debug_struct("CheckedTaskSets")
+            .field("task_sets", &With(task_sets, table))
+            .field("claims", claims)
+            .field("releases", releases)
+            .field("mode_switches", mode_switches)
+            .finish()
+    }
+}
+
+impl fmt::Debug for CheckedTaskSets {
+    #[implements("FR-400-AC-61")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        standalone(f, self)
+    }
 }
 
 impl CheckedTaskSets {
@@ -414,6 +492,7 @@ pub struct Workload {
     declared: usize,
     name: String,
     model: String,
+    package: String,
     model_key: Option<DeclarationKey>,
     operations: Vec<(ProbabilisticOperation, Rational)>,
 }
@@ -424,6 +503,7 @@ impl Workload {
         declared: usize,
         name: String,
         model: String,
+        package: String,
         model_key: Option<DeclarationKey>,
         operations: Vec<(ProbabilisticOperation, Rational)>,
     ) -> Self {
@@ -431,6 +511,7 @@ impl Workload {
             declared,
             name,
             model,
+            package,
             model_key,
             operations,
         }
@@ -446,6 +527,11 @@ impl Workload {
     /// Model alias.
     pub fn model(&self) -> &str {
         &self.model
+    }
+    /// The identity of the domain package the model alias is bound to.
+    #[implements("FR-400-AC-56")]
+    pub fn package(&self) -> &str {
+        &self.package
     }
     /// Model node identity when the alias has a package node.
     pub fn model_key(&self) -> Option<&DeclarationKey> {

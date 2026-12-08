@@ -30,29 +30,35 @@ fn read(field: StepIdentityField, protocol: usize, node: usize) -> StepIdentityR
     StepIdentityRead {
         field,
         protocol,
-        node: construct::protocol_node_id(node),
+        node: filament_checked::model::protocol::ProtocolNodeId::new(node),
     }
 }
 
 /// A body whose single node is the given step read, typed `Option<Integer>`.
 fn read_body(step: StepIdentityRead) -> CheckedBody {
     let kind = construct::step_read(step.field, step.protocol, step.node);
-    construct::checked_body(vec![construct::node(
-        kind,
-        ValueType::Option(std::sync::Arc::new(ValueType::Integer)),
-        location(),
-    )])
+    construct::checked_body(
+        construct::body_identity(),
+        vec![construct::node(
+            kind,
+            ValueType::Option(std::sync::Arc::new(ValueType::Integer)),
+            location(),
+        )],
+    )
     .unwrap()
 }
 
 fn literal_body() -> CheckedBody {
-    construct::checked_body(vec![construct::node(
-        NodeKind::Literal(filament_checked::node::CheckedLiteral(
-            filament_exact::Value::Boolean(true),
-        )),
-        ValueType::Boolean,
-        location(),
-    )])
+    construct::checked_body(
+        construct::body_identity(),
+        vec![construct::node(
+            NodeKind::Literal(filament_checked::node::CheckedLiteral(
+                filament_exact::Value::Boolean(true),
+            )),
+            ValueType::Boolean,
+            location(),
+        )],
+    )
     .unwrap()
 }
 
@@ -90,6 +96,9 @@ fn clause_node_with_aggregates(
         vec![],
         claim,
         CaptureSite::Activations,
+        BTreeMap::new(),
+        None,
+        false,
     );
     construct::checked_temporal_clause_node(
         clause,
@@ -117,7 +126,10 @@ fn a_step_read_node_keeps_its_field_protocol_and_target() {
         } => {
             assert_eq!(*field, StepIdentityField::Effect);
             assert_eq!(*protocol, 3);
-            assert_eq!(*node, construct::protocol_node_id(5));
+            assert_eq!(
+                *node,
+                filament_checked::model::protocol::ProtocolNodeId::new(5)
+            );
         }
         other => panic!("not a step read: {other:?}"),
     }
@@ -223,22 +235,25 @@ fn a_clause_enumerates_the_read_in_each_aggregate_body() {
 fn a_step_identity_projection_keeps_its_operand_and_member() {
     for member in [StepIdentityMember::Index, StepIdentityMember::Message] {
         let operand = construct::node_id(0);
-        let body = construct::checked_body(vec![
-            construct::node(
-                construct::step_read(
-                    StepIdentityField::Delivery,
-                    0,
-                    construct::protocol_node_id(1),
+        let body = construct::checked_body(
+            construct::body_identity(),
+            vec![
+                construct::node(
+                    construct::step_read(
+                        StepIdentityField::Delivery,
+                        0,
+                        filament_checked::model::protocol::ProtocolNodeId::new(1),
+                    ),
+                    ValueType::Boolean,
+                    location(),
                 ),
-                ValueType::Boolean,
-                location(),
-            ),
-            construct::node(
-                construct::step_identity_project(operand, member),
-                ValueType::Integer,
-                location(),
-            ),
-        ])
+                construct::node(
+                    construct::step_identity_project(operand, member),
+                    ValueType::Integer,
+                    location(),
+                ),
+            ],
+        )
         .unwrap();
         match body.root().kind() {
             NodeKind::StepIdentityProject {

@@ -345,7 +345,13 @@ fn a_probabilistic_claim_returns_its_subject_alias_and_package() {
             bound: Bound::AtLeast(rational(1)),
             target: ReachTarget::Always(construct::checked_probabilistic_predicate(
                 None,
-                Some(node("predicate")),
+                Some((
+                    filament_semantic_value::provenance::OccurrenceKey::new(
+                        node("claim"),
+                        filament_exact::Origin::new(filament_exact::Role::new("claim"), 0),
+                    ),
+                    node("predicate"),
+                )),
                 0,
             )),
         },

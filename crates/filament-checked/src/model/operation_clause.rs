@@ -11,6 +11,9 @@ use filament_exact::{EffectiveId, ValueType};
 use filament_semantic_value::location::OperationClauseKind;
 use ix_trace_rs::implements;
 
+use crate::model::state_graph::StatePredicate;
+use crate::node::CheckedNode;
+
 /// A checked precondition or postcondition attached to a model operation.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CheckedOperationClause {
@@ -109,5 +112,16 @@ impl CheckedOperationClause {
     /// Whether the operation has a result binder.
     pub const fn has_result(&self) -> bool {
         self.has_result
+    }
+}
+
+impl StatePredicate for CheckedOperationClause {
+    #[implements("FR-400-AC-42")]
+    fn body(&self) -> Option<CheckedNode<'_>> {
+        Some(self.body.root())
+    }
+    #[implements("FR-400-AC-42")]
+    fn slots(&self) -> usize {
+        self.slots
     }
 }

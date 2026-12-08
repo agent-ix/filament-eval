@@ -98,6 +98,7 @@ version = "0.1.7"
 dependencies = [
  "filament-exact",
  "filament-semantic-value",
+ "filament-walk",
  "ix-trace-rs",
  "serde",
  "thiserror",
@@ -149,8 +150,8 @@ dependencies = [
 
 [[package]]
 name = "filament-semantic-value"
-version = "0.1.5"
-source = "git+https://github.com/agent-ix/filament-semantic-value?rev=0004f6e311f308066d0fe15ac20993b49df89418#0004f6e311f308066d0fe15ac20993b49df89418"
+version = "0.1.6"
+source = "git+https://github.com/agent-ix/filament-semantic-value?rev=508c1cef1adab33221ff82dcf62c43d9926e3796#508c1cef1adab33221ff82dcf62c43d9926e3796"
 dependencies = [
  "filament-canonical",
  "filament-exact",
@@ -159,6 +160,11 @@ dependencies = [
  "triomphe",
  "trybox",
 ]
+
+[[package]]
+name = "filament-walk"
+version = "0.1.2"
+source = "git+https://github.com/agent-ix/filament-walk?rev=2b92e670f05e391d872123b3883d3dd236cf6ade#2b92e670f05e391d872123b3883d3dd236cf6ade"
 
 [[package]]
 name = "generic-array"

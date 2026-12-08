@@ -2,6 +2,8 @@
 //! Source-free checked probabilistic claims and model values (FR-400).
 
 use super::task::{ProbabilisticOperation, Workload};
+
+mod predicate;
 use super::temporal::{CheckedFormula, TemporalProfile};
 use crate::key::DeclarationKey;
 use crate::model::domain_package::DomainPackageRef;
@@ -13,6 +15,7 @@ use alloc::vec::Vec;
 use filament_exact::{Identifier, NodeKey, Rational, ValueType};
 use filament_semantic_value::fairness::FairnessConstraint;
 use ix_trace_rs::implements;
+pub use predicate::{CheckedPredicate, ClaimClockPart};
 
 /// One value and exact probability in a checked random support.
 #[derive(Clone, Debug, PartialEq)]
@@ -385,40 +388,6 @@ impl ModelSubjectRef {
     #[implements("FR-400-AC-55", "FR-480-AC-20")]
     pub fn owns(&self, alias: &str, package: &str) -> bool {
         alias == self.alias && package == self.package.identity
-    }
-}
-
-/// A checked Boolean predicate used by a probabilistic claim.
-#[derive(Clone, Debug, PartialEq)]
-pub struct CheckedPredicate {
-    body: Option<CheckedBody>,
-    package_node: Option<NodeKey>,
-    slots: usize,
-}
-impl CheckedPredicate {
-    #[cfg(feature = "construct")]
-    pub(crate) fn new(
-        body: Option<CheckedBody>,
-        package_node: Option<NodeKey>,
-        slots: usize,
-    ) -> Self {
-        Self {
-            body,
-            package_node,
-            slots,
-        }
-    }
-    /// Source-checked body, absent for a package predicate.
-    pub fn body(&self) -> Option<&CheckedBody> {
-        self.body.as_ref()
-    }
-    /// Package expression node, absent for a source body.
-    pub fn package_node(&self) -> Option<&NodeKey> {
-        self.package_node.as_ref()
-    }
-    /// Evaluation slot count.
-    pub const fn slots(&self) -> usize {
-        self.slots
     }
 }
 

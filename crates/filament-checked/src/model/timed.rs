@@ -10,7 +10,7 @@ use crate::key::DeclarationKey;
 use crate::model::operation::ClauseOperation;
 use crate::model::task::ClockOp;
 use crate::model::temporal::TimeSourceKind;
-use crate::node::CheckedBody;
+use crate::node::{CheckedBody, CheckedNode};
 use ix_trace_rs::implements;
 
 /// Stable index of a clock in a checked timed model.
@@ -291,6 +291,21 @@ impl CheckedTimedPredicate {
     /// Admitted package predicate and its slot bindings, if package-backed.
     pub fn package_expression(&self) -> Option<&super::state_graph::PackagePredicate> {
         self.package.as_ref()
+    }
+}
+
+impl super::state_graph::StatePredicate for CheckedTimedPredicate {
+    #[implements("FR-400-AC-43")]
+    fn body(&self) -> Option<CheckedNode<'_>> {
+        self.body.as_ref().map(CheckedBody::root)
+    }
+    #[implements("FR-400-AC-43")]
+    fn package_expression(&self) -> Option<&super::state_graph::PackagePredicate> {
+        self.package.as_ref()
+    }
+    #[implements("FR-400-AC-43")]
+    fn slots(&self) -> usize {
+        self.slots
     }
 }
 

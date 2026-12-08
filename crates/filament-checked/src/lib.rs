@@ -437,13 +437,30 @@ pub mod construct {
         FractionMeasure::new(predicate, window, timed_window, weight)
     }
 
-    /// Construct a checked probabilistic predicate.
+    /// Construct a probabilistic-claim predicate over the discrete state: a
+    /// source body, or a package predicate's claim occurrence and node.
     pub fn checked_probabilistic_predicate(
         body: Option<CheckedBody>,
-        package_node: Option<NodeKey>,
+        package: Option<(filament_semantic_value::provenance::OccurrenceKey, NodeKey)>,
         slots: usize,
     ) -> CheckedPredicate {
-        CheckedPredicate::new(body, package_node, slots)
+        CheckedPredicate::new(body, package, slots)
+    }
+
+    /// Construct a predicate that reads a clock, from its convex parts.
+    pub fn checked_clocked_predicate(
+        slots: usize,
+        parts: alloc::vec::Vec<crate::model::probabilistic::ClaimClockPart>,
+    ) -> CheckedPredicate {
+        CheckedPredicate::clocked(slots, parts)
+    }
+
+    /// Construct one convex part of a clock-reading predicate.
+    pub fn claim_clock_part(
+        data: Option<CheckedPredicate>,
+        clocks: alloc::vec::Vec<crate::model::timed::CheckedClockConstraint>,
+    ) -> crate::model::probabilistic::ClaimClockPart {
+        crate::model::probabilistic::ClaimClockPart::new(data, clocks)
     }
 
     /// Construct a checked bounded temporal event formula.

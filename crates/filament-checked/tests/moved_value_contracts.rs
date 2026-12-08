@@ -72,6 +72,13 @@ fn boolean_body(owner: &str) -> (filament_checked::node::CheckedBody, Expression
     (body, location)
 }
 
+fn occurrence(name: &str) -> filament_semantic_value::provenance::OccurrenceKey {
+    filament_semantic_value::provenance::OccurrenceKey::new(
+        node(name),
+        filament_exact::Origin::new(filament_exact::Role::new("claim"), 0),
+    )
+}
+
 fn subject() -> filament_checked::model::probabilistic::ModelSubjectRef {
     filament_checked::model::probabilistic::ModelSubjectRef {
         alias: "model".to_owned(),
@@ -1080,7 +1087,11 @@ fn refinement_construct_preserves_subject_identity_and_emission_outcome() {
 #[trace("FR-400-AC-8")]
 #[test]
 fn probabilistic_claim_construct_preserves_form_activation_and_identity() {
-    let predicate = construct::checked_probabilistic_predicate(None, Some(node("predicate")), 2);
+    let predicate = construct::checked_probabilistic_predicate(
+        None,
+        Some((occurrence("claim"), node("predicate"))),
+        2,
+    );
     let activation = construct::claim_activation(
         Some("item".to_owned()),
         Some(Box::new(filament_exact::ValueType::Integer)),
@@ -1160,7 +1171,11 @@ fn probabilistic_claim_activation_preserves_absent_guard() {
 #[trace("FR-186-AC-8")]
 #[test]
 fn probabilistic_claim_activation_preserves_package_guard_and_slots() {
-    let guard = construct::checked_probabilistic_predicate(None, Some(node("activation_guard")), 3);
+    let guard = construct::checked_probabilistic_predicate(
+        None,
+        Some((occurrence("claim"), node("activation_guard"))),
+        3,
+    );
     let activation = construct::claim_activation(
         Some("item".to_owned()),
         Some(Box::new(filament_exact::ValueType::Integer)),

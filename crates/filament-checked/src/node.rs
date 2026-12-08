@@ -859,6 +859,7 @@ impl BodyIdentity {
     }
 
     /// Whether both are the same token.
+    #[implements("FR-400-AC-58")]
     pub fn ptr_eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
@@ -867,12 +868,14 @@ impl BodyIdentity {
     ///
     /// A key is meaningful only while a clone of its token is alive: a table
     /// keeps that clone in the entry and confirms a hit with [`Self::ptr_eq`].
+    #[implements("FR-400-AC-58")]
     pub fn lookup_key(&self) -> BodyLookupKey {
         BodyLookupKey(Arc::as_ptr(&self.0) as usize)
     }
 }
 
 impl fmt::Debug for BodyIdentity {
+    #[implements("FR-400-AC-58")]
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("BodyIdentity")
     }
@@ -886,6 +889,7 @@ impl fmt::Debug for BodyIdentity {
 pub struct BodyLookupKey(usize);
 
 impl fmt::Debug for BodyLookupKey {
+    #[implements("FR-400-AC-59")]
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("BodyLookupKey")
     }

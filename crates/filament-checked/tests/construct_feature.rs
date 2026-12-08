@@ -250,15 +250,10 @@ fn body_identity_is_read_only_without_construct() {
     );
 }
 
-/// The token has no ordering or hash, and neither it nor its key gives out an
-/// address.
+/// The token has no ordering and no hash.
 #[trace("FR-400-AC-27")]
 #[test]
-fn body_identity_exposes_no_order_hash_or_address() {
-    assert_compiles_from_external_crate(
-        "FR-400-AC-27-lookup-key-orders",
-        "use filament_checked::{BodyIdentity, BodyLookupKey};\nfn map(token: &BodyIdentity) -> std::collections::BTreeMap<BodyLookupKey, ()> { [(token.lookup_key(), ())].into() }\nfn main() {}\n",
-    );
+fn body_identity_has_no_order_or_hash() {
     for (probe, bound) in [
         ("partial-ord", "PartialOrd"),
         ("ord", "Ord"),
@@ -272,17 +267,56 @@ fn body_identity_exposes_no_order_hash_or_address() {
             "BodyIdentity",
         );
     }
-    for (probe, ty) in [("token", "BodyIdentity"), ("key", "BodyLookupKey")] {
-        assert_unavailable_from_external_crate(
-            &format!("FR-400-AC-27-private-{probe}"),
-            &format!(
-                "fn read(value: &filament_checked::{ty}) {{ let _ = &value.0; }}\nfn main() {{}}\n"
-            ),
-            ty,
-            "E0616",
-            "private",
-        );
-    }
+}
+
+/// The token's field is out of reach.
+#[trace("FR-400-AC-58")]
+#[test]
+fn the_body_identity_field_is_private() {
+    assert_unavailable_from_external_crate(
+        "FR-400-AC-58-private-token",
+        "fn read(value: &filament_checked::BodyIdentity) { let _ = &value.0; }\nfn main() {}\n",
+        "BodyIdentity",
+        "E0616",
+        "private",
+    );
+}
+
+/// The lookup key orders a map and gives out nothing else.
+#[trace("FR-400-AC-59")]
+#[test]
+fn the_body_lookup_key_orders_a_map_and_hides_its_field() {
+    assert_compiles_from_external_crate(
+        "FR-400-AC-59-lookup-key-orders",
+        "use filament_checked::{BodyIdentity, BodyLookupKey};\nfn map(token: &BodyIdentity) -> std::collections::BTreeMap<BodyLookupKey, ()> { [(token.lookup_key(), ())].into() }\nfn main() {}\n",
+    );
+    assert_unavailable_from_external_crate(
+        "FR-400-AC-59-private-key",
+        "fn read(value: &filament_checked::BodyLookupKey) { let _ = &value.0; }\nfn main() {}\n",
+        "BodyLookupKey",
+        "E0616",
+        "private",
+    );
+}
+
+/// A constructed body keeps the identity it was constructed with.
+#[trace("FR-400-AC-60")]
+#[test]
+fn a_body_identity_cannot_be_replaced() {
+    assert_unavailable_from_external_crate(
+        "FR-400-AC-60-write-field",
+        "use filament_checked::{BodyIdentity, CheckedBody};\nfn write(body: &mut CheckedBody, token: BodyIdentity) { body.identity = token; }\nfn main() {}\n",
+        "identity",
+        "E0616",
+        "private",
+    );
+    assert_unavailable_from_external_crate(
+        "FR-400-AC-60-assign-through-reference",
+        "use filament_checked::{BodyIdentity, CheckedBody};\nfn write(body: &mut CheckedBody, token: BodyIdentity) { *body.identity() = token; }\nfn main() {}\n",
+        "identity",
+        "E0594",
+        "cannot assign",
+    );
 }
 
 fn assert_unavailable_from_external_crate(

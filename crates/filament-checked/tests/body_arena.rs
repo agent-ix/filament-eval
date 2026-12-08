@@ -156,3 +156,11 @@ fn arena_traversals_charge_len_plus_two_and_stop_at_a_refusal() {
         }
     }
 }
+
+#[trace("FR-400-AC-58", "FR-400-AC-59")]
+#[test]
+fn the_token_and_its_key_print_only_their_names() {
+    let token = construct::body_identity();
+    assert_eq!(format!("{token:?}"), "BodyIdentity");
+    assert_eq!(format!("{:?}", token.lookup_key()), "BodyLookupKey");
+}

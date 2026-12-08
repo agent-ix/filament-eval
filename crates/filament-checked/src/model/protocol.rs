@@ -8,9 +8,13 @@ use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::fmt;
 use filament_exact::{EffectiveId, NodeKey, ValueType};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use filament_semantic_value::location::ExpressionLocation;
+use filament_semantic_value::node_table::{
+    standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList, With,
+};
 use filament_semantic_value::protocol::{AccessOrdering, ProtocolNodeKind};
 use ix_trace_rs::implements;
 
@@ -19,13 +23,40 @@ use ix_trace_rs::implements;
 pub struct ProtocolNodeId(usize);
 
 /// One source-free protocol binder identity used for evaluator slot supply.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct CheckedProtocolBinderKey {
     name: String,
     level: usize,
     introducing: Option<ProtocolNodeId>,
     node: NodeKey,
     semantic_type: NodeKey,
+}
+
+impl DebugWith for CheckedProtocolBinderKey {
+    #[implements("FR-400-AC-57", "FR-400-AC-61")]
+    fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
+        let Self {
+            name,
+            level,
+            introducing,
+            node,
+            semantic_type,
+        } = self;
+        f.debug_struct("CheckedProtocolBinderKey")
+            .field("name", name)
+            .field("level", level)
+            .field("introducing", introducing)
+            .field("node", &NodeKeyDebug(node, table))
+            .field("semantic_type", &NodeKeyDebug(semantic_type, table))
+            .finish()
+    }
+}
+
+impl fmt::Debug for CheckedProtocolBinderKey {
+    #[implements("FR-400-AC-57", "FR-400-AC-61")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        standalone(f, self)
+    }
 }
 
 impl CheckedProtocolBinderKey {
@@ -73,10 +104,28 @@ impl CheckedProtocolBinderKey {
 }
 
 /// Parameter identities of one checked protocol expression.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct CheckedProtocolExpressionBindings {
     location: ExpressionLocation,
     binders: Vec<CheckedProtocolBinderKey>,
+}
+
+impl DebugWith for CheckedProtocolExpressionBindings {
+    #[implements("FR-400-AC-61")]
+    fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
+        let Self { location, binders } = self;
+        f.debug_struct("CheckedProtocolExpressionBindings")
+            .field("location", location)
+            .field("binders", &With(binders, table))
+            .finish()
+    }
+}
+
+impl fmt::Debug for CheckedProtocolExpressionBindings {
+    #[implements("FR-400-AC-61")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        standalone(f, self)
+    }
 }
 
 impl CheckedProtocolExpressionBindings {
@@ -101,7 +150,7 @@ impl CheckedProtocolExpressionBindings {
 
 /// The node identities of one emitted protocol, read to connect them to its
 /// checked bodies (FR-390).
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Default, Eq, PartialEq)]
 pub struct CheckedProtocolNodeKeys {
     clause: Option<NodeKey>,
     nodes: BTreeMap<ProtocolNodeId, NodeKey>,
@@ -111,6 +160,69 @@ pub struct CheckedProtocolNodeKeys {
     terminal: Option<NodeKey>,
     binders: Vec<CheckedProtocolBinderKey>,
     expressions: Vec<CheckedProtocolExpressionBindings>,
+}
+
+impl DebugWith for CheckedProtocolNodeKeys {
+    #[implements("FR-400-AC-61")]
+    fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
+        let Self {
+            clause,
+            nodes,
+            channels,
+            roles,
+            compensations,
+            terminal,
+            binders,
+            expressions,
+        } = self;
+        f.debug_struct("CheckedProtocolNodeKeys")
+            .field(
+                "clause",
+                &clause.as_ref().map(|key| NodeKeyDebug(key, table)),
+            )
+            .field(
+                "nodes",
+                &nodes
+                    .iter()
+                    .map(|(at, key)| (at, NodeKeyDebug(key, table)))
+                    .collect::<Vec<_>>(),
+            )
+            .field(
+                "channels",
+                &channels
+                    .iter()
+                    .map(|(at, key)| (at, NodeKeyDebug(key, table)))
+                    .collect::<Vec<_>>(),
+            )
+            .field(
+                "roles",
+                &roles
+                    .iter()
+                    .map(|(at, key)| (at, NodeKeyDebug(key, table)))
+                    .collect::<Vec<_>>(),
+            )
+            .field(
+                "compensations",
+                &compensations
+                    .iter()
+                    .map(|(at, key)| (at, NodeKeyDebug(key, table)))
+                    .collect::<Vec<_>>(),
+            )
+            .field(
+                "terminal",
+                &terminal.as_ref().map(|key| NodeKeyDebug(key, table)),
+            )
+            .field("binders", &With(binders, table))
+            .field("expressions", &With(expressions, table))
+            .finish()
+    }
+}
+
+impl fmt::Debug for CheckedProtocolNodeKeys {
+    #[implements("FR-400-AC-61")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        standalone(f, self)
+    }
 }
 
 impl CheckedProtocolNodeKeys {
@@ -206,7 +318,7 @@ pub enum CheckedOutstanding {
 }
 
 /// Policy for joining parallel protocol branches.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 #[allow(missing_docs)]
 pub enum CheckedJoinPolicy {
     /// Wait for all branches.
@@ -217,6 +329,28 @@ pub enum CheckedJoinPolicy {
     Quorum(u64),
     /// Use a checked predicate function node.
     Predicate { function: NodeKey },
+}
+
+impl DebugWith for CheckedJoinPolicy {
+    #[implements("FR-400-AC-61")]
+    fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
+        match self {
+            Self::All => f.write_str("All"),
+            Self::Any => f.write_str("Any"),
+            Self::Quorum(count) => f.debug_tuple("Quorum").field(count).finish(),
+            Self::Predicate { function } => f
+                .debug_struct("Predicate")
+                .field("function", &NodeKeyDebug(function, table))
+                .finish(),
+        }
+    }
+}
+
+impl fmt::Debug for CheckedJoinPolicy {
+    #[implements("FR-400-AC-61")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        standalone(f, self)
+    }
 }
 
 /// Evaluator action associated with a protocol control kind.
@@ -944,10 +1078,28 @@ impl CheckedVia {
 }
 
 /// Shared operation anchor and frame identities for compensation.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct CheckedOperationNodes {
     anchor: NodeKey,
     frame: NodeKey,
+}
+
+impl DebugWith for CheckedOperationNodes {
+    #[implements("FR-400-AC-61")]
+    fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
+        let Self { anchor, frame } = self;
+        f.debug_struct("CheckedOperationNodes")
+            .field("anchor", &NodeKeyDebug(anchor, table))
+            .field("frame", &NodeKeyDebug(frame, table))
+            .finish()
+    }
+}
+
+impl fmt::Debug for CheckedOperationNodes {
+    #[implements("FR-400-AC-61")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        standalone(f, self)
+    }
 }
 impl CheckedOperationNodes {
     #[cfg(feature = "construct")]
@@ -965,7 +1117,7 @@ impl CheckedOperationNodes {
 }
 
 /// The identity and routing information of one checked attempt.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct CheckedAttempt {
     declaration: usize,
     operation: ClauseOperation,
@@ -973,6 +1125,35 @@ pub struct CheckedAttempt {
     anchor: NodeKey,
     frame: NodeKey,
     contracts: Vec<NodeKey>,
+}
+
+impl DebugWith for CheckedAttempt {
+    #[implements("FR-400-AC-61")]
+    fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
+        let Self {
+            declaration,
+            operation,
+            receiver,
+            anchor,
+            frame,
+            contracts,
+        } = self;
+        f.debug_struct("CheckedAttempt")
+            .field("declaration", declaration)
+            .field("operation", operation)
+            .field("receiver", receiver)
+            .field("anchor", &NodeKeyDebug(anchor, table))
+            .field("frame", &NodeKeyDebug(frame, table))
+            .field("contracts", &NodeList(contracts.iter(), table))
+            .finish()
+    }
+}
+
+impl fmt::Debug for CheckedAttempt {
+    #[implements("FR-400-AC-61")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        standalone(f, self)
+    }
 }
 impl CheckedAttempt {
     #[cfg(feature = "construct")]
@@ -1304,7 +1485,7 @@ impl CheckedRole {
 }
 
 /// The evaluator-readable source-free contents of one checked protocol.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct CheckedProtocol {
     name: String,
     resolved_anchors: Vec<ProtocolNodeId>,
@@ -1328,6 +1509,70 @@ pub struct CheckedProtocol {
     vias: Vec<CheckedVia>,
     owners: Vec<CheckedOwner>,
     node: Option<NodeKey>,
+}
+
+impl DebugWith for CheckedProtocol {
+    #[implements("FR-400-AC-61")]
+    fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
+        let Self {
+            name,
+            resolved_anchors,
+            attempts,
+            recommendations,
+            channels,
+            controls,
+            edges,
+            roles,
+            parallels,
+            awaits,
+            memory,
+            terminal,
+            scheduling,
+            obligations,
+            slots,
+            compensation_operations,
+            requirements,
+            relationships,
+            finish,
+            vias,
+            owners,
+            node,
+        } = self;
+        f.debug_struct("CheckedProtocol")
+            .field("name", name)
+            .field("resolved_anchors", resolved_anchors)
+            .field("attempts", &With(attempts, table))
+            .field("recommendations", recommendations)
+            .field("obligations", obligations)
+            .field("channels", channels)
+            .field("controls", controls)
+            .field("edges", edges)
+            .field("slots", slots)
+            .field(
+                "compensation_operations",
+                &With(compensation_operations, table),
+            )
+            .field("awaits", awaits)
+            .field("requirements", requirements)
+            .field("relationships", relationships)
+            .field("memory", memory)
+            .field("roles", roles)
+            .field("parallels", parallels)
+            .field("node", &node.as_ref().map(|key| NodeKeyDebug(key, table)))
+            .field("finish", finish)
+            .field("vias", vias)
+            .field("owners", owners)
+            .field("terminal", terminal)
+            .field("scheduling", scheduling)
+            .finish()
+    }
+}
+
+impl fmt::Debug for CheckedProtocol {
+    #[implements("FR-400-AC-61")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        standalone(f, self)
+    }
 }
 impl CheckedProtocol {
     #[cfg(feature = "construct")]
@@ -1848,12 +2093,37 @@ impl CheckedObligations {
 }
 
 /// A checked join and its outstanding-branch rule.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct CheckedParallel {
     node: ProtocolNodeId,
     policy: CheckedJoinPolicy,
     joined: Vec<String>,
     outstanding: Option<CheckedOutstanding>,
+}
+
+impl DebugWith for CheckedParallel {
+    #[implements("FR-400-AC-61")]
+    fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
+        let Self {
+            node,
+            policy,
+            joined,
+            outstanding,
+        } = self;
+        f.debug_struct("CheckedParallel")
+            .field("node", node)
+            .field("policy", &With(policy, table))
+            .field("joined", joined)
+            .field("outstanding", outstanding)
+            .finish()
+    }
+}
+
+impl fmt::Debug for CheckedParallel {
+    #[implements("FR-400-AC-61")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        standalone(f, self)
+    }
 }
 impl CheckedParallel {
     #[cfg(feature = "construct")]

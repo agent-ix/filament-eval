@@ -3,16 +3,40 @@
 
 use alloc::vec::Vec;
 
+use core::fmt;
 use filament_exact::Role;
+use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use filament_semantic_value::provenance::OccurrenceKey;
+use ix_trace_rs::implements;
 
 /// Ordered, read-only occurrence identities and the expression locations they resolve to.
 ///
 /// The checker supplies records in its canonical order. This value preserves that order while
 /// allowing evaluators to read all records or only those with a selected role.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct OccurrenceMap<Location> {
     records: Vec<(OccurrenceKey, Location)>,
+}
+
+/// Each record writes its node, origin and location.
+impl<Location: fmt::Debug> DebugWith for OccurrenceMap<Location> {
+    #[implements("FR-400-AC-61")]
+    fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
+        f.debug_list()
+            .entries(
+                self.records.iter().map(|(key, location)| {
+                    (NodeKeyDebug(key.node(), table), key.origin(), location)
+                }),
+            )
+            .finish()
+    }
+}
+
+impl<Location: fmt::Debug> fmt::Debug for OccurrenceMap<Location> {
+    #[implements("FR-400-AC-61")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        standalone(f, self)
+    }
 }
 
 impl<Location> OccurrenceMap<Location> {

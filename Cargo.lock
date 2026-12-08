@@ -151,7 +151,7 @@ dependencies = [
 [[package]]
 name = "filament-semantic-value"
 version = "0.1.6"
-source = "git+https://github.com/agent-ix/filament-semantic-value?rev=508c1cef1adab33221ff82dcf62c43d9926e3796#508c1cef1adab33221ff82dcf62c43d9926e3796"
+source = "git+https://github.com/agent-ix/filament-semantic-value?rev=39fdb64c5bac78ab8833d646c97ebc1ba77cd1c3#39fdb64c5bac78ab8833d646c97ebc1ba77cd1c3"
 dependencies = [
  "filament-canonical",
  "filament-exact",
@@ -164,7 +164,7 @@ dependencies = [
 [[package]]
 name = "filament-walk"
 version = "0.1.2"
-source = "git+https://github.com/agent-ix/filament-walk?rev=2b92e670f05e391d872123b3883d3dd236cf6ade#2b92e670f05e391d872123b3883d3dd236cf6ade"
+source = "git+https://github.com/agent-ix/filament-walk?rev=c8d7004ebeaa9344fb22b02cfce5d9224608931e#c8d7004ebeaa9344fb22b02cfce5d9224608931e"
 
 [[package]]
 name = "generic-array"

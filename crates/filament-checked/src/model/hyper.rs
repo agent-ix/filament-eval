@@ -5,10 +5,12 @@ use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::fmt;
 use filament_exact::NodeKey;
 use filament_exact::{EffectiveId, ValueType};
 use filament_semantic_value::fairness::FairnessConstraint;
 use filament_semantic_value::location::ExpressionLocation;
+use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use filament_semantic_value::provenance::OccurrenceKey;
 use ix_trace_rs::implements;
 
@@ -675,7 +677,6 @@ impl RelationExecution {
 }
 
 /// A span-free checked relation over model executions.
-#[derive(Debug)]
 pub struct CheckedModelRelation {
     name: String,
     executions: Vec<RelationExecution>,
@@ -688,8 +689,50 @@ pub struct CheckedModelRelation {
     occurrence: Option<OccurrenceKey>,
 }
 
+impl DebugWith for CheckedModelRelation {
+    #[implements("FR-400-AC-61")]
+    fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
+        let Self {
+            name,
+            executions,
+            aliases,
+            typed_body,
+            parameters,
+            component_reads,
+            claim,
+            identity,
+            occurrence,
+        } = self;
+        f.debug_struct("CheckedModelRelation")
+            .field("name", name)
+            .field("executions", executions)
+            .field("aliases", aliases)
+            .field("typed_body", typed_body)
+            .field("parameters", parameters)
+            .field("component_reads", component_reads)
+            .field("claim", claim)
+            .field(
+                "identity",
+                &identity.as_ref().map(|key| NodeKeyDebug(key, table)),
+            )
+            .field("occurrence", occurrence)
+            .finish()
+    }
+}
+
+impl fmt::Debug for CheckedModelRelation {
+    #[implements("FR-400-AC-61")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        standalone(f, self)
+    }
+}
+
 impl CheckedModelRelation {
     #[cfg(feature = "construct")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "field-for-field checked projection constructor; grouping would duplicate the record schema"
+    )]
     pub(crate) fn new(
         name: String,
         executions: Vec<RelationExecution>,

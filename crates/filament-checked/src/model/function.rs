@@ -4,8 +4,11 @@
 use crate::node::{CheckedBody, CheckedNode};
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::fmt;
 use filament_exact::{NodeKey, ValueType};
+use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug, With};
 use filament_semantic_value::quantity::{IdentifiedUnit, UnitScope};
+use ix_trace_rs::implements;
 
 /// Compound units admitted while checking a function body.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -31,7 +34,7 @@ impl FormedUnits {
 }
 
 /// One checked function declaration shared by index and name lookup.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct CheckedFunction {
     identity: NodeKey,
     name: String,
@@ -42,6 +45,41 @@ pub struct CheckedFunction {
     formed_units: FormedUnits,
     callable_by_name: bool,
     importable: bool,
+}
+
+impl DebugWith for CheckedFunction {
+    #[implements("FR-400-AC-61")]
+    fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
+        let Self {
+            identity,
+            name,
+            parameters,
+            result,
+            body,
+            slots,
+            formed_units,
+            callable_by_name,
+            importable,
+        } = self;
+        f.debug_struct("CheckedFunction")
+            .field("identity", &NodeKeyDebug(identity, table))
+            .field("name", name)
+            .field("parameters", parameters)
+            .field("result", result)
+            .field("body", body)
+            .field("slots", slots)
+            .field("formed_units", formed_units)
+            .field("callable_by_name", callable_by_name)
+            .field("importable", importable)
+            .finish()
+    }
+}
+
+impl fmt::Debug for CheckedFunction {
+    #[implements("FR-400-AC-61")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        standalone(f, self)
+    }
 }
 
 impl CheckedFunction {
@@ -205,8 +243,24 @@ impl<'a> CallableFunction<'a> {
 }
 
 /// Ordered checked function collection with evaluator lookup projections.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct CheckedFunctions(Vec<CheckedFunction>);
+
+impl DebugWith for CheckedFunctions {
+    #[implements("FR-400-AC-61")]
+    fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
+        f.debug_tuple("CheckedFunctions")
+            .field(&With(&self.0, table))
+            .finish()
+    }
+}
+
+impl fmt::Debug for CheckedFunctions {
+    #[implements("FR-400-AC-61")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        standalone(f, self)
+    }
+}
 
 impl CheckedFunctions {
     #[cfg(feature = "construct")]

@@ -8,8 +8,10 @@ use crate::node::CheckedBody;
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::fmt;
 use filament_exact::{EffectiveId, IntegerInterval, NodeKey, Value, ValueType};
 use filament_semantic_value::location::ExpressionLocation;
+use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug, With};
 use ix_trace_rs::implements;
 
 /// A population-dependent result used by one checked refinement row.
@@ -89,11 +91,34 @@ pub struct CheckedRow {
 }
 
 /// A resolved population row of a checked refinement.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct CheckedPopulationRow {
     abstract_population: DeclarationKey,
     order_key: NodeKey,
     concrete_population: DeclarationKey,
+}
+
+impl DebugWith for CheckedPopulationRow {
+    #[implements("FR-400-AC-61")]
+    fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
+        let Self {
+            abstract_population,
+            order_key,
+            concrete_population,
+        } = self;
+        f.debug_struct("CheckedPopulationRow")
+            .field("abstract_population", abstract_population)
+            .field("order_key", &NodeKeyDebug(order_key, table))
+            .field("concrete_population", concrete_population)
+            .finish()
+    }
+}
+
+impl fmt::Debug for CheckedPopulationRow {
+    #[implements("FR-400-AC-61")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        standalone(f, self)
+    }
 }
 impl CheckedPopulationRow {
     #[cfg(feature = "construct")]
@@ -389,7 +414,7 @@ impl<'a> RefinementEmission<'a> {
 }
 
 /// Evaluator-readable outer owner for checked refinement rows and identity.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct CheckedRefinement {
     name: String,
     abstract_model: String,
@@ -406,6 +431,76 @@ pub struct CheckedRefinement {
     proof_eligible: bool,
     emission_failure: Option<RefinementEmissionFailure>,
     concrete_object_types: Vec<EffectiveId>,
+}
+
+impl DebugWith for CheckedRefinement {
+    #[implements("FR-400-AC-61")]
+    fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
+        let Self {
+            name,
+            abstract_model,
+            concrete_model,
+            populations,
+            objects,
+            steps,
+            history,
+            concrete_object_types,
+            concrete_protocol,
+            abstract_protocol,
+            abstract_subject,
+            concrete_subject,
+            identity,
+            proof_eligible,
+            emission_failure,
+        } = self;
+        f.debug_struct("CheckedRefinement")
+            .field("name", name)
+            .field("abstract_model", abstract_model)
+            .field("concrete_model", concrete_model)
+            .field("populations", &With(populations, table))
+            .field("objects", objects)
+            .field("steps", steps)
+            .field("history", history)
+            .field("concrete_object_types", concrete_object_types)
+            .field(
+                "concrete_protocol",
+                &concrete_protocol
+                    .as_ref()
+                    .map(|key| NodeKeyDebug(key, table)),
+            )
+            .field(
+                "abstract_protocol",
+                &abstract_protocol
+                    .as_ref()
+                    .map(|key| NodeKeyDebug(key, table)),
+            )
+            .field(
+                "abstract_subject",
+                &abstract_subject
+                    .as_ref()
+                    .map(|key| NodeKeyDebug(key, table)),
+            )
+            .field(
+                "concrete_subject",
+                &concrete_subject
+                    .as_ref()
+                    .map(|key| NodeKeyDebug(key, table)),
+            )
+            .field(
+                "identity",
+                &identity.as_ref().map(|key| NodeKeyDebug(key, table)),
+            )
+            .field("proof_eligible", proof_eligible)
+            .field("emission_failure", emission_failure)
+            .finish()
+    }
+}
+
+impl fmt::Debug for CheckedRefinement {
+    #[implements("FR-400-AC-61")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        standalone(f, self)
+    }
 }
 impl CheckedRefinement {
     #[cfg(feature = "construct")]

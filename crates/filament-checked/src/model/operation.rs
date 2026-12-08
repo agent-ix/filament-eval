@@ -4,6 +4,9 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::fmt;
+use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
+use ix_trace_rs::implements;
 
 use filament_exact::{EffectiveId, Identifier, NodeKey, Origin, ValueType};
 use filament_semantic_value::declaration::TypeEnvironment;
@@ -171,12 +174,37 @@ pub struct OperationKey {
 }
 
 /// The operation frame emitted for a named checked operation.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct CheckedOperationFrame {
     operation: ClauseOperation,
     anchor: NodeKey,
     frame: NodeKey,
     frame_origin: Origin,
+}
+
+impl DebugWith for CheckedOperationFrame {
+    #[implements("FR-400-AC-61")]
+    fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
+        let Self {
+            operation,
+            anchor,
+            frame,
+            frame_origin,
+        } = self;
+        f.debug_struct("CheckedOperationFrame")
+            .field("operation", operation)
+            .field("anchor", &NodeKeyDebug(anchor, table))
+            .field("frame", &NodeKeyDebug(frame, table))
+            .field("frame_origin", frame_origin)
+            .finish()
+    }
+}
+
+impl fmt::Debug for CheckedOperationFrame {
+    #[implements("FR-400-AC-61")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        standalone(f, self)
+    }
 }
 
 impl CheckedOperationFrame {

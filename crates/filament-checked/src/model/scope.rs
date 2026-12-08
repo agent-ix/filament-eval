@@ -8,9 +8,12 @@ use crate::node::RecordField;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::fmt;
 use filament_exact::{EffectiveId, NodeKey, VariantId};
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::enumeration::{EnumMemberIndex, EnumValue};
+use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
+use ix_trace_rs::implements;
 
 /// A checked enum binding with only the identity and member data readers use.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -82,13 +85,40 @@ impl CheckedVariantCase {
 }
 
 /// Evaluator-readable variant type declaration.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct CheckedVariantType {
     key: EffectiveId,
     name: String,
     declaration: DeclarationKey,
     node: NodeKey,
     cases: Vec<CheckedVariantCase>,
+}
+
+impl DebugWith for CheckedVariantType {
+    #[implements("FR-400-AC-61")]
+    fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
+        let Self {
+            key,
+            name,
+            declaration,
+            node,
+            cases,
+        } = self;
+        f.debug_struct("CheckedVariantType")
+            .field("key", key)
+            .field("name", name)
+            .field("declaration", declaration)
+            .field("node", &NodeKeyDebug(node, table))
+            .field("cases", cases)
+            .finish()
+    }
+}
+
+impl fmt::Debug for CheckedVariantType {
+    #[implements("FR-400-AC-61")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        standalone(f, self)
+    }
 }
 
 impl CheckedVariantType {

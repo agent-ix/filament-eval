@@ -3,6 +3,8 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::fmt;
+use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 
 use filament_exact::{EffectiveId, NodeKey, Origin, ValueType};
 use filament_semantic_value::location::ExpressionLocation;
@@ -15,7 +17,7 @@ use crate::node::{AuthoredBound, CheckedBody};
 
 /// One checked invariant, constraint, precondition, or postcondition.
 /// Source spans remain checker-side and are keyed by this record's identity.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct CheckedStateClause {
     name: String,
     kind: StateClauseKind,
@@ -29,6 +31,47 @@ pub struct CheckedStateClause {
     claim: Origin,
     has_result: bool,
     bounds: Vec<AuthoredBound>,
+}
+
+impl DebugWith for CheckedStateClause {
+    #[implements("FR-400-AC-61")]
+    fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
+        let Self {
+            name,
+            kind,
+            context,
+            operation,
+            parameters,
+            body,
+            slots,
+            observations,
+            identity,
+            claim,
+            has_result,
+            bounds,
+        } = self;
+        f.debug_struct("CheckedStateClause")
+            .field("name", name)
+            .field("kind", kind)
+            .field("context", context)
+            .field("operation", operation)
+            .field("parameters", parameters)
+            .field("body", body)
+            .field("slots", slots)
+            .field("observations", observations)
+            .field("identity", &NodeKeyDebug(identity, table))
+            .field("claim", claim)
+            .field("has_result", has_result)
+            .field("bounds", bounds)
+            .finish()
+    }
+}
+
+impl fmt::Debug for CheckedStateClause {
+    #[implements("FR-400-AC-61")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        standalone(f, self)
+    }
 }
 
 impl CheckedStateClause {

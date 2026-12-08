@@ -8,10 +8,14 @@ use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::fmt;
 use filament_exact::{Integer, NodeKey, Origin, Rational, ValueType};
 use filament_semantic_value::bound::{DomainKind, TemporalInterval, TemporalUpper, TimedInterval};
 use filament_semantic_value::fairness::FairnessConstraint;
 use filament_semantic_value::fairness::{FairnessKind, PropertyForm};
+use filament_semantic_value::node_table::{
+    standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList, With,
+};
 use ix_trace_rs::implements;
 
 use super::capability::Capability;
@@ -611,7 +615,7 @@ pub struct CheckedAggregateConditionsRef<'a> {
 }
 
 /// A checked temporal clause with its evaluator-readable expressions.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct CheckedTemporalClause {
     name: String,
     profile: TemporalProfile,
@@ -630,6 +634,57 @@ pub struct CheckedTemporalClause {
     aggregates: BTreeMap<usize, CheckedAggregate>,
     property_form: Option<PropertyForm>,
     timed_form: Option<TimedPropertyForm>,
+}
+
+impl DebugWith for CheckedTemporalClause {
+    #[implements("FR-400-AC-61")]
+    fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
+        let Self {
+            name,
+            profile,
+            over,
+            clock,
+            clock_binding,
+            horizon,
+            formula,
+            activation,
+            trigger,
+            captures,
+            fairness,
+            protocol_fairness,
+            claim,
+            capture_site,
+            aggregates,
+            property_form,
+            timed_form,
+        } = self;
+        f.debug_struct("CheckedTemporalClause")
+            .field("name", name)
+            .field("profile", profile)
+            .field("over", over)
+            .field("clock", clock)
+            .field("clock_binding", &NodeKeyDebug(clock_binding, table))
+            .field("horizon", horizon)
+            .field("claim", claim)
+            .field("formula", formula)
+            .field("activation", activation)
+            .field("trigger", trigger)
+            .field("captures", captures)
+            .field("fairness", fairness)
+            .field("protocol_fairness", protocol_fairness)
+            .field("aggregates", aggregates)
+            .field("property_form", property_form)
+            .field("timed_form", timed_form)
+            .field("capture_site", capture_site)
+            .finish()
+    }
+}
+
+impl fmt::Debug for CheckedTemporalClause {
+    #[implements("FR-400-AC-61")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        standalone(f, self)
+    }
 }
 impl CheckedTemporalClause {
     #[cfg(feature = "construct")]
@@ -749,7 +804,7 @@ impl CheckedTemporalClause {
 }
 
 /// A formula aggregate attached to its owning temporal clause claim.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct CheckedTemporalClauseNode {
     clause: CheckedTemporalClause,
     identity: NodeKey,
@@ -760,6 +815,41 @@ pub struct CheckedTemporalClauseNode {
     aggregates: BTreeMap<usize, CheckedAggregateConditions>,
     guard: Option<(CheckedBody, usize)>,
     captures: Vec<(CheckedBody, usize)>,
+}
+
+impl DebugWith for CheckedTemporalClauseNode {
+    #[implements("FR-400-AC-61")]
+    fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
+        let Self {
+            clause,
+            identity,
+            claim,
+            over,
+            formula_nodes,
+            conditions,
+            aggregates,
+            guard,
+            captures,
+        } = self;
+        f.debug_struct("CheckedTemporalClauseNode")
+            .field("clause", &With(clause, table))
+            .field("identity", &NodeKeyDebug(identity, table))
+            .field("claim", claim)
+            .field("over", &NodeKeyDebug(over, table))
+            .field("formula_nodes", &NodeList(formula_nodes.iter(), table))
+            .field("conditions", conditions)
+            .field("aggregates", aggregates)
+            .field("guard", guard)
+            .field("captures", captures)
+            .finish()
+    }
+}
+
+impl fmt::Debug for CheckedTemporalClauseNode {
+    #[implements("FR-400-AC-61")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        standalone(f, self)
+    }
 }
 impl CheckedTemporalClauseNode {
     #[cfg(feature = "construct")]

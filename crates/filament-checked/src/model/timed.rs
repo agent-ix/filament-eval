@@ -4,7 +4,11 @@
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::fmt;
 use filament_exact::{EffectiveId, NodeKey, Rational, ValueType};
+use filament_semantic_value::node_table::{
+    standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList,
+};
 
 use crate::key::DeclarationKey;
 use crate::model::operation::ClauseOperation;
@@ -789,12 +793,37 @@ pub enum CheckedUrgency {
 }
 
 /// A source-free model identity used by the evaluator's time-source match.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct CheckedTimeSourceRef {
     model: String,
     model_node: NodeKey,
     source: TimeSourceKind,
     tick_operation_key: Option<DeclarationKey>,
+}
+
+impl DebugWith for CheckedTimeSourceRef {
+    #[implements("FR-400-AC-61")]
+    fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
+        let Self {
+            model,
+            model_node,
+            source,
+            tick_operation_key,
+        } = self;
+        f.debug_struct("CheckedTimeSourceRef")
+            .field("model", model)
+            .field("model_node", &NodeKeyDebug(model_node, table))
+            .field("tick_operation_key", tick_operation_key)
+            .field("source", source)
+            .finish()
+    }
+}
+
+impl fmt::Debug for CheckedTimeSourceRef {
+    #[implements("FR-400-AC-61")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        standalone(f, self)
+    }
 }
 impl CheckedTimeSourceRef {
     #[cfg(feature = "construct")]
@@ -832,7 +861,6 @@ impl CheckedTimeSourceRef {
 }
 
 /// Source-free checked timed model used by the evaluator.
-#[derive(Debug)]
 pub struct CheckedTimedModel {
     model: String,
     model_node: NodeKey,
@@ -844,6 +872,43 @@ pub struct CheckedTimedModel {
     invariants: Vec<CheckedTimeInvariant>,
     urgency: Vec<CheckedUrgency>,
     place_nodes: Vec<NodeKey>,
+}
+
+impl DebugWith for CheckedTimedModel {
+    #[implements("FR-400-AC-61")]
+    fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
+        let Self {
+            model,
+            model_node,
+            clocks,
+            clock_parameters,
+            dimensions,
+            guards,
+            resets,
+            invariants,
+            urgency,
+            place_nodes,
+        } = self;
+        f.debug_struct("CheckedTimedModel")
+            .field("model", model)
+            .field("model_node", &NodeKeyDebug(model_node, table))
+            .field("clocks", clocks)
+            .field("clock_parameters", clock_parameters)
+            .field("dimensions", dimensions)
+            .field("guards", guards)
+            .field("resets", resets)
+            .field("invariants", invariants)
+            .field("urgency", urgency)
+            .field("place_nodes", &NodeList(place_nodes.iter(), table))
+            .finish()
+    }
+}
+
+impl fmt::Debug for CheckedTimedModel {
+    #[implements("FR-400-AC-61")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        standalone(f, self)
+    }
 }
 impl CheckedTimedModel {
     #[cfg(feature = "construct")]

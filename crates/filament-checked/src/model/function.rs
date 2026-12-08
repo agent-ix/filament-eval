@@ -8,7 +8,7 @@ use filament_exact::{NodeKey, ValueType};
 use filament_semantic_value::quantity::{IdentifiedUnit, UnitScope};
 
 /// Compound units admitted while checking a function body.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct FormedUnits(Vec<IdentifiedUnit>);
 
 impl FormedUnits {

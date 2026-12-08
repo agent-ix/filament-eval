@@ -10,6 +10,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use filament_exact::{EffectiveId, IntegerInterval, NodeKey, Value, ValueType};
 use filament_semantic_value::location::ExpressionLocation;
+use ix_trace_rs::implements;
 
 /// A population-dependent result used by one checked refinement row.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -404,6 +405,7 @@ pub struct CheckedRefinement {
     concrete_subject: Option<NodeKey>,
     proof_eligible: bool,
     emission_failure: Option<RefinementEmissionFailure>,
+    concrete_object_types: Vec<EffectiveId>,
 }
 impl CheckedRefinement {
     #[cfg(feature = "construct")]
@@ -426,6 +428,7 @@ impl CheckedRefinement {
         concrete_subject: Option<NodeKey>,
         proof_eligible: bool,
         emission_failure: Option<RefinementEmissionFailure>,
+        concrete_object_types: Vec<EffectiveId>,
     ) -> Self {
         Self {
             name,
@@ -442,7 +445,13 @@ impl CheckedRefinement {
             concrete_subject,
             proof_eligible,
             emission_failure,
+            concrete_object_types,
         }
+    }
+    /// The concrete model's object types, in checker order.
+    #[implements("FR-400-AC-52")]
+    pub fn concrete_object_types(&self) -> &[EffectiveId] {
+        &self.concrete_object_types
     }
     /// Refinement declaration name.
     pub fn name(&self) -> &str {

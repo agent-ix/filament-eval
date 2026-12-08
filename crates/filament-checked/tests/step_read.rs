@@ -30,7 +30,7 @@ fn read(field: StepIdentityField, protocol: usize, node: usize) -> StepIdentityR
     StepIdentityRead {
         field,
         protocol,
-        node: construct::protocol_node_id(node),
+        node: filament_checked::model::protocol::ProtocolNodeId::new(node),
     }
 }
 
@@ -123,7 +123,10 @@ fn a_step_read_node_keeps_its_field_protocol_and_target() {
         } => {
             assert_eq!(*field, StepIdentityField::Effect);
             assert_eq!(*protocol, 3);
-            assert_eq!(*node, construct::protocol_node_id(5));
+            assert_eq!(
+                *node,
+                filament_checked::model::protocol::ProtocolNodeId::new(5)
+            );
         }
         other => panic!("not a step read: {other:?}"),
     }
@@ -236,7 +239,7 @@ fn a_step_identity_projection_keeps_its_operand_and_member() {
                     construct::step_read(
                         StepIdentityField::Delivery,
                         0,
-                        construct::protocol_node_id(1),
+                        filament_checked::model::protocol::ProtocolNodeId::new(1),
                     ),
                     ValueType::Boolean,
                     location(),

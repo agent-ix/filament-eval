@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 use filament_exact::{EffectiveId, NodeKey, Origin, ValueType};
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::temporal::StateClauseKind;
+use ix_trace_rs::implements;
 
 use crate::model::observation::{Observation, Observations};
 use crate::model::operation::ClauseOperation;
@@ -115,6 +116,14 @@ impl CheckedStateClause {
     /// Return each model-read location with the observation it uses.
     pub fn reads(&self) -> impl Iterator<Item = (&ExpressionLocation, Observation)> {
         self.observations.iter()
+    }
+
+    /// The observations keyed by model-read location, borrowed.
+    #[implements("FR-400-AC-39")]
+    pub fn read_observations(
+        &self,
+    ) -> &alloc::collections::BTreeMap<ExpressionLocation, Observation> {
+        self.observations.as_map()
     }
 
     /// Return the state-clause node identity.

@@ -14,7 +14,6 @@ mod env;
 #[path = "support/term.rs"]
 mod term;
 
-use filament_checked::construct;
 use filament_checked::key::DeclarationKey;
 use filament_checked::node::{EndSide, StepIdentityField};
 use filament_checked::NodeKind;
@@ -116,7 +115,7 @@ fn a_step_read_without_a_protocol_position_is_refused_with_no_charge() {
         NodeKind::StepRead {
             field: StepIdentityField::Message,
             protocol: 0,
-            node: construct::protocol_node_id(0),
+            node: filament_checked::model::protocol::ProtocolNodeId::new(0),
         },
         ValueType::Boolean,
     );

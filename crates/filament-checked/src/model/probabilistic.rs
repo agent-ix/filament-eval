@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Source-free checked probabilistic claims and model values (FR-400).
 
-use super::task::ProbabilisticOperation;
+use super::task::{ProbabilisticOperation, Workload};
 use super::temporal::{CheckedFormula, TemporalProfile};
+use crate::key::DeclarationKey;
+use crate::model::domain_package::DomainPackageRef;
 use crate::node::CheckedBody;
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -353,6 +355,39 @@ pub enum Bound {
     AtMost(Rational),
 }
 
+/// The model a claim is over: the `model` alias it names and the domain
+/// package the alias selects. A plain value that admits nothing.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ModelSubjectRef {
+    /// The `model` alias, as written.
+    pub alias: String,
+    /// The domain package the alias selects.
+    pub package: DomainPackageRef,
+}
+
+impl ModelSubjectRef {
+    /// Whether the operation of `model` with the declaration key `key` is an
+    /// operation of this subject's model. Two units may bind one alias to two
+    /// packages (FR-480), so the alias alone does not name the model.
+    #[implements("FR-400-AC-55", "FR-480-AC-20")]
+    pub fn owns_operation(&self, model: &str, key: &DeclarationKey) -> bool {
+        self.owns(model, &key.package)
+    }
+
+    /// Whether `workload` is declared on this subject's model.
+    #[implements("FR-400-AC-55", "FR-480-AC-20")]
+    pub fn owns_workload(&self, workload: &Workload) -> bool {
+        self.owns(workload.model(), workload.package())
+    }
+
+    /// Whether the model `alias` on the package `package` is this subject's
+    /// model, for a record that carries the two as its own parts.
+    #[implements("FR-400-AC-55", "FR-480-AC-20")]
+    pub fn owns(&self, alias: &str, package: &str) -> bool {
+        alias == self.alias && package == self.package.identity
+    }
+}
+
 /// A checked Boolean predicate used by a probabilistic claim.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CheckedPredicate {
@@ -638,7 +673,7 @@ impl ClaimActivation {
 #[derive(Clone, Debug, PartialEq)]
 pub struct CheckedProbabilisticClaim {
     name: String,
-    subject: String,
+    subject: ModelSubjectRef,
     profile: TemporalProfile,
     scheduler: ProbScheduler,
     fairness: Vec<FairnessConstraint>,
@@ -655,7 +690,7 @@ impl CheckedProbabilisticClaim {
     )]
     pub(crate) fn new(
         name: String,
-        subject: String,
+        subject: ModelSubjectRef,
         profile: TemporalProfile,
         scheduler: ProbScheduler,
         fairness: Vec<FairnessConstraint>,
@@ -680,8 +715,9 @@ impl CheckedProbabilisticClaim {
     pub fn name(&self) -> &str {
         &self.name
     }
-    /// Selected model alias.
-    pub fn subject(&self) -> &str {
+    /// The selected model alias and the package it selects.
+    #[implements("FR-400-AC-54")]
+    pub fn subject(&self) -> &ModelSubjectRef {
         &self.subject
     }
     /// Checked temporal profile.

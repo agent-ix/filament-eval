@@ -8,13 +8,16 @@ use filament_exact::{EffectiveId, NodeKey, Rational, ValueType};
 
 use crate::key::DeclarationKey;
 use crate::model::operation::ClauseOperation;
+use crate::model::temporal::TimeSourceKind;
 use crate::node::CheckedBody;
+use ix_trace_rs::implements;
 
 /// Stable index of a clock in a checked timed model.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ClockId(usize);
 impl ClockId {
-    pub(crate) const fn new(index: usize) -> Self {
+    /// The clock at `index`. An id names a position and admits nothing.
+    pub const fn from_index(index: usize) -> Self {
         Self(index)
     }
     /// The position in the model's ordered clock table.
@@ -801,11 +804,41 @@ pub enum CheckedUrgency {
 pub struct CheckedTimeSourceRef {
     model: String,
     model_node: NodeKey,
+    source: TimeSourceKind,
+    tick_operation_key: Option<DeclarationKey>,
 }
 impl CheckedTimeSourceRef {
     #[cfg(feature = "construct")]
-    pub(crate) fn new(model: String, model_node: NodeKey) -> Self {
-        Self { model, model_node }
+    pub(crate) fn new(
+        model: String,
+        model_node: NodeKey,
+        source: TimeSourceKind,
+        tick_operation_key: Option<DeclarationKey>,
+    ) -> Self {
+        Self {
+            model,
+            model_node,
+            source,
+            tick_operation_key,
+        }
+    }
+    /// The model the time declaration belongs to.
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+    /// The model node of the timed state object.
+    pub fn model_node(&self) -> &NodeKey {
+        &self.model_node
+    }
+    /// The kind of the time source.
+    #[implements("FR-400-AC-53")]
+    pub fn source(&self) -> &TimeSourceKind {
+        &self.source
+    }
+    /// The declaration key of a tick source's operation.
+    #[implements("FR-400-AC-53")]
+    pub fn tick_operation_key(&self) -> Option<&DeclarationKey> {
+        self.tick_operation_key.as_ref()
     }
 }
 
@@ -875,7 +908,7 @@ impl CheckedTimedModel {
         self.clocks
             .iter()
             .enumerate()
-            .map(|(i, field)| (ClockId::new(i), field))
+            .map(|(i, field)| (ClockId::from_index(i), field))
     }
     /// Static clock dimension of an object type, if it is in the model.
     pub fn dimension(&self, owner: &EffectiveId) -> Option<u64> {

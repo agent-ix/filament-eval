@@ -67,12 +67,12 @@ pub mod construct {
         CheckedControlTree, CheckedDeadline, CheckedFence, CheckedFifoOrdering, CheckedLifetime,
         CheckedLoopProof, CheckedMemory, CheckedNodeBody, CheckedObligations,
         CheckedOperationNodes, CheckedOwner, CheckedParallel, CheckedParallelMemory,
-        CheckedProtocol, CheckedProtocolBinderKey, CheckedProtocolFairness,
-        CheckedProtocolNodeKeys, CheckedProtocolTarget, CheckedRecommendation, CheckedRecovery,
-        CheckedRelated, CheckedRelationship, CheckedRepeat, CheckedReplicatedRole,
-        CheckedRequirement, CheckedRetry, CheckedRole, CheckedScheduling, CheckedSlotBinder,
-        CheckedSlotScopes, CheckedSlots, CheckedTerminalMember, CheckedVia, ConnectionDirection,
-        ControlKind, EdgeKind, Port, PortRef, ProtocolNodeId,
+        CheckedProtocol, CheckedProtocolBinderKey, CheckedProtocolExpressionBindings,
+        CheckedProtocolFairness, CheckedProtocolNodeKeys, CheckedProtocolTarget,
+        CheckedRecommendation, CheckedRecovery, CheckedRelated, CheckedRelationship, CheckedRepeat,
+        CheckedReplicatedRole, CheckedRequirement, CheckedRetry, CheckedRole, CheckedScheduling,
+        CheckedSlotBinder, CheckedSlotScopes, CheckedSlots, CheckedTerminalMember, CheckedVia,
+        ConnectionDirection, EdgeKind, Port, PortRef, ProtocolNodeId,
     };
     use crate::model::refinement::{
         CheckedFieldRow, CheckedHistoryRow, CheckedHistoryUpdate, CheckedObjectRow,
@@ -380,6 +380,7 @@ pub mod construct {
         concrete_subject: Option<NodeKey>,
         proof_eligible: bool,
         emission_failure: Option<RefinementEmissionFailure>,
+        concrete_object_types: alloc::vec::Vec<EffectiveId>,
     ) -> CheckedRefinement {
         CheckedRefinement::new(
             name,
@@ -396,6 +397,7 @@ pub mod construct {
             concrete_subject,
             proof_eligible,
             emission_failure,
+            concrete_object_types,
         )
     }
 
@@ -476,7 +478,7 @@ pub mod construct {
     )]
     pub fn checked_probabilistic_claim(
         name: alloc::string::String,
-        subject: alloc::string::String,
+        subject: crate::model::probabilistic::ModelSubjectRef,
         profile: crate::model::temporal::TemporalProfile,
         scheduler: ProbScheduler,
         fairness: alloc::vec::Vec<filament_semantic_value::fairness::FairnessConstraint>,
@@ -690,8 +692,9 @@ pub mod construct {
         parameters: alloc::vec::Vec<(alloc::string::String, ValueType)>,
         body: CheckedBody,
         slots: usize,
+        formed_units: FormedUnits,
     ) -> CheckedExpression {
-        CheckedExpression::new(parameters, body, slots)
+        CheckedExpression::new(parameters, body, slots, formed_units)
     }
 
     /// Construct a checked loop proof.
@@ -721,15 +724,10 @@ pub mod construct {
         NodeKind::StepIdentityProject { operand, member }
     }
 
-    /// Construct a protocol control identity.
-    pub const fn protocol_node_id(index: usize) -> ProtocolNodeId {
-        ProtocolNodeId::new(index)
-    }
-
     /// Construct a checked control node.
     pub fn checked_control(
         node: ProtocolNodeId,
-        kind: ControlKind,
+        kind: filament_semantic_value::protocol::ProtocolNodeKind,
         name: alloc::string::String,
         path: alloc::vec::Vec<alloc::string::String>,
         children: alloc::vec::Vec<ProtocolNodeId>,
@@ -865,12 +863,38 @@ pub mod construct {
     }
 
     /// Construct the protocol identity projection consumed by the evaluator.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "field-for-field checked projection constructor; grouping would duplicate the record schema"
+    )]
     pub fn checked_protocol_node_keys(
         clause: Option<NodeKey>,
-        binders: alloc::vec::Vec<CheckedProtocolBinderKey>,
+        nodes: alloc::collections::BTreeMap<ProtocolNodeId, NodeKey>,
+        channels: alloc::collections::BTreeMap<alloc::string::String, NodeKey>,
+        roles: alloc::collections::BTreeMap<alloc::string::String, NodeKey>,
         compensations: alloc::collections::BTreeMap<usize, NodeKey>,
+        terminal: Option<NodeKey>,
+        binders: alloc::vec::Vec<CheckedProtocolBinderKey>,
+        expressions: alloc::vec::Vec<CheckedProtocolExpressionBindings>,
     ) -> CheckedProtocolNodeKeys {
-        CheckedProtocolNodeKeys::new(clause, binders, compensations)
+        CheckedProtocolNodeKeys::new(
+            clause,
+            nodes,
+            channels,
+            roles,
+            compensations,
+            terminal,
+            binders,
+            expressions,
+        )
+    }
+
+    /// Construct the parameter identities of one protocol expression.
+    pub fn checked_protocol_expression_bindings(
+        location: ExpressionLocation,
+        binders: alloc::vec::Vec<CheckedProtocolBinderKey>,
+    ) -> CheckedProtocolExpressionBindings {
+        CheckedProtocolExpressionBindings::new(location, binders)
     }
 
     /// Construct one checked capture initializer.
@@ -1285,10 +1309,11 @@ pub mod construct {
         declared: usize,
         name: alloc::string::String,
         model: alloc::string::String,
+        package: alloc::string::String,
         model_key: Option<DeclarationKey>,
         operations: alloc::vec::Vec<(ProbabilisticOperation, filament_exact::Rational)>,
     ) -> Workload {
-        Workload::new(declared, name, model, model_key, operations)
+        Workload::new(declared, name, model, package, model_key, operations)
     }
 
     /// Construct a resolved probabilistic operation.
@@ -1305,9 +1330,10 @@ pub mod construct {
     /// Construct an admitted hyperproperty object parameter.
     pub fn hyper_object_parameter(
         name: alloc::string::String,
+        alias: alloc::string::String,
         object: EffectiveId,
     ) -> ObjectParameter {
-        ObjectParameter::new(name, object)
+        ObjectParameter::new(name, alias, object)
     }
 
     /// Construct one checked hyperproperty quantifier.
@@ -1374,6 +1400,10 @@ pub mod construct {
     }
 
     /// Construct the source-free semantic identity of a hyperproperty.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "field-for-field checked projection constructor; grouping would duplicate the record schema"
+    )]
     pub fn hyper_identity(
         aliases: alloc::vec::Vec<alloc::string::String>,
         parameters: alloc::vec::Vec<ObjectParameter>,
@@ -1382,10 +1412,20 @@ pub mod construct {
             alloc::string::String,
             alloc::vec::Vec<filament_semantic_value::fairness::FairnessConstraint>,
         )>,
+        mu_universal_bytes: alloc::vec::Vec<u8>,
+        mu_existential_bytes: alloc::vec::Vec<u8>,
         align_skip: alloc::vec::Vec<crate::model::operation::OperationKey>,
         body: alloc::vec::Vec<u8>,
     ) -> HyperIdentity {
-        HyperIdentity::new(aliases, parameters, prefix, align_skip, body)
+        HyperIdentity::new(
+            aliases,
+            parameters,
+            prefix,
+            mu_universal_bytes,
+            mu_existential_bytes,
+            align_skip,
+            body,
+        )
     }
 
     /// Construct one package-form step predicate from a lowered condition node.
@@ -1410,15 +1450,28 @@ pub mod construct {
             alloc::string::String,
             alloc::vec::Vec<filament_semantic_value::fairness::FairnessConstraint>,
         )>,
+        mu_universal_bytes: alloc::vec::Vec<u8>,
+        mu_existential_bytes: alloc::vec::Vec<u8>,
         align_skip: alloc::vec::Vec<crate::model::operation::OperationKey>,
         body: alloc::vec::Vec<u8>,
         mu_universal: alloc::vec::Vec<PackageStepPredicate>,
         mu_existential: alloc::vec::Vec<PackageStepPredicate>,
         package_align_skip: alloc::vec::Vec<NodeKey>,
     ) -> HyperIdentity {
-        HyperIdentity::new(aliases, parameters, prefix, align_skip, body).with_package_steps(
-            PackageSteps::new(mu_universal, mu_existential, package_align_skip),
+        HyperIdentity::new(
+            aliases,
+            parameters,
+            prefix,
+            mu_universal_bytes,
+            mu_existential_bytes,
+            align_skip,
+            body,
         )
+        .with_package_steps(PackageSteps::new(
+            mu_universal,
+            mu_existential,
+            package_align_skip,
+        ))
     }
 
     /// Construct a source-free checked hyperproperty clause.
@@ -1472,18 +1525,31 @@ pub mod construct {
     }
 
     /// Construct a span-free checked model relation.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "field-for-field checked projection constructor; grouping would duplicate the record schema"
+    )]
     pub fn checked_model_relation(
         name: alloc::string::String,
         executions: alloc::vec::Vec<RelationExecution>,
         aliases: alloc::vec::Vec<alloc::string::String>,
         body: CheckedBody,
         parameters: alloc::vec::Vec<(alloc::string::String, ValueType)>,
+        component_reads: alloc::collections::BTreeMap<ExpressionLocation, (usize, Observation)>,
         claim: crate::model::temporal::TemporalClaim,
         identity: Option<NodeKey>,
         occurrence: Option<filament_semantic_value::provenance::OccurrenceKey>,
     ) -> CheckedModelRelation {
         CheckedModelRelation::new(
-            name, executions, aliases, body, parameters, claim, identity, occurrence,
+            name,
+            executions,
+            aliases,
+            body,
+            parameters,
+            component_reads,
+            claim,
+            identity,
+            occurrence,
         )
     }
 
@@ -1858,11 +1924,6 @@ pub mod construct {
         SumVariants::from_admitted(variants, ordered)
     }
 
-    /// Construct a checked timed-model clock identity.
-    pub const fn clock_id(index: usize) -> crate::model::timed::ClockId {
-        crate::model::timed::ClockId::new(index)
-    }
-
     /// Construct a checked timed collection shape.
     pub const fn clock_collection_shape(
         ordered: bool,
@@ -2065,8 +2126,15 @@ pub mod construct {
     pub fn checked_time_source_ref(
         model: alloc::string::String,
         model_node: NodeKey,
+        source: TimeSourceKind,
+        tick_operation_key: Option<DeclarationKey>,
     ) -> crate::model::timed::CheckedTimeSourceRef {
-        crate::model::timed::CheckedTimeSourceRef::new(model, model_node)
+        crate::model::timed::CheckedTimeSourceRef::new(
+            model,
+            model_node,
+            source,
+            tick_operation_key,
+        )
     }
 
     /// Construct a source-free checked timed model.

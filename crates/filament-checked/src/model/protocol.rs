@@ -10,7 +10,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use filament_exact::{EffectiveId, NodeKey, ValueType};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
-use filament_semantic_value::protocol::AccessOrdering;
+use filament_semantic_value::location::ExpressionLocation;
+use filament_semantic_value::protocol::{AccessOrdering, ProtocolNodeKind};
+use ix_trace_rs::implements;
 
 /// Identity of one control node in a checked protocol tree.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -70,25 +72,72 @@ impl CheckedProtocolBinderKey {
     }
 }
 
-/// Evaluator-read protocol identities, with source-site expression metadata kept checker-side.
+/// Parameter identities of one checked protocol expression.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CheckedProtocolExpressionBindings {
+    location: ExpressionLocation,
+    binders: Vec<CheckedProtocolBinderKey>,
+}
+
+impl CheckedProtocolExpressionBindings {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(
+        location: ExpressionLocation,
+        binders: Vec<CheckedProtocolBinderKey>,
+    ) -> Self {
+        Self { location, binders }
+    }
+
+    /// The checked body's root source location.
+    pub fn location(&self) -> &ExpressionLocation {
+        &self.location
+    }
+
+    /// Its parameter identities in local-slot order.
+    pub fn binders(&self) -> &[CheckedProtocolBinderKey] {
+        &self.binders
+    }
+}
+
+/// The node identities of one emitted protocol, read to connect them to its
+/// checked bodies (FR-390).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CheckedProtocolNodeKeys {
     clause: Option<NodeKey>,
-    binders: Vec<CheckedProtocolBinderKey>,
+    nodes: BTreeMap<ProtocolNodeId, NodeKey>,
+    channels: BTreeMap<String, NodeKey>,
+    roles: BTreeMap<String, NodeKey>,
     compensations: BTreeMap<usize, NodeKey>,
+    terminal: Option<NodeKey>,
+    binders: Vec<CheckedProtocolBinderKey>,
+    expressions: Vec<CheckedProtocolExpressionBindings>,
 }
 
 impl CheckedProtocolNodeKeys {
     #[cfg(feature = "construct")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "field-for-field checked projection constructor; grouping would duplicate the record schema"
+    )]
     pub(crate) fn new(
         clause: Option<NodeKey>,
-        binders: Vec<CheckedProtocolBinderKey>,
+        nodes: BTreeMap<ProtocolNodeId, NodeKey>,
+        channels: BTreeMap<String, NodeKey>,
+        roles: BTreeMap<String, NodeKey>,
         compensations: BTreeMap<usize, NodeKey>,
+        terminal: Option<NodeKey>,
+        binders: Vec<CheckedProtocolBinderKey>,
+        expressions: Vec<CheckedProtocolExpressionBindings>,
     ) -> Self {
         Self {
             clause,
-            binders,
+            nodes,
+            channels,
+            roles,
             compensations,
+            terminal,
+            binders,
+            expressions,
         }
     }
 
@@ -97,19 +146,49 @@ impl CheckedProtocolNodeKeys {
         self.clause.as_ref()
     }
 
-    /// Protocol binders in checker-supplied order.
-    pub fn binders(&self) -> &[CheckedProtocolBinderKey] {
-        &self.binders
+    /// Run-tree and finish nodes by declaration identity.
+    #[implements("FR-400-AC-32")]
+    pub fn nodes(&self) -> &BTreeMap<ProtocolNodeId, NodeKey> {
+        &self.nodes
+    }
+
+    /// Channel nodes by declared channel name.
+    #[implements("FR-400-AC-32")]
+    pub fn channels(&self) -> &BTreeMap<String, NodeKey> {
+        &self.channels
+    }
+
+    /// Role nodes by declared role name.
+    #[implements("FR-400-AC-32")]
+    pub fn roles(&self) -> &BTreeMap<String, NodeKey> {
+        &self.roles
     }
 
     /// Emitted compensation nodes keyed by checked template index.
     pub fn compensations(&self) -> &BTreeMap<usize, NodeKey> {
         &self.compensations
     }
+
+    /// The terminal obligation node, when the protocol declares one.
+    #[implements("FR-400-AC-32")]
+    pub fn terminal(&self) -> Option<&NodeKey> {
+        self.terminal.as_ref()
+    }
+
+    /// Protocol binders in checker-supplied order.
+    pub fn binders(&self) -> &[CheckedProtocolBinderKey] {
+        &self.binders
+    }
+
+    /// Parameter identities of each checked protocol expression.
+    #[implements("FR-400-AC-32")]
+    pub fn expressions(&self) -> &[CheckedProtocolExpressionBindings] {
+        &self.expressions
+    }
 }
 impl ProtocolNodeId {
-    #[cfg(feature = "construct")]
-    pub(crate) const fn new(index: usize) -> Self {
+    /// The node at `index`. An id names a position and admits nothing.
+    pub const fn new(index: usize) -> Self {
         Self(index)
     }
     /// Control-node position.
@@ -138,27 +217,6 @@ pub enum CheckedJoinPolicy {
     Quorum(u64),
     /// Use a checked predicate function node.
     Predicate { function: NodeKey },
-}
-
-/// Protocol control kinds the evaluator interprets.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[allow(missing_docs)]
-pub enum ControlKind {
-    Sequence,
-    Branch,
-    Parallel,
-    Attempt,
-    Choice,
-    Case,
-    Repeat,
-    Await,
-    Check,
-    Send,
-    Receive,
-    Event,
-    Fence,
-    Finish,
-    CompensationTemplate,
 }
 
 /// Evaluator action associated with a protocol control kind.
@@ -1091,7 +1149,7 @@ impl CausalEdge {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CheckedControl {
     node: ProtocolNodeId,
-    kind: ControlKind,
+    kind: ProtocolNodeKind,
     name: String,
     path: Vec<String>,
     children: Vec<ProtocolNodeId>,
@@ -1101,7 +1159,7 @@ impl CheckedControl {
     #[cfg(feature = "construct")]
     pub(crate) fn new(
         node: ProtocolNodeId,
-        kind: ControlKind,
+        kind: ProtocolNodeKind,
         name: String,
         path: Vec<String>,
         children: Vec<ProtocolNodeId>,
@@ -1121,7 +1179,8 @@ impl CheckedControl {
         self.node
     }
     /// Control kind.
-    pub const fn kind(&self) -> ControlKind {
+    #[implements("FR-400-AC-33")]
+    pub const fn kind(&self) -> ProtocolNodeKind {
         self.kind
     }
     /// Control name.
@@ -1141,23 +1200,26 @@ impl CheckedControl {
         self.observe_only
     }
     /// Evaluator action for this control kind.
+    #[implements("FR-400-AC-34")]
     pub const fn step(&self) -> ControlStep {
         match self.kind {
-            ControlKind::Sequence => ControlStep::Sequence,
-            ControlKind::Branch => ControlStep::Branch,
-            ControlKind::Parallel => ControlStep::Parallel,
-            ControlKind::Attempt => ControlStep::Attempt,
-            ControlKind::Choice => ControlStep::Choice,
-            ControlKind::Case => ControlStep::Case,
-            ControlKind::Repeat => ControlStep::Repeat,
-            ControlKind::Await => ControlStep::Await,
-            ControlKind::Check => ControlStep::Check,
-            ControlKind::Send => ControlStep::Send,
-            ControlKind::Receive => ControlStep::Receive,
-            ControlKind::Event => ControlStep::Event,
-            ControlKind::Fence => ControlStep::Fence,
-            ControlKind::Finish => ControlStep::Finish,
-            ControlKind::CompensationTemplate => ControlStep::CompensationTemplate,
+            ProtocolNodeKind::Sequence => ControlStep::Sequence,
+            ProtocolNodeKind::Branch => ControlStep::Branch,
+            ProtocolNodeKind::Parallel => ControlStep::Parallel,
+            ProtocolNodeKind::Attempt => ControlStep::Attempt,
+            ProtocolNodeKind::Choice => ControlStep::Choice,
+            ProtocolNodeKind::Case => ControlStep::Case,
+            ProtocolNodeKind::Repeat => ControlStep::Repeat,
+            ProtocolNodeKind::Await => ControlStep::Await,
+            ProtocolNodeKind::Check => ControlStep::Check,
+            ProtocolNodeKind::Send => ControlStep::Send,
+            ProtocolNodeKind::Receive => ControlStep::Receive,
+            ProtocolNodeKind::Effect | ProtocolNodeKind::Event | ProtocolNodeKind::Commit => {
+                ControlStep::Event
+            }
+            ProtocolNodeKind::Fence => ControlStep::Fence,
+            ProtocolNodeKind::Finish => ControlStep::Finish,
+            ProtocolNodeKind::CompensateTemplate => ControlStep::CompensationTemplate,
         }
     }
 }

@@ -5,6 +5,7 @@ use crate::key::DeclarationKey;
 use alloc::string::String;
 use alloc::vec::Vec;
 use filament_exact::{NodeKey, Rational};
+use ix_trace_rs::implements;
 
 /// A checked periodic or sporadic arrival model.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -414,6 +415,7 @@ pub struct Workload {
     declared: usize,
     name: String,
     model: String,
+    package: String,
     model_key: Option<DeclarationKey>,
     operations: Vec<(ProbabilisticOperation, Rational)>,
 }
@@ -424,6 +426,7 @@ impl Workload {
         declared: usize,
         name: String,
         model: String,
+        package: String,
         model_key: Option<DeclarationKey>,
         operations: Vec<(ProbabilisticOperation, Rational)>,
     ) -> Self {
@@ -431,6 +434,7 @@ impl Workload {
             declared,
             name,
             model,
+            package,
             model_key,
             operations,
         }
@@ -446,6 +450,11 @@ impl Workload {
     /// Model alias.
     pub fn model(&self) -> &str {
         &self.model
+    }
+    /// The identity of the domain package the model alias is bound to.
+    #[implements("FR-400-AC-56")]
+    pub fn package(&self) -> &str {
+        &self.package
     }
     /// Model node identity when the alias has a package node.
     pub fn model_key(&self) -> Option<&DeclarationKey> {

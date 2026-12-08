@@ -211,7 +211,7 @@ pub fn expression(parameters: Vec<ValueType>, body: CheckedBody) -> CheckedExpre
         .enumerate()
         .map(|(index, value_type)| (format!("p{index}"), value_type))
         .collect();
-    construct::checked_expression(parameters, body, slots)
+    construct::checked_expression(parameters, body, slots, construct::formed_units(Vec::new()))
 }
 
 /// One checked package: its functions, an empty scope and no dispatch table.

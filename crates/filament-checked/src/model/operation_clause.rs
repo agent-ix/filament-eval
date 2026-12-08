@@ -4,10 +4,12 @@
 use super::observation::{Observation, Observations};
 use crate::key::DeclarationKey;
 use crate::node::CheckedBody;
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 use filament_exact::{EffectiveId, ValueType};
 use filament_semantic_value::location::OperationClauseKind;
+use ix_trace_rs::implements;
 
 /// A checked precondition or postcondition attached to a model operation.
 #[derive(Clone, Debug, PartialEq)]
@@ -92,6 +94,13 @@ impl CheckedOperationClause {
         ),
     > {
         self.observations.iter()
+    }
+    /// The observations keyed by model-read location, borrowed.
+    #[implements("FR-400-AC-39")]
+    pub fn read_observations(
+        &self,
+    ) -> &BTreeMap<filament_semantic_value::location::ExpressionLocation, Observation> {
+        self.observations.as_map()
     }
     /// Number of evaluation slots.
     pub const fn slots(&self) -> usize {

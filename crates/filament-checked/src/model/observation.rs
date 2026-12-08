@@ -36,6 +36,11 @@ impl Observations {
         self.reads.get(location).copied()
     }
 
+    /// The observations keyed by location, borrowed.
+    pub fn as_map(&self) -> &BTreeMap<ExpressionLocation, Observation> {
+        &self.reads
+    }
+
     /// Return all locations and observations in the map's deterministic key order.
     pub fn iter(&self) -> impl Iterator<Item = (&ExpressionLocation, Observation)> {
         self.reads

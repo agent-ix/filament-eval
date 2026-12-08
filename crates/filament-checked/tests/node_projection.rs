@@ -380,7 +380,7 @@ fn every_operation() -> Vec<(NodeKind<usize>, Vec<usize>)> {
             NodeKind::StepRead {
                 field: filament_checked::node::StepIdentityField::Delivery,
                 protocol: 4,
-                node: filament_checked::construct::protocol_node_id(2),
+                node: filament_checked::model::protocol::ProtocolNodeId::new(2),
             },
             vec![],
         ),

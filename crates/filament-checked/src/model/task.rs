@@ -122,15 +122,32 @@ pub enum SchedulingPolicy {
     Amc,
 }
 
-/// A clock comparison operator.
+/// The five-way comparison a clock constraint and a window aggregate apply.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[allow(missing_docs)]
 pub enum ClockOp {
+    /// Strictly less than the bound.
     Less,
+    /// Less than or equal to the bound.
     LessOrEqual,
+    /// Equal to the bound.
     Equal,
+    /// Greater than or equal to the bound.
     GreaterOrEqual,
+    /// Strictly greater than the bound.
     Greater,
+}
+impl ClockOp {
+    /// Whether `value` satisfies the comparison with `bound`.
+    pub fn holds(self, value: &Rational, bound: &Rational) -> bool {
+        let order = value.cmp(bound);
+        match self {
+            Self::Less => order.is_lt(),
+            Self::LessOrEqual => order.is_le(),
+            Self::Equal => order.is_eq(),
+            Self::GreaterOrEqual => order.is_ge(),
+            Self::Greater => order.is_gt(),
+        }
+    }
 }
 
 /// One task set's source-free timing domain and tasks.

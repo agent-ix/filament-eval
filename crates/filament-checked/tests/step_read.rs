@@ -96,6 +96,9 @@ fn clause_node_with_aggregates(
         vec![],
         claim,
         CaptureSite::Activations,
+        BTreeMap::new(),
+        None,
+        false,
     );
     construct::checked_temporal_clause_node(
         clause,

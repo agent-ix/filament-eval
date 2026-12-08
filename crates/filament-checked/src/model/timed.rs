@@ -8,6 +8,7 @@ use filament_exact::{EffectiveId, NodeKey, Rational, ValueType};
 
 use crate::key::DeclarationKey;
 use crate::model::operation::ClauseOperation;
+use crate::model::task::ClockOp;
 use crate::model::temporal::TimeSourceKind;
 use crate::node::CheckedBody;
 use ix_trace_rs::implements;
@@ -182,34 +183,6 @@ impl ClockElementBinding {
     }
 }
 
-/// Comparison applied to a clock value.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum ClockComparison {
-    /// Strictly less than the bound.
-    Less,
-    /// Less than or equal to the bound.
-    LessOrEqual,
-    /// Equal to the bound.
-    Equal,
-    /// Greater than or equal to the bound.
-    GreaterOrEqual,
-    /// Strictly greater than the bound.
-    Greater,
-}
-impl ClockComparison {
-    /// Whether a clock value satisfies the checked comparison.
-    pub fn holds(self, value: &Rational, bound: &Rational) -> bool {
-        let order = value.cmp(bound);
-        match self {
-            Self::Less => order.is_lt(),
-            Self::LessOrEqual => order.is_le(),
-            Self::Equal => order.is_eq(),
-            Self::GreaterOrEqual => order.is_ge(),
-            Self::Greater => order.is_gt(),
-        }
-    }
-}
-
 /// One checked clock constraint, detached from its source site.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CheckedClockConstraint {
@@ -217,7 +190,7 @@ pub struct CheckedClockConstraint {
     via: Vec<ClockPlaceStep>,
     slots: Vec<ClockSlotRef>,
     binding: Option<ClockElementBinding>,
-    op: ClockComparison,
+    op: ClockOp,
     bound: Rational,
     parameter: Option<usize>,
 }
@@ -228,7 +201,7 @@ impl CheckedClockConstraint {
         via: Vec<ClockPlaceStep>,
         slots: Vec<ClockSlotRef>,
         binding: Option<ClockElementBinding>,
-        op: ClockComparison,
+        op: ClockOp,
         bound: Rational,
         parameter: Option<usize>,
     ) -> Self {
@@ -259,7 +232,8 @@ impl CheckedClockConstraint {
         self.binding.as_ref()
     }
     /// Checked comparison operator.
-    pub const fn op(&self) -> ClockComparison {
+    #[implements("FR-400-AC-47")]
+    pub const fn op(&self) -> ClockOp {
         self.op
     }
     /// Exact clock bound.

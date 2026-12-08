@@ -92,6 +92,7 @@ pub mod construct {
         Arrival, CheckedModeSwitch, CheckedRelease, CheckedScheduleClaim, CheckedTaskSet,
         CheckedTaskSets, Criticality, ProbabilisticOperation, ScheduleClaim, Task, Wcet, Workload,
     };
+    use crate::model::temporal::CheckedAggregate;
     use crate::model::temporal::{
         CaptureSite, CheckedAggregateConditions, CheckedFormula, CheckedTemporalClause,
         CheckedTemporalClauseNode, FormulaNode, FormulaNodeId, ModelTimeBinding, TemporalClaim,
@@ -625,7 +626,27 @@ pub mod construct {
         CheckedAggregateConditions::new(value, filter, predicate, threshold)
     }
 
-    /// Construct a source-free checked temporal clause.
+    /// Construct a checked duration window.
+    pub fn duration_window(
+        lower: filament_exact::Rational,
+        upper: filament_exact::Rational,
+        unit: NodeKey,
+    ) -> crate::model::temporal::DurationWindow {
+        crate::model::temporal::DurationWindow::new(lower, upper, unit)
+    }
+
+    /// Construct the checked term of one window aggregate.
+    pub fn checked_aggregate(
+        kind: crate::model::temporal::AggregateKind,
+        window: crate::model::temporal::AggregateWindow,
+        min_count: u64,
+        comparison: crate::model::task::ClockOp,
+    ) -> CheckedAggregate {
+        CheckedAggregate::new(kind, window, min_count, comparison)
+    }
+
+    /// Construct a source-free checked temporal clause. `time_bound` says
+    /// the clause's intervals are read in a time binding or role unit.
     #[allow(clippy::too_many_arguments)]
     pub fn checked_temporal_clause(
         name: alloc::string::String,
@@ -642,6 +663,9 @@ pub mod construct {
         protocol_fairness: alloc::vec::Vec<crate::model::protocol::CheckedProtocolFairness>,
         claim: TemporalClaim,
         capture_site: CaptureSite,
+        aggregates: alloc::collections::BTreeMap<usize, CheckedAggregate>,
+        property_form: Option<filament_semantic_value::fairness::PropertyForm>,
+        time_bound: bool,
     ) -> CheckedTemporalClause {
         CheckedTemporalClause::new(
             name,
@@ -658,6 +682,9 @@ pub mod construct {
             protocol_fairness,
             claim,
             capture_site,
+            aggregates,
+            property_form,
+            time_bound,
         )
     }
 
@@ -1962,7 +1989,7 @@ pub mod construct {
         via: Vec<crate::model::timed::ClockPlaceStep>,
         slots: Vec<crate::model::timed::ClockSlotRef>,
         binding: Option<crate::model::timed::ClockElementBinding>,
-        op: crate::model::timed::ClockComparison,
+        op: crate::model::task::ClockOp,
         bound: filament_exact::Rational,
         parameter: Option<usize>,
     ) -> crate::model::timed::CheckedClockConstraint {

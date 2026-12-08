@@ -21,11 +21,12 @@ use filament_checked::model::protocol::CheckedOrdering;
 use filament_checked::model::refinement::RefinementEmissionFailure;
 use filament_checked::model::scope::CheckedScopeView;
 use filament_checked::model::state_graph::StateGraphFormView;
+use filament_checked::model::task::ClockOp;
 use filament_checked::model::task::{Arrival, Criticality, ScheduleClaim, SchedulingPolicy, Wcet};
 use filament_checked::model::temporal::TimeSourceKind;
 use filament_checked::model::temporal::{CaptureSite, FormulaNode, FormulaNodeId, TemporalProfile};
 use filament_checked::model::timed::{
-    CheckedTimedModel, CheckedUrgency, ClockComparison, ClockPlaceStep, ClockSlotRef,
+    CheckedTimedModel, CheckedUrgency, ClockPlaceStep, ClockSlotRef,
 };
 use filament_checked::node::{CheckedLiteral, NodeKind};
 use filament_exact::{
@@ -971,6 +972,9 @@ fn temporal_clause_construct_preserves_claim_formula_and_activation_projection()
         vec![],
         claim.clone(),
         CaptureSite::Activations,
+        BTreeMap::new(),
+        None,
+        false,
     );
 
     assert_eq!(clause.name(), "eventually");
@@ -1609,7 +1613,7 @@ fn timed_model_projection_preserves_nested_clock_semantics_and_order() {
         vec![ClockPlaceStep::Field("peer".to_owned())],
         vec![ClockSlotRef::Family],
         Some(binding.clone()),
-        ClockComparison::LessOrEqual,
+        ClockOp::LessOrEqual,
         rational(8),
         Some(2),
     );
@@ -1807,7 +1811,7 @@ fn timed_model_projection_preserves_nested_clock_semantics_and_order() {
     assert_eq!(part.binders()[0].slot(), ClockSlotRef::Family);
     assert!(part.empty_collection_branch());
     assert_eq!(part.clocks()[0].parameter(), Some(2));
-    assert_eq!(part.clocks()[0].op(), ClockComparison::LessOrEqual);
+    assert_eq!(part.clocks()[0].op(), ClockOp::LessOrEqual);
     assert_eq!(part.clocks()[0].bound(), &rational(8));
     assert_eq!(
         part.clocks()[0].via(),

@@ -9,6 +9,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "683d7910e743518b0e34f1186f92494becacb047c7b6bf616c96772180fef923"
 
 [[package]]
+name = "arch-lint"
+version = "0.1.0"
+source = "git+https://github.com/agent-ix/filament-spec-language?rev=8f16da32037cac8d98643826b2148f6e2193ade5#8f16da32037cac8d98643826b2148f6e2193ade5"
+dependencies = [
+ "filament-walk 0.1.1",
+ "fsl-string-edge",
+ "glob",
+ "ix-trace-rs",
+ "proc-macro2",
+ "quote",
+ "serde",
+ "serde_json",
+ "syn 2.0.119",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
 name = "arrayvec"
 version = "0.7.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -96,9 +114,10 @@ dependencies = [
 name = "filament-checked"
 version = "0.1.7"
 dependencies = [
+ "arch-lint",
  "filament-exact",
  "filament-semantic-value",
- "filament-walk",
+ "filament-walk 0.1.2",
  "ix-trace-rs",
  "serde",
  "thiserror",
@@ -163,8 +182,27 @@ dependencies = [
 
 [[package]]
 name = "filament-walk"
+version = "0.1.1"
+source = "git+https://github.com/agent-ix/filament-walk?tag=v0.1.1#6b37f032708dd0a3be9fd82f595641f9574af4fe"
+
+[[package]]
+name = "filament-walk"
 version = "0.1.2"
 source = "git+https://github.com/agent-ix/filament-walk?rev=c8d7004ebeaa9344fb22b02cfce5d9224608931e#c8d7004ebeaa9344fb22b02cfce5d9224608931e"
+
+[[package]]
+name = "fsl-string-edge"
+version = "0.1.0"
+source = "git+https://github.com/agent-ix/filament-spec-language?rev=8f16da32037cac8d98643826b2148f6e2193ade5#8f16da32037cac8d98643826b2148f6e2193ade5"
+dependencies = [
+ "filament-walk 0.1.1",
+ "ix-trace-rs",
+ "proc-macro2",
+ "serde",
+ "serde_json",
+ "syn 2.0.119",
+ "thiserror",
+]
 
 [[package]]
 name = "generic-array"
@@ -175,6 +213,12 @@ dependencies = [
  "typenum",
  "version_check",
 ]
+
+[[package]]
+name = "glob"
+version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 
 [[package]]
 name = "hashbrown"

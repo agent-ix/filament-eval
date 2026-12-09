@@ -4,9 +4,11 @@
 use filament_checked::node::{CollectionLoss, CollectionProperty};
 use filament_exact::CollectionKind;
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
+use ix_trace_rs::trace;
 
 /// Each of the sixteen conversions discards what the source kind has and the
 /// target kind lacks, in the order `order`, `uniqueness`, `multiplicity`.
+#[trace("FSpec-TC-190", "FSpec-FR-145-AC-7")]
 #[test]
 fn a_conversion_discards_the_source_properties_its_target_lacks() {
     use CollectionKind::{Bag, OrderedSet, Sequence, Set};

@@ -36,7 +36,7 @@ impl CollectionProperty {
         }
     }
 
-    /// The static FR-145 loss of converting `source` to `target`, in the
+    /// The static FSpec FR-145 loss of converting `source` to `target`, in the
     /// order `order`, `uniqueness`, `multiplicity`.
     pub fn discarded(source: CollectionKind, target: CollectionKind) -> Vec<Self> {
         let kept = Self::of(target);

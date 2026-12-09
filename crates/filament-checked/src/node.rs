@@ -25,7 +25,9 @@ use crate::key::DeclarationKey;
 use crate::model::protocol::ProtocolNodeId;
 
 mod children;
+mod collection_loss;
 pub use children::{CheckedChildren, NodeChildIds};
+pub use collection_loss::{CollectionLoss, CollectionProperty};
 
 /// Which identity of a protocol step a [`NodeKind::StepRead`] reads (FR-828).
 ///

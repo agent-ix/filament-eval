@@ -11,7 +11,7 @@ checksum = "683d7910e743518b0e34f1186f92494becacb047c7b6bf616c96772180fef923"
 [[package]]
 name = "arch-lint"
 version = "0.1.0"
-source = "git+https://github.com/agent-ix/filament-spec-language?rev=119ace6deaad8291191eba0010a67ab8701dd635#119ace6deaad8291191eba0010a67ab8701dd635"
+source = "git+https://github.com/agent-ix/filament-spec-language?rev=8f16da32037cac8d98643826b2148f6e2193ade5#8f16da32037cac8d98643826b2148f6e2193ade5"
 dependencies = [
  "filament-walk 0.1.1",
  "fsl-string-edge",
@@ -193,7 +193,7 @@ source = "git+https://github.com/agent-ix/filament-walk?rev=c8d7004ebeaa9344fb22
 [[package]]
 name = "fsl-string-edge"
 version = "0.1.0"
-source = "git+https://github.com/agent-ix/filament-spec-language?rev=119ace6deaad8291191eba0010a67ab8701dd635#119ace6deaad8291191eba0010a67ab8701dd635"
+source = "git+https://github.com/agent-ix/filament-spec-language?rev=8f16da32037cac8d98643826b2148f6e2193ade5#8f16da32037cac8d98643826b2148f6e2193ade5"
 dependencies = [
  "filament-walk 0.1.1",
  "ix-trace-rs",

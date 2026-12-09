@@ -35,4 +35,4 @@ thiserror = { version = "2.0.20", default-features = false }
 workspace = true
 
 [dev-dependencies]
-arch-lint = { git = "https://github.com/agent-ix/filament-spec-language", rev = "119ace6deaad8291191eba0010a67ab8701dd635" }
+arch-lint = { git = "https://github.com/agent-ix/filament-spec-language", rev = "8f16da32037cac8d98643826b2148f6e2193ade5" }

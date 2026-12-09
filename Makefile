@@ -7,7 +7,7 @@ CARGO ?= cargo
 # from `std` (FR-400-AC-9). `filament-eval` has no `std` feature at all (FR-401).
 NO_STD_TARGET ?= thumbv7em-none-eabi
 
-.PHONY: fmt fmt-check lint test test-construct-disabled build-no-std deny docs audit-unsafe ci clean
+.PHONY: fmt fmt-check lint test test-construct-disabled build-no-std deny docs audit-unsafe size-ratchet ci clean
 
 fmt:
 	$(CARGO) fmt --all
@@ -24,6 +24,9 @@ lint:
 test:
 	$(CARGO) test --workspace
 	$(CARGO) test --workspace --all-features
+
+size-ratchet:
+	$(CARGO) test --locked -p filament-checked --test size_ratchet -- --ignored --test-threads=4
 
 # FR-400-AC-4: with default features, checked-term constructors are unavailable.
 test-construct-disabled:
@@ -46,7 +49,7 @@ docs:
 clean:
 	$(CARGO) clean
 
-ci: audit-unsafe fmt-check lint test test-construct-disabled build-no-std deny docs
+ci: audit-unsafe fmt-check lint test size-ratchet test-construct-disabled build-no-std deny docs
 
 # =============================================================================
 # Documentation figures

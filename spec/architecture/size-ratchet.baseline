@@ -1,0 +1,5 @@
+# Initial origin inventory and shrink-only active baseline.
+# kind: file or function; file identity is `-`, function identity is name#ordinal.
+# format: section<TAB>kind<TAB>workspace-path<TAB>identity<TAB>maximum-lines
+origin	function	crates/filament-checked/src/node.rs	map_ref#1	424
+baseline	function	crates/filament-checked/src/node.rs	map_ref#1	424

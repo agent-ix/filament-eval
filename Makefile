@@ -25,8 +25,13 @@ test:
 	$(CARGO) test --workspace
 	$(CARGO) test --workspace --all-features
 
+# Function and file size ratchet, run by filament-spec-language's `arch-lint`
+# binary: `make size-ratchet ARCH_LINT=/path/to/arch-lint`. The fingerprints pin
+# the baseline; change them only when the baseline shrinks.
 size-ratchet:
-	$(CARGO) test --locked -p filament-checked --test size_ratchet -- --ignored --test-threads=4
+	@test -n "$(ARCH_LINT)" || { echo "size-ratchet: set ARCH_LINT to an arch-lint binary built from agent-ix/filament-spec-language (cargo build -p arch-lint)" >&2; exit 1; }
+	"$(ARCH_LINT)" size-ratchet --root . --baseline spec/architecture/size-ratchet.baseline \
+		--origin-fingerprint 14872292151586494069 --active-fingerprint 15007246566335977800
 
 # FR-400-AC-4: with default features, checked-term constructors are unavailable.
 test-construct-disabled:

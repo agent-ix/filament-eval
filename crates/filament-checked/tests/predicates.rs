@@ -265,3 +265,56 @@ fn a_timed_predicate_answers_as_a_state_predicate() {
     assert!(read.package_expression().is_none());
     assert_eq!(read.slots(), 4);
 }
+
+#[derive(Debug)]
+#[allow(dead_code, reason = "read by the derived Debug oracle")]
+struct PriorCheckedPredicate<'a> {
+    body: Option<&'a CheckedBody>,
+    package_claim: Option<&'a OccurrenceKey>,
+    package_node: Option<&'a NodeKey>,
+    slots: usize,
+    clock: Option<Vec<PriorClaimClockPart<'a>>>,
+}
+
+#[derive(Debug)]
+#[allow(dead_code, reason = "read by the derived Debug oracle")]
+struct PriorClaimClockPart<'a> {
+    data: Option<Box<PriorCheckedPredicate<'a>>>,
+    clocks: &'a [CheckedClockConstraint],
+}
+
+fn prior(predicate: &CheckedPredicate) -> PriorCheckedPredicate<'_> {
+    PriorCheckedPredicate {
+        body: predicate.body(),
+        package_claim: predicate.package_claim(),
+        package_node: predicate.package_node(),
+        slots: predicate.slots(),
+        clock: predicate.clock_parts().map(|parts| {
+            parts
+                .iter()
+                .map(|part| PriorClaimClockPart {
+                    data: part.data().map(|data| Box::new(prior(data))),
+                    clocks: part.clocks(),
+                })
+                .collect()
+        }),
+    }
+}
+
+#[trace("FR-400-AC-38")]
+#[test]
+fn a_shallow_predicate_formats_as_derive_does() {
+    for predicate in [
+        source(26),
+        package(),
+        nest(3, 26),
+        construct::checked_clocked_predicate(2, vec![]),
+    ] {
+        let prior = prior(&predicate);
+        let expected = |text: String| text.replace("Prior", "");
+        assert_eq!(format!("{predicate:?}"), expected(format!("{prior:?}")));
+        assert_eq!(format!("{predicate:#?}"), expected(format!("{prior:#?}")));
+        assert_eq!(format!("{predicate:#x?}"), expected(format!("{prior:#x?}")));
+        assert_eq!(format!("{predicate:#X?}"), expected(format!("{prior:#X?}")));
+    }
+}

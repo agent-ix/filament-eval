@@ -6,7 +6,6 @@
 //! that nest from a heap stack.
 
 use alloc::boxed::Box;
-use alloc::format;
 use alloc::vec::Vec;
 use core::convert::Infallible;
 use core::fmt;
@@ -18,6 +17,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use filament_walk::{drop_children, walk, Children, Walk};
 use ix_trace_rs::implements;
 
+use crate::debug_nest::{debug_nest, DebugField, DebugNode};
 use crate::model::state_graph::StatePredicate;
 use crate::model::timed::CheckedClockConstraint;
 use crate::node::{CheckedBody, CheckedNode};
@@ -251,181 +251,50 @@ impl PartialEq for CheckedPredicate {
     }
 }
 
-/// One piece of the derived `Debug` form of the nest, at an indent level.
-enum Piece<'a> {
-    /// Written in both forms.
-    Text(&'static str),
-    /// Written in the plain form only.
-    Plain(&'static str),
-    /// Written in the alternate form only.
-    Pretty(&'static str),
-    /// A line break and indent, in the alternate form only.
-    Line(usize),
-    /// A value whose type holds no predicate.
-    Value(&'a dyn fmt::Debug, usize),
-    Predicate(&'a CheckedPredicate, usize),
-    Part(&'a ClaimClockPart, usize),
-}
-
-/// The pieces of `Name { field: value, .. }`.
-fn record<'a>(
-    pieces: &mut Children<'_, Piece<'a>>,
-    name: &'static str,
-    level: usize,
-    fields: impl IntoIterator<Item = (&'static str, Field<'a>)>,
-) {
-    pieces.push(Piece::Text(name));
-    pieces.push(Piece::Text(" {"));
-    pieces.push(Piece::Plain(" "));
-    for (index, (label, field)) in fields.into_iter().enumerate() {
-        if index > 0 {
-            pieces.push(Piece::Plain(", "));
-            pieces.push(Piece::Pretty(","));
-        }
-        pieces.push(Piece::Line(level + 1));
-        pieces.push(Piece::Text(label));
-        pieces.push(Piece::Text(": "));
-        field.pieces(pieces, level + 1);
-    }
-    pieces.push(Piece::Pretty(","));
-    pieces.push(Piece::Plain(" "));
-    pieces.push(Piece::Line(level));
-    pieces.push(Piece::Text("}"));
-}
-
-/// A field of the nest's two records.
-enum Field<'a> {
-    Value(&'a dyn fmt::Debug),
-    Data(Option<&'a CheckedPredicate>),
-    Parts(Option<&'a [ClaimClockPart]>),
-}
-
-impl<'a> Field<'a> {
-    fn pieces(self, out: &mut Children<'_, Piece<'a>>, level: usize) {
-        match self {
-            Self::Value(value) => out.push(Piece::Value(value, level)),
-            Self::Data(None) | Self::Parts(None) => out.push(Piece::Text("None")),
-            Self::Data(Some(data)) => {
-                out.push(Piece::Text("Some("));
-                out.push(Piece::Line(level + 1));
-                out.push(Piece::Predicate(data, level + 1));
-                out.push(Piece::Pretty(","));
-                out.push(Piece::Line(level));
-                out.push(Piece::Text(")"));
-            }
-            Self::Parts(Some(parts)) => {
-                out.push(Piece::Text("Some("));
-                out.push(Piece::Line(level + 1));
-                out.push(Piece::Text("["));
-                for (index, part) in parts.iter().enumerate() {
-                    if index > 0 {
-                        out.push(Piece::Plain(", "));
-                    }
-                    out.push(Piece::Line(level + 2));
-                    out.push(Piece::Part(part, level + 2));
-                    out.push(Piece::Pretty(","));
-                }
-                if !parts.is_empty() {
-                    out.push(Piece::Line(level + 1));
-                }
-                out.push(Piece::Text("]"));
-                out.push(Piece::Pretty(","));
-                out.push(Piece::Line(level));
-                out.push(Piece::Text(")"));
-            }
-        }
-    }
-}
-
-/// Write `value` in its alternate form, each further line at `level`.
-fn indented(f: &mut fmt::Formatter<'_>, value: &dyn fmt::Debug, level: usize) -> fmt::Result {
-    for (index, line) in format!("{value:#?}").split('\n').enumerate() {
-        if index > 0 {
-            line_break(f, level)?;
-        }
-        f.write_str(line)?;
-    }
-    Ok(())
-}
-
-fn line_break(f: &mut fmt::Formatter<'_>, level: usize) -> fmt::Result {
-    f.write_str("\n")?;
-    (0..level).try_for_each(|_| f.write_str("    "))
-}
-
-struct Writer<'f, 'b, 'a> {
-    f: &'f mut fmt::Formatter<'b>,
-    source: PhantomData<&'a CheckedPredicate>,
-}
-
-impl<'a> Walk for Writer<'_, '_, 'a> {
-    type Node = Piece<'a>;
-    type Frame = ();
-    type Stop = fmt::Error;
-
-    fn enter(
-        &mut self,
-        node: Self::Node,
-        children: &mut Children<'_, Self::Node>,
-    ) -> ControlFlow<Self::Stop, Self::Frame> {
-        let pretty = self.f.alternate();
-        let written = match node {
-            Piece::Text(text) => self.f.write_str(text),
-            Piece::Plain(text) if !pretty => self.f.write_str(text),
-            Piece::Pretty(text) if pretty => self.f.write_str(text),
-            Piece::Line(level) if pretty => line_break(self.f, level),
-            Piece::Plain(_) | Piece::Pretty(_) | Piece::Line(_) => Ok(()),
-            Piece::Value(value, level) if pretty => indented(self.f, value, level),
-            Piece::Value(value, _) => value.fmt(self.f),
-            Piece::Predicate(predicate, level) => {
-                record(
-                    children,
-                    "CheckedPredicate",
-                    level,
-                    [
-                        ("body", Field::Value(&predicate.body)),
-                        ("package_claim", Field::Value(&predicate.package_claim)),
-                        ("package_node", Field::Value(&predicate.package_node)),
-                        ("slots", Field::Value(&predicate.slots)),
-                        ("clock", Field::Parts(predicate.clock.as_deref())),
-                    ],
-                );
-                Ok(())
-            }
-            Piece::Part(part, level) => {
-                record(
-                    children,
-                    "ClaimClockPart",
-                    level,
-                    [
-                        ("data", Field::Data(part.data())),
-                        ("clocks", Field::Value(&part.clocks)),
-                    ],
-                );
-                Ok(())
-            }
-        };
-        match written {
-            Ok(()) => ControlFlow::Continue(()),
-            Err(error) => ControlFlow::Break(error),
-        }
-    }
-
-    fn exit(&mut self, (): Self::Frame) -> ControlFlow<Self::Stop> {
-        ControlFlow::Continue(())
-    }
+/// A node of the nest's derived `Debug` form.
+enum Shown<'a> {
+    Predicate(&'a CheckedPredicate),
+    Part(&'a ClaimClockPart),
+    Parts(&'a [ClaimClockPart]),
+    Data(&'a CheckedPredicate),
+    Absent,
 }
 
 impl fmt::Debug for CheckedPredicate {
     #[implements("FR-400-AC-38")]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut writer = Writer {
-            f,
-            source: PhantomData,
-        };
-        match walk(&mut writer, Piece::Predicate(self, 0)) {
-            ControlFlow::Continue(()) => Ok(()),
-            ControlFlow::Break(error) => Err(error),
-        }
+        use DebugField::{Node, Nodes, Value};
+        debug_nest(f, Shown::Predicate(self), |shown| match shown {
+            Shown::Predicate(predicate) => DebugNode::record(
+                "CheckedPredicate",
+                [
+                    ("body", Value(&predicate.body)),
+                    ("package_claim", Value(&predicate.package_claim)),
+                    ("package_node", Value(&predicate.package_node)),
+                    ("slots", Value(&predicate.slots)),
+                    (
+                        "clock",
+                        Node(
+                            predicate
+                                .clock
+                                .as_deref()
+                                .map_or(Shown::Absent, Shown::Parts),
+                        ),
+                    ),
+                ],
+            ),
+            Shown::Part(part) => DebugNode::record(
+                "ClaimClockPart",
+                [
+                    ("data", Node(part.data().map_or(Shown::Absent, Shown::Data))),
+                    ("clocks", Value(&part.clocks)),
+                ],
+            ),
+            Shown::Parts(parts) => {
+                DebugNode::tuple("Some", [Nodes(parts.iter().map(Shown::Part).collect())])
+            }
+            Shown::Data(data) => DebugNode::tuple("Some", [Node(Shown::Predicate(data))]),
+            Shown::Absent => DebugNode::unit("None"),
+        })
     }
 }

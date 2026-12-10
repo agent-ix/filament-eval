@@ -283,6 +283,15 @@ enum StateGraphFormKind {
     },
 }
 
+/// Which predicate of a state-graph claim is meant.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum PredicateRole {
+    /// `possible`'s, `always possible`'s and `unique path`'s end predicate.
+    Target,
+    /// `always possible`'s `Q` and `unique path`'s `X`.
+    From,
+}
+
 /// The read-only view of a checked state-graph form.
 #[derive(Clone, Copy, Debug)]
 pub enum StateGraphFormView<'a> {
@@ -314,6 +323,16 @@ pub struct StateGraphForm {
 }
 
 impl StateGraphForm {
+    /// The predicates the claim's node references, in the order `from`,
+    /// `target`.
+    pub fn node_predicates(&self) -> (Option<&CheckedStatePredicate>, &CheckedStatePredicate) {
+        match self.view() {
+            StateGraphFormView::Possible { target } => (None, target),
+            StateGraphFormView::AlwaysPossible { from, target } => (Some(from), target),
+            StateGraphFormView::UniquePath { from, to } => (Some(from), to),
+        }
+    }
+
     #[cfg(feature = "construct")]
     pub(crate) fn possible(target: CheckedStatePredicate) -> Self {
         Self {

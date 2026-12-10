@@ -236,6 +236,7 @@ impl Package {
             false,
             EnumMemberIndex::default(),
             Vec::new(),
+            Vec::new(),
         );
         Self {
             functions: construct::checked_functions(functions),

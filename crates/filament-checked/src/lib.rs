@@ -15,12 +15,16 @@ extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
 
+pub mod budget;
 mod debug_nest;
+mod graph;
 pub mod integer_division;
 pub mod key;
+mod key_index;
 pub mod model;
 pub mod node;
 
+pub use graph::{ByModelAlias, CheckedGraph, ClaimPopulations, GraphIdentity, PopulationTypes};
 pub use node::{
     BodyIdentity, BodyLookupKey, CheckedBody, CheckedChildren, CheckedNode, Node, NodeChildIds,
     NodeKind, NodeRead,
@@ -167,6 +171,7 @@ pub mod construct {
         ieee_profile: bool,
         enum_member_index: filament_semantic_value::enumeration::EnumMemberIndex,
         dispatch_operations: alloc::vec::Vec<crate::model::dispatch::DispatchOperation>,
+        imports: alloc::vec::Vec<crate::model::scope::ImportedGraph>,
     ) -> CheckedScopeView {
         CheckedScopeView::new(
             types,
@@ -177,6 +182,7 @@ pub mod construct {
             ieee_profile,
             enum_member_index,
             dispatch_operations,
+            imports,
         )
     }
 
@@ -339,8 +345,9 @@ pub mod construct {
     pub fn checked_refinement_step(
         class: CheckedStepClass,
         target: CheckedStepTarget,
+        spelling: alloc::string::String,
     ) -> CheckedStepRow {
-        CheckedStepRow::new(class, target)
+        CheckedStepRow::new(class, target, spelling)
     }
 
     /// Construct a checked history update.
@@ -505,9 +512,11 @@ pub mod construct {
         form: ProbForm,
         confidence: Option<Confidence>,
         over: Option<(alloc::string::String, ValueType, Option<NodeKey>)>,
+        occurrence: Option<filament_semantic_value::provenance::OccurrenceKey>,
     ) -> CheckedProbabilisticClaim {
         CheckedProbabilisticClaim::new(
             name, subject, profile, scheduler, fairness, activation, form, confidence, over,
+            occurrence,
         )
     }
 
@@ -1539,6 +1548,10 @@ pub mod construct {
         node: Option<NodeKey>,
         occurrence: Option<filament_semantic_value::provenance::OccurrenceKey>,
         claim: crate::model::temporal::TemporalClaim,
+        subject_models: Option<
+            alloc::collections::BTreeMap<alloc::string::String, alloc::sync::Arc<str>>,
+        >,
+        fairness_preserving_copy_group: CopyGroup,
     ) -> CheckedHyperClause {
         CheckedHyperClause::new(
             name,
@@ -1558,6 +1571,8 @@ pub mod construct {
             mu_universal,
             mu_existential,
             claim,
+            subject_models,
+            fairness_preserving_copy_group,
         )
     }
 
@@ -1584,6 +1599,7 @@ pub mod construct {
         claim: crate::model::temporal::TemporalClaim,
         identity: Option<NodeKey>,
         occurrence: Option<filament_semantic_value::provenance::OccurrenceKey>,
+        execution_aliases: alloc::vec::Vec<alloc::string::String>,
     ) -> CheckedModelRelation {
         CheckedModelRelation::new(
             name,
@@ -1595,6 +1611,7 @@ pub mod construct {
             claim,
             identity,
             occurrence,
+            execution_aliases,
         )
     }
 
@@ -1728,10 +1745,119 @@ pub mod construct {
     }
 
     /// Construct the ordered occurrence read view from records finalized by the checker.
-    pub fn occurrence_map<Location>(
+    pub fn occurrence_map<Location: Ord + Clone>(
         records: Vec<(filament_semantic_value::provenance::OccurrenceKey, Location)>,
     ) -> OccurrenceMap<Location> {
         OccurrenceMap::new(records)
+    }
+
+    /// Construct what evaluation reads of one semantic graph node.
+    pub fn projected_node(
+        value_node: bool,
+        application: Option<crate::model::semantic_graph::Operator>,
+        function_parameters: Option<Vec<NodeKey>>,
+    ) -> crate::model::semantic_graph::ProjectedNode {
+        crate::model::semantic_graph::ProjectedNode::new(
+            value_node,
+            application,
+            function_parameters,
+        )
+    }
+
+    /// Construct the semantic-graph projection from every node the checker
+    /// holds, each once, in its key order.
+    pub fn semantic_graph_projection(
+        nodes: Vec<(NodeKey, crate::model::semantic_graph::ProjectedNode)>,
+    ) -> crate::model::semantic_graph::SemanticGraphProjection {
+        crate::model::semantic_graph::SemanticGraphProjection::new(nodes)
+    }
+
+    /// Create an empty model correspondence for the checker to record into.
+    pub fn model_correspondence() -> crate::model::correspondence::ModelCorrespondence {
+        crate::model::correspondence::ModelCorrespondence::new()
+    }
+
+    /// Record the domain declaration of one checked node.
+    ///
+    /// # Errors
+    ///
+    /// The recorded and offered pairs when `node` already has another
+    /// declaration, or `declaration` another node. The correspondence is then
+    /// unchanged.
+    pub fn record_correspondence(
+        correspondence: &mut crate::model::correspondence::ModelCorrespondence,
+        node: NodeKey,
+        declaration: DeclarationKey,
+    ) -> Result<(), alloc::boxed::Box<crate::model::correspondence::CorrespondenceConflict>> {
+        correspondence.record(node, declaration)
+    }
+
+    /// Construct the retained expression identities: for each body, its
+    /// identity token and one entry per arena node.
+    pub fn node_key_table(
+        bodies: Vec<(BodyIdentity, Vec<Option<NodeKey>>)>,
+    ) -> crate::model::node_keys::NodeKeyTable {
+        crate::model::node_keys::NodeKeyTable::new(bodies)
+    }
+
+    pub use crate::graph::{CheckedGraphParts, StepBindingParts};
+
+    /// Mint the process-local identity of a checked graph.
+    pub fn graph_identity() -> crate::GraphIdentity {
+        crate::GraphIdentity::mint()
+    }
+
+    /// Construct the checked graph `identity` owns from its checked parts.
+    pub fn checked_graph(
+        identity: crate::GraphIdentity,
+        parts: CheckedGraphParts,
+    ) -> crate::CheckedGraph {
+        crate::CheckedGraph::new(identity, parts)
+    }
+
+    /// The same checked graph with the step relations of another bound
+    /// abstraction relation, and what goes with them. Everything else, the
+    /// identity token included, is shared.
+    pub fn rebind_step_relations(
+        graph: &crate::CheckedGraph,
+        binding: StepBindingParts,
+    ) -> crate::CheckedGraph {
+        graph.rebound(binding)
+    }
+
+    /// Construct one admitted import of a scope view: the imported graph,
+    /// shared with the importer's checker record, and its exported function
+    /// identities. The checker supplies imports once per library, in
+    /// qualifier order.
+    pub fn imported_graph(
+        graph: alloc::sync::Arc<crate::CheckedGraph>,
+        exports: Vec<NodeKey>,
+    ) -> crate::model::scope::ImportedGraph {
+        crate::model::scope::ImportedGraph::new(graph, exports)
+    }
+
+    /// Construct a standalone checked expression of the graph `graph`
+    /// identifies.
+    pub fn expression_record(
+        graph: crate::GraphIdentity,
+        term: CheckedExpression,
+        effective_limits: filament_semantic_value::checking::CheckingLimits,
+    ) -> crate::model::expression::ExpressionRecord {
+        crate::model::expression::ExpressionRecord::new(graph, term, effective_limits)
+    }
+
+    /// Construct the resolved time units: whether the package has a base
+    /// `Time` dimension, the owners that declare their own, and each declared
+    /// unit's scale, `None` where it is no linear unit of its `Time`.
+    pub fn time_unit_table(
+        base_time: bool,
+        time_owners: alloc::collections::BTreeSet<alloc::string::String>,
+        units: alloc::collections::BTreeMap<
+            alloc::string::String,
+            Option<filament_exact::Rational>,
+        >,
+    ) -> crate::model::time_unit::TimeUnitTable {
+        crate::model::time_unit::TimeUnitTable::new(base_time, time_owners, units)
     }
 
     /// Construct a checked temporal formula after the checker admits its arena.
@@ -2168,17 +2294,26 @@ pub mod construct {
     }
 
     /// Construct a source-free time-source identity.
+    #[allow(clippy::too_many_arguments)]
     pub fn checked_time_source_ref(
         model: alloc::string::String,
         model_node: NodeKey,
         source: TimeSourceKind,
         tick_operation_key: Option<DeclarationKey>,
+        tick_operation_anchor: Option<NodeKey>,
+        unit: alloc::string::String,
+        unit_node: NodeKey,
+        time_dimension: NodeKey,
     ) -> crate::model::timed::CheckedTimeSourceRef {
         crate::model::timed::CheckedTimeSourceRef::new(
             model,
             model_node,
             source,
             tick_operation_key,
+            tick_operation_anchor,
+            unit,
+            unit_node,
+            time_dimension,
         )
     }
 

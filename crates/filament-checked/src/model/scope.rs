@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Bounded evaluator read view of a checked scope (FR-400).
 
+use crate::graph::CheckedGraph;
 use crate::key::DeclarationKey;
 use crate::model::dispatch::DispatchOperation;
 use crate::model::operation::OperationTable;
 use crate::node::RecordField;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt;
 use filament_exact::{EffectiveId, NodeKey, VariantId};
@@ -160,6 +162,32 @@ impl CheckedVariantType {
     }
 }
 
+/// One admitted import: the library's checked graph and the structural
+/// identities of the functions it exports.
+#[derive(Clone)]
+pub struct ImportedGraph {
+    graph: Arc<CheckedGraph>,
+    exports: Vec<NodeKey>,
+}
+
+impl ImportedGraph {
+    #[cfg(feature = "construct")]
+    pub(crate) fn new(graph: Arc<CheckedGraph>, exports: Vec<NodeKey>) -> Self {
+        Self { graph, exports }
+    }
+}
+
+/// Names the imported package and its exports, not the imported graph's
+/// content, which a package imported twice would repeat.
+impl fmt::Debug for ImportedGraph {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ImportedGraph")
+            .field("package_name", &self.graph.package_name())
+            .field("exports", &self.exports)
+            .finish()
+    }
+}
+
 /// Bounded scope projection containing the evaluator's checked lookup data.
 #[derive(Clone, Debug, Default)]
 pub struct CheckedScopeView {
@@ -171,10 +199,15 @@ pub struct CheckedScopeView {
     ieee_profile: bool,
     enum_member_index: EnumMemberIndex,
     dispatch_operations: Vec<DispatchOperation>,
+    imports: Vec<ImportedGraph>,
 }
 
 impl CheckedScopeView {
     #[cfg(feature = "construct")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "field-for-field checked projection constructor; grouping would duplicate the record schema"
+    )]
     pub(crate) fn new(
         types: TypeEnvironment,
         variant_types: Vec<CheckedVariantType>,
@@ -184,6 +217,7 @@ impl CheckedScopeView {
         ieee_profile: bool,
         enum_member_index: EnumMemberIndex,
         dispatch_operations: Vec<DispatchOperation>,
+        imports: Vec<ImportedGraph>,
     ) -> Self {
         Self {
             types,
@@ -194,7 +228,24 @@ impl CheckedScopeView {
             ieee_profile,
             enum_member_index,
             dispatch_operations,
+            imports,
         }
+    }
+
+    /// The checked graph of each admitted import, once per library, in
+    /// qualifier order.
+    #[implements("FR-109-AC-16")]
+    pub fn imported_graphs(&self) -> impl Iterator<Item = &CheckedGraph> {
+        self.imports.iter().map(|import| import.graph.as_ref())
+    }
+
+    /// The checked graph of the first import, in qualifier order, that
+    /// exports `callee`, where an imported call to it is evaluated.
+    pub fn imported_graph(&self, callee: &NodeKey) -> Option<&CheckedGraph> {
+        self.imports
+            .iter()
+            .find(|import| import.exports.contains(callee))
+            .map(|import| import.graph.as_ref())
     }
 
     /// Admitted type environment.

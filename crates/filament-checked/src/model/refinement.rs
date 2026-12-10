@@ -292,16 +292,29 @@ pub enum CheckedStepTarget {
     Any,
 }
 
-/// One checked step mapping without its source spelling or lowering metadata.
+/// One checked step mapping without its lowering metadata.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CheckedStepRow {
     class: CheckedStepClass,
     target: CheckedStepTarget,
+    spelling: String,
 }
 impl CheckedStepRow {
     #[cfg(feature = "construct")]
-    pub(crate) fn new(class: CheckedStepClass, target: CheckedStepTarget) -> Self {
-        Self { class, target }
+    pub(crate) fn new(
+        class: CheckedStepClass,
+        target: CheckedStepTarget,
+        spelling: String,
+    ) -> Self {
+        Self {
+            class,
+            target,
+            spelling,
+        }
+    }
+    /// The authored spelling of the row.
+    pub fn spelling(&self) -> &str {
+        &self.spelling
     }
     /// Resolved concrete step class.
     pub fn class(&self) -> &CheckedStepClass {

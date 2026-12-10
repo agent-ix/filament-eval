@@ -192,6 +192,7 @@ fn a_model_relation_returns_its_component_reads() {
         construct::temporal_claim(BTreeMap::new(), false, vec![], Default::default(), true),
         None,
         None,
+        Vec::new(),
     );
     assert_eq!(relation.component_reads(), &reads);
 }
@@ -304,6 +305,10 @@ fn a_time_source_reference_returns_its_kind_and_tick_operation_key() {
         node("model"),
         tick.clone(),
         Some(declaration("Clock/tick")),
+        None,
+        "s".to_owned(),
+        node("unit"),
+        node("time"),
     );
     assert_eq!(reference.source(), &tick);
     assert_eq!(
@@ -317,6 +322,10 @@ fn a_time_source_reference_returns_its_kind_and_tick_operation_key() {
         node("model"),
         TimeSourceKind::Dense,
         None,
+        None,
+        "s".to_owned(),
+        node("unit"),
+        node("time"),
     );
     assert_eq!(dense.source(), &TimeSourceKind::Dense);
     assert_eq!(dense.tick_operation_key(), None);
@@ -355,6 +364,7 @@ fn a_probabilistic_claim_returns_its_subject_alias_and_package() {
                 0,
             )),
         },
+        None,
         None,
         None,
     );

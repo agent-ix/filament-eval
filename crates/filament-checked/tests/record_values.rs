@@ -14,6 +14,10 @@ use filament_checked::model::probabilistic::{
     Bound, ModelSubjectRef, ProbForm, ProbScheduler, ReachTarget,
 };
 use filament_checked::model::protocol::{ControlStep, ProtocolNodeId};
+use filament_checked::model::refinement::{
+    CheckedRefinement, CheckedStepClass, CheckedStepRow, CheckedStepTarget,
+    RefinementEmissionFailure,
+};
 use filament_checked::model::temporal::{TemporalProfile, TimeSourceKind};
 use filament_checked::node::CheckedLiteral;
 use filament_checked::{CheckedBody, NodeKind};
@@ -291,6 +295,79 @@ fn a_refinement_returns_its_concrete_object_types_in_order() {
         types.clone(),
     );
     assert_eq!(refinement.concrete_object_types(), types);
+}
+
+#[trace("FR-400-AC-71")]
+#[test]
+fn a_model_relation_returns_its_execution_aliases() {
+    let aliases = vec!["right".to_owned(), "left".to_owned()];
+    let relation = construct::checked_model_relation(
+        "relation".to_owned(),
+        vec![],
+        vec![],
+        body(),
+        vec![],
+        BTreeMap::new(),
+        construct::temporal_claim(BTreeMap::new(), false, vec![], Default::default(), true),
+        None,
+        None,
+        aliases.clone(),
+    );
+    assert_eq!(relation.execution_aliases(), aliases);
+}
+
+fn emitting_refinement(
+    steps: Vec<CheckedStepRow>,
+    failure: Option<RefinementEmissionFailure>,
+) -> CheckedRefinement {
+    construct::checked_refinement(
+        "r".to_owned(),
+        "A".to_owned(),
+        "C".to_owned(),
+        vec![],
+        vec![],
+        steps,
+        vec![],
+        Some(node("refinement")),
+        None,
+        None,
+        None,
+        None,
+        true,
+        failure,
+        vec![],
+    )
+}
+
+#[trace("FR-400-AC-72")]
+#[test]
+fn a_refinement_returns_its_step_spellings_and_emission_outcome() {
+    let step = |spelling: &str| {
+        construct::checked_refinement_step(
+            CheckedStepClass::Trigger,
+            CheckedStepTarget::Stutter,
+            spelling.to_owned(),
+        )
+    };
+    let emitted = emitting_refinement(vec![step("second => stutter"), step("first")], None);
+    let spellings: Vec<_> = emitted
+        .steps()
+        .iter()
+        .map(CheckedStepRow::spelling)
+        .collect();
+    assert_eq!(spellings, ["second => stutter", "first"]);
+    let emission = emitted.emission().expect("an emitted refinement");
+    assert_eq!(emission.identity(), &node("refinement"));
+    assert!(emission.proof_eligible());
+
+    for failure in [
+        RefinementEmissionFailure::MissingSubject,
+        RefinementEmissionFailure::MissingRows,
+        RefinementEmissionFailure::Encoding,
+    ] {
+        let refused = emitting_refinement(vec![], Some(failure));
+        assert_eq!(refused.emission(), Err(failure));
+    }
 }
 
 #[trace("FR-400-AC-53")]

@@ -1254,7 +1254,7 @@ fn state_graph_claim_construct_preserves_form_variant_and_outer_claim() {
     assert_eq!(target.type_declaration_owner(), Some("Counter"));
 }
 
-#[trace("FR-400-AC-8")]
+#[trace("FR-400-AC-8", "FR-400-AC-69")]
 #[test]
 fn hyper_clause_construct_preserves_formula_identity_and_evaluator_order() {
     let parameter = construct::hyper_object_parameter(

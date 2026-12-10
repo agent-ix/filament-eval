@@ -203,6 +203,23 @@ fn projection_scan(key: &str) -> Vec<Charge> {
     log
 }
 
+/// A projection lookup scans every held key, so a present and an absent key
+/// are charged alike.
+#[trace("FR-400-AC-63")]
+#[test]
+fn a_projection_lookup_charges_a_present_and_an_absent_key_alike() {
+    let graph = graph(points());
+    for (key, held) in [("a", true), ("c", false)] {
+        let mut budget = Recording::default();
+        let found = graph
+            .semantic_graph()
+            .node_with_budget(&node(key), &mut budget)
+            .expect("an unrefused lookup");
+        assert_eq!(found.is_some(), held, "{key}");
+        assert_eq!(budget.log, projection_scan(key), "{key}");
+    }
+}
+
 /// FR-226-AC-13: a point lookup admits the location match, then every held
 /// location's equality in ascending order, then one projection scan per row up
 /// to the first application, which it returns.
@@ -330,7 +347,7 @@ fn the_projection_answers_value_tag_operator_and_parameters() {
 
 /// FR-226-AC-13: clones and rebound graphs keep the token; an equal graph
 /// built apart has another.
-#[trace("FR-226-AC-13")]
+#[trace("FR-226-AC-13", "FR-400-AC-68")]
 #[test]
 fn clones_and_rebound_graphs_share_the_identity_token() {
     let original = graph(points());
@@ -394,6 +411,7 @@ fn an_expression_record_belongs_to_the_graph_whose_token_it_carries() {
 
 /// Imports are read in the order supplied, the first exporting entry wins, and
 /// each graph keeps its token.
+#[trace("FR-400-AC-67")]
 #[test]
 fn imports_keep_order_first_match_and_the_imported_token() {
     let first = Arc::new(graph(parts("first")));
@@ -541,7 +559,7 @@ fn join_function_and_protocol_key_lookups_admit_their_work() {
 }
 
 /// FR-230-AC-5: the time dimension is decided before the unit.
-#[trace("FR-230-AC-5")]
+#[trace("FR-230-AC-5", "FR-400-AC-76")]
 #[test]
 fn a_time_unit_resolves_in_the_checkers_order() {
     let scale = Rational::from_integer(filament_exact::Integer::from(60_i64));
@@ -608,6 +626,7 @@ fn an_alias_two_packages_bind_names_no_model() {
     assert_eq!(graph.model_package_identity("two"), None);
 }
 
+#[trace("FR-400-AC-75")]
 #[test]
 fn claim_populations_answer_the_set_the_fault_or_nothing() {
     let claim = |name: &str| OccurrenceKey::new(node(name), origin(0));

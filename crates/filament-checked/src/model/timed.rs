@@ -17,6 +17,8 @@ use crate::model::temporal::TimeSourceKind;
 use crate::node::{CheckedBody, CheckedNode};
 use ix_trace_rs::implements;
 
+mod owned;
+
 /// Stable index of a clock in a checked timed model.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ClockId(usize);
@@ -313,8 +315,7 @@ impl super::state_graph::StatePredicate for CheckedTimedPredicate {
     }
 }
 
-/// One convex guard alternative.
-#[derive(Debug)]
+/// One convex guard alternative. It nests through its families to any depth.
 pub struct CheckedClockGuardPart {
     data: Option<CheckedTimedPredicate>,
     presences: Vec<(ClockId, bool)>,
@@ -383,7 +384,6 @@ impl CheckedClockGuardPart {
 }
 
 /// A quantified family over all held elements of a clock collection.
-#[derive(Debug)]
 pub struct CheckedClockFamily {
     path: Vec<String>,
     each: bool,
@@ -579,8 +579,8 @@ impl CheckedClockReset {
     }
 }
 
-/// A source-free written clock collection expression.
-#[derive(Clone, Debug, Eq, PartialEq)]
+/// A source-free written clock collection expression, nested to any depth.
+#[derive(Eq)]
 pub enum CheckedClockWritten {
     /// Carry a field value, with its pre-state flag.
     Field {

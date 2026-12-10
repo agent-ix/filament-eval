@@ -361,6 +361,19 @@ fn clones_and_rebound_graphs_share_the_identity_token() {
 }
 
 #[test]
+fn a_graph_with_replaced_temporal_clauses_keeps_the_identity_token() {
+    let original = graph(points());
+    let replaced = construct::replace_temporal_clauses(&original, Vec::new());
+    assert!(original.shares_checked_owner_with(&replaced));
+    assert_eq!(replaced.package_name(), "pkg");
+    assert!(replaced.temporal_clauses().is_empty());
+    assert_eq!(
+        replaced.occurrences().at(&location(&[0])),
+        original.occurrences().at(&location(&[0]))
+    );
+}
+
+#[test]
 fn an_expression_record_belongs_to_the_graph_whose_token_it_carries() {
     let owner = graph(parts("pkg"));
     let record = construct::expression_record(

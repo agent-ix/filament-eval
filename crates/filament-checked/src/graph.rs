@@ -223,7 +223,6 @@ struct Content {
     refinements: Vec<CheckedRefinement>,
     protocols: Vec<CheckedProtocol>,
     protocol_node_keys: BTreeMap<String, CheckedProtocolNodeKeys>,
-    temporal_clauses: Vec<CheckedTemporalClauseNode>,
     hyper_clauses: Vec<CheckedHyperClause>,
     state_graph_claims: Vec<CheckedStateGraphClaim>,
     probabilistic: CheckedProbabilisticModel,
@@ -268,6 +267,7 @@ pub struct CheckedGraph {
     identity: GraphIdentity,
     content: Arc<Content>,
     binding: Arc<StepBindingParts>,
+    temporal_clauses: Arc<Vec<CheckedTemporalClauseNode>>,
 }
 
 impl CheckedGraph {
@@ -344,7 +344,6 @@ impl CheckedGraph {
                 refinements,
                 protocols,
                 protocol_node_keys,
-                temporal_clauses,
                 hyper_clauses,
                 state_graph_claims,
                 probabilistic,
@@ -369,6 +368,7 @@ impl CheckedGraph {
                 semantic_graph,
                 claim_populations,
             }),
+            temporal_clauses: Arc::new(temporal_clauses),
         }
     }
 
@@ -378,6 +378,20 @@ impl CheckedGraph {
             identity: self.identity.clone(),
             content: Arc::clone(&self.content),
             binding: Arc::new(binding),
+            temporal_clauses: Arc::clone(&self.temporal_clauses),
+        }
+    }
+
+    #[cfg(feature = "construct")]
+    pub(crate) fn with_temporal_clauses(
+        &self,
+        temporal_clauses: Vec<CheckedTemporalClauseNode>,
+    ) -> Self {
+        Self {
+            identity: self.identity.clone(),
+            content: Arc::clone(&self.content),
+            binding: Arc::clone(&self.binding),
+            temporal_clauses: Arc::new(temporal_clauses),
         }
     }
 
@@ -525,7 +539,7 @@ impl CheckedGraph {
 
     /// The temporal clauses, in declaration order.
     pub fn temporal_clauses(&self) -> &[CheckedTemporalClauseNode] {
-        &self.content.temporal_clauses
+        &self.temporal_clauses
     }
 
     /// The hyper clauses over behaviours, in declaration order.
@@ -592,6 +606,7 @@ impl DebugWith for CheckedGraph {
             identity: _,
             content,
             binding,
+            temporal_clauses,
         } = self;
         let Content {
             package_name,
@@ -613,7 +628,6 @@ impl DebugWith for CheckedGraph {
             refinements,
             protocols,
             protocol_node_keys,
-            temporal_clauses,
             hyper_clauses,
             state_graph_claims,
             probabilistic,
@@ -664,7 +678,7 @@ impl DebugWith for CheckedGraph {
                 "protocol_node_keys",
                 &ValueMap(protocol_node_keys.iter(), table),
             )
-            .field("temporal_clauses", &Seq(temporal_clauses, table))
+            .field("temporal_clauses", &Seq(&temporal_clauses[..], table))
             .field("hyper_clauses", hyper_clauses)
             .field("step_relations", &Seq(step_relations, table))
             .field("state_graph_claims", state_graph_claims)

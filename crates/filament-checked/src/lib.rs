@@ -1825,6 +1825,16 @@ pub mod construct {
         graph.rebound(binding)
     }
 
+    /// The same checked graph with `temporal_clauses` in place of its own.
+    /// Everything else, the identity token included, is shared. A checker
+    /// uses it to build the graph of a package no source check produces.
+    pub fn replace_temporal_clauses(
+        graph: &crate::CheckedGraph,
+        temporal_clauses: Vec<crate::model::temporal::CheckedTemporalClauseNode>,
+    ) -> crate::CheckedGraph {
+        graph.with_temporal_clauses(temporal_clauses)
+    }
+
     /// Construct one admitted import of a scope view: the imported graph,
     /// shared with the importer's checker record, and its exported function
     /// identities. The checker supplies imports once per library, in

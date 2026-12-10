@@ -4,6 +4,7 @@
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt;
 use filament_exact::NodeKey;
@@ -536,6 +537,8 @@ pub struct CheckedHyperClause {
     mu_universal: Vec<CheckedStepPredicate>,
     mu_existential: Vec<CheckedStepPredicate>,
     claim: TemporalClaim,
+    subject_models: Option<BTreeMap<String, Arc<str>>>,
+    fairness_preserving_copy_group: CopyGroup,
 }
 
 impl CheckedHyperClause {
@@ -559,6 +562,8 @@ impl CheckedHyperClause {
         mu_universal: Vec<CheckedStepPredicate>,
         mu_existential: Vec<CheckedStepPredicate>,
         claim: TemporalClaim,
+        subject_models: Option<BTreeMap<String, Arc<str>>>,
+        fairness_preserving_copy_group: CopyGroup,
     ) -> Self {
         Self {
             name,
@@ -578,7 +583,20 @@ impl CheckedHyperClause {
             mu_universal,
             mu_existential,
             claim,
+            subject_models,
+            fairness_preserving_copy_group,
         }
+    }
+    /// The authenticated model identity of each subject alias of a package
+    /// form. A source clause keeps none and resolves through its graph.
+    pub fn package_subject_models(&self) -> Option<&BTreeMap<String, Arc<str>>> {
+        self.subject_models.as_ref()
+    }
+    /// [`Self::copy_group`] restricted to the classes without fairness, which
+    /// the checker computed at admission: a fair variable keeps its own slot
+    /// throughout a behaviour.
+    pub fn fairness_preserving_copy_group(&self) -> &CopyGroup {
+        &self.fairness_preserving_copy_group
     }
     /// Checked declaration name.
     pub fn name(&self) -> &str {
@@ -654,6 +672,26 @@ impl CheckedHyperClause {
     }
 }
 
+/// The operation text of a terminal stutter step.
+pub const STUTTER_TEXT: &str = "stutter";
+
+/// Whether a checked step argument has a canonical value-text decoder.
+#[implements("FR-356-AC-11")]
+pub fn decodable_argument(value_type: &ValueType) -> bool {
+    let mut current = value_type;
+    loop {
+        match current {
+            ValueType::Boolean
+            | ValueType::Integer
+            | ValueType::Int(_)
+            | ValueType::String
+            | ValueType::Reference(_) => return true,
+            ValueType::Option(payload) => current = payload,
+            _ => return false,
+        }
+    }
+}
+
 /// One checked execution in a model relation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RelationExecution {
@@ -687,6 +725,7 @@ pub struct CheckedModelRelation {
     claim: TemporalClaim,
     identity: Option<NodeKey>,
     occurrence: Option<OccurrenceKey>,
+    execution_aliases: Vec<String>,
 }
 
 impl DebugWith for CheckedModelRelation {
@@ -702,6 +741,7 @@ impl DebugWith for CheckedModelRelation {
             claim,
             identity,
             occurrence,
+            execution_aliases,
         } = self;
         f.debug_struct("CheckedModelRelation")
             .field("name", name)
@@ -716,6 +756,7 @@ impl DebugWith for CheckedModelRelation {
                 &identity.as_ref().map(|key| NodeKeyDebug(key, table)),
             )
             .field("occurrence", occurrence)
+            .field("execution_aliases", execution_aliases)
             .finish()
     }
 }
@@ -743,6 +784,7 @@ impl CheckedModelRelation {
         claim: TemporalClaim,
         identity: Option<NodeKey>,
         occurrence: Option<OccurrenceKey>,
+        execution_aliases: Vec<String>,
     ) -> Self {
         Self {
             name,
@@ -754,7 +796,12 @@ impl CheckedModelRelation {
             claim,
             identity,
             occurrence,
+            execution_aliases,
         }
+    }
+    /// The selected model alias of each execution, in source order.
+    pub fn execution_aliases(&self) -> &[String] {
+        &self.execution_aliases
     }
     /// Relation name.
     pub fn name(&self) -> &str {

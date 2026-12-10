@@ -799,6 +799,10 @@ pub struct CheckedTimeSourceRef {
     model_node: NodeKey,
     source: TimeSourceKind,
     tick_operation_key: Option<DeclarationKey>,
+    tick_operation_anchor: Option<NodeKey>,
+    unit: String,
+    unit_node: NodeKey,
+    time_dimension: NodeKey,
 }
 
 impl DebugWith for CheckedTimeSourceRef {
@@ -809,12 +813,25 @@ impl DebugWith for CheckedTimeSourceRef {
             model_node,
             source,
             tick_operation_key,
+            tick_operation_anchor,
+            unit,
+            unit_node,
+            time_dimension,
         } = self;
         f.debug_struct("CheckedTimeSourceRef")
             .field("model", model)
             .field("model_node", &NodeKeyDebug(model_node, table))
             .field("tick_operation_key", tick_operation_key)
             .field("source", source)
+            .field(
+                "tick_operation_anchor",
+                &tick_operation_anchor
+                    .as_ref()
+                    .map(|key| NodeKeyDebug(key, table)),
+            )
+            .field("unit", unit)
+            .field("unit_node", &NodeKeyDebug(unit_node, table))
+            .field("time_dimension", &NodeKeyDebug(time_dimension, table))
             .finish()
     }
 }
@@ -827,17 +844,26 @@ impl fmt::Debug for CheckedTimeSourceRef {
 }
 impl CheckedTimeSourceRef {
     #[cfg(feature = "construct")]
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         model: String,
         model_node: NodeKey,
         source: TimeSourceKind,
         tick_operation_key: Option<DeclarationKey>,
+        tick_operation_anchor: Option<NodeKey>,
+        unit: String,
+        unit_node: NodeKey,
+        time_dimension: NodeKey,
     ) -> Self {
         Self {
             model,
             model_node,
             source,
             tick_operation_key,
+            tick_operation_anchor,
+            unit,
+            unit_node,
+            time_dimension,
         }
     }
     /// The model the time declaration belongs to.
@@ -857,6 +883,22 @@ impl CheckedTimeSourceRef {
     #[implements("FR-400-AC-53")]
     pub fn tick_operation_key(&self) -> Option<&DeclarationKey> {
         self.tick_operation_key.as_ref()
+    }
+    /// The checked operation anchor of a tick source's operation.
+    pub fn tick_operation_anchor(&self) -> Option<&NodeKey> {
+        self.tick_operation_anchor.as_ref()
+    }
+    /// The time unit, by its declared name.
+    pub fn unit(&self) -> &str {
+        &self.unit
+    }
+    /// The resolved unit node.
+    pub fn unit_node(&self) -> &NodeKey {
+        &self.unit_node
+    }
+    /// The nominal `Time` dimension node the unit selects.
+    pub fn time_dimension(&self) -> &NodeKey {
+        &self.time_dimension
     }
 }
 

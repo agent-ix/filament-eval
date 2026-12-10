@@ -183,6 +183,7 @@ fn every_table_record_writes_its_keys_as_one_position() {
             construct::temporal_claim(BTreeMap::new(), false, vec![], Default::default(), true),
             Some(key()),
             None,
+            Vec::new(),
         ),
         &["identity: Some(#0)"],
     );
@@ -372,7 +373,16 @@ fn every_table_record_writes_its_keys_as_one_position() {
         &["task_sets: [CheckedTaskSet", "unit_node: Some(#0)"],
     );
     assert_shared(
-        &construct::checked_time_source_ref("M".to_owned(), key(), TimeSourceKind::Dense, None),
+        &construct::checked_time_source_ref(
+            "M".to_owned(),
+            key(),
+            TimeSourceKind::Dense,
+            None,
+            None,
+            "s".to_owned(),
+            key(),
+            key(),
+        ),
         &["model_node: #0"],
     );
     assert_shared(

@@ -1114,6 +1114,7 @@ fn probabilistic_claim_construct_preserves_form_activation_and_identity() {
             filament_exact::ValueType::Integer,
             Some(node("item")),
         )),
+        None,
     );
 
     assert_eq!(claim.name(), "eventually_empty");
@@ -1253,7 +1254,7 @@ fn state_graph_claim_construct_preserves_form_variant_and_outer_claim() {
     assert_eq!(target.type_declaration_owner(), Some("Counter"));
 }
 
-#[trace("FR-400-AC-8")]
+#[trace("FR-400-AC-8", "FR-400-AC-69")]
 #[test]
 fn hyper_clause_construct_preserves_formula_identity_and_evaluator_order() {
     let parameter = construct::hyper_object_parameter(
@@ -1301,8 +1302,21 @@ fn hyper_clause_construct_preserves_formula_identity_and_evaluator_order() {
         Some(node("hyper")),
         None,
         claim.clone(),
+        Some(BTreeMap::from([(
+            "m".to_owned(),
+            std::sync::Arc::from("test/orders"),
+        )])),
+        construct::copy_group(vec![vec!["left".to_owned()]], vec![]),
     );
 
+    assert_eq!(
+        clause.fairness_preserving_copy_group(),
+        &construct::copy_group(vec![vec!["left".to_owned()]], vec![])
+    );
+    assert_eq!(
+        clause.package_subject_models().map(|models| &*models["m"]),
+        Some("test/orders")
+    );
     assert_eq!(clause.name(), "same_step");
     assert_eq!(
         clause.profile(),
@@ -1395,6 +1409,8 @@ fn package_step_predicates_and_align_skip_build_read_and_affect_identity_equalit
         None,
         None,
         construct::temporal_claim(BTreeMap::new(), false, vec![], Default::default(), true),
+        None,
+        construct::copy_group(Vec::new(), Vec::new()),
     );
     assert_eq!(clause.package_steps(), identity.package_steps());
     assert_eq!(clause.package_steps().align_skip(), [node("advance")]);
@@ -1474,6 +1490,7 @@ fn model_relation_construct_preserves_execution_aliases_and_identity() {
         claim.clone(),
         Some(node("relation")),
         None,
+        Vec::new(),
     );
 
     assert_eq!(relation.name(), "invariant");
@@ -1564,6 +1581,7 @@ fn scope_projection_preserves_field_identity_and_slot_order() {
         true,
         filament_semantic_value::enumeration::EnumMemberIndex::default(),
         vec![dispatch],
+        Vec::new(),
     );
 
     assert_eq!(scope.record_slot(&record, &first), Some(0));
@@ -1772,6 +1790,10 @@ fn timed_model_projection_preserves_nested_clock_semantics_and_order() {
         node("model"),
         TimeSourceKind::Dense,
         None,
+        None,
+        "s".to_owned(),
+        node("unit"),
+        node("time"),
     );
 
     assert_eq!(timed.model(), "Timer");
@@ -1782,6 +1804,10 @@ fn timed_model_projection_preserves_nested_clock_semantics_and_order() {
         node("model"),
         TimeSourceKind::Dense,
         None,
+        None,
+        "s".to_owned(),
+        node("unit"),
+        node("time")
     )));
     assert_eq!(
         timed

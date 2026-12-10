@@ -14,6 +14,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use filament_exact::{Identifier, NodeKey, Rational, ValueType};
 use filament_semantic_value::fairness::FairnessConstraint;
+use filament_semantic_value::provenance::OccurrenceKey;
 use ix_trace_rs::implements;
 pub use predicate::{CheckedPredicate, ClaimClockPart};
 
@@ -650,6 +651,7 @@ pub struct CheckedProbabilisticClaim {
     form: ProbForm,
     confidence: Option<Confidence>,
     over: Option<(String, ValueType, Option<NodeKey>)>,
+    occurrence: Option<OccurrenceKey>,
 }
 impl CheckedProbabilisticClaim {
     #[cfg(feature = "construct")]
@@ -667,6 +669,7 @@ impl CheckedProbabilisticClaim {
         form: ProbForm,
         confidence: Option<Confidence>,
         over: Option<(String, ValueType, Option<NodeKey>)>,
+        occurrence: Option<OccurrenceKey>,
     ) -> Self {
         Self {
             name,
@@ -678,6 +681,7 @@ impl CheckedProbabilisticClaim {
             form,
             confidence,
             over,
+            occurrence,
         }
     }
     /// Claim name.
@@ -688,6 +692,10 @@ impl CheckedProbabilisticClaim {
     #[implements("FR-400-AC-54")]
     pub fn subject(&self) -> &ModelSubjectRef {
         &self.subject
+    }
+    /// The claim's `claim` occurrence, once assembled.
+    pub fn occurrence(&self) -> Option<&OccurrenceKey> {
+        self.occurrence.as_ref()
     }
     /// Checked temporal profile.
     pub const fn profile(&self) -> TemporalProfile {

@@ -19,8 +19,36 @@ use filament_semantic_value::protocol::{AccessOrdering, ProtocolNodeKind};
 use ix_trace_rs::implements;
 
 /// Identity of one control node in a checked protocol tree.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq)]
 pub struct ProtocolNodeId(usize);
+
+impl PartialEq for ProtocolNodeId {
+    fn eq(&self, other: &Self) -> bool {
+        #[cfg(all(test, feature = "construct", feature = "std"))]
+        control_lookup_tests::record_comparison();
+        self.0 == other.0
+    }
+}
+
+impl Ord for ProtocolNodeId {
+    fn cmp(&self, other: &Self) -> core::cmp::Ordering {
+        #[cfg(all(test, feature = "construct", feature = "std"))]
+        control_lookup_tests::record_comparison();
+        self.0.cmp(&other.0)
+    }
+}
+
+impl PartialOrd for ProtocolNodeId {
+    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl core::hash::Hash for ProtocolNodeId {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        core::hash::Hash::hash(&self.0, state);
+    }
+}
 
 /// One source-free protocol binder identity used for evaluator slot supply.
 #[derive(Clone, Eq, PartialEq)]
@@ -1406,14 +1434,35 @@ impl CheckedControl {
 }
 
 /// The evaluator-readable control tree in preorder.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Default, Eq)]
 pub struct CheckedControlTree {
     controls: Vec<CheckedControl>,
+    /// Original positions sorted by stable ID, keeping the first duplicate.
+    index: Vec<usize>,
 }
+
+impl PartialEq for CheckedControlTree {
+    fn eq(&self, other: &Self) -> bool {
+        self.controls == other.controls
+    }
+}
+
+impl fmt::Debug for CheckedControlTree {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("CheckedControlTree")
+            .field("controls", &self.controls)
+            .finish()
+    }
+}
+
 impl CheckedControlTree {
     #[cfg(feature = "construct")]
     pub(crate) fn new(controls: Vec<CheckedControl>) -> Self {
-        Self { controls }
+        let mut index: Vec<usize> = (0..controls.len()).collect();
+        index.sort_unstable_by_key(|&position| (controls[position].node, position));
+        index.dedup_by_key(|position| controls[*position].node);
+        Self { controls, index }
     }
     /// Controls in preorder, root first.
     pub fn controls(&self) -> &[CheckedControl] {
@@ -1425,7 +1474,11 @@ impl CheckedControlTree {
     }
     /// Find a control by stable arena identity.
     pub fn control(&self, id: ProtocolNodeId) -> Option<&CheckedControl> {
-        self.controls.iter().find(|control| control.node == id)
+        let at = self
+            .index
+            .binary_search_by(|&position| self.controls[position].node.cmp(&id))
+            .ok()?;
+        self.controls.get(self.index[at])
     }
 }
 

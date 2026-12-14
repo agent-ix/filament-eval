@@ -1429,6 +1429,9 @@ impl CheckedControlTree {
     }
 }
 
+#[cfg(all(test, feature = "construct"))]
+mod control_lookup_tests;
+
 /// A checked role and the model type it acts on.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CheckedRole {

@@ -17,7 +17,7 @@ use filament_checked::model::operation::OperationKey;
 use filament_checked::model::operation_clause::CheckedOperationClause;
 use filament_checked::model::plan::PlanShape;
 use filament_checked::model::probabilistic::{Bound, ProbForm, ProbScheduler, ReachTarget};
-use filament_checked::model::protocol::CheckedOrdering;
+use filament_checked::model::protocol::{CheckedOrdering, ProtocolNodeId};
 use filament_checked::model::refinement::RefinementEmissionFailure;
 use filament_checked::model::scope::CheckedScopeView;
 use filament_checked::model::state_graph::StateGraphFormView;
@@ -35,6 +35,14 @@ use filament_exact::{
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner, OperationClauseKind};
 use filament_semantic_value::protocol::{ChannelCapacity, ChannelDelivery, ChannelOverflow};
 use ix_trace_rs::trace;
+
+#[trace("FR-019-AC-3")]
+#[test]
+fn protocol_node_identity_keeps_downstream_const_patterns() {
+    const ROOT: ProtocolNodeId = ProtocolNodeId::new(7);
+    assert!(matches!(ProtocolNodeId::new(7), ROOT));
+    assert!(!matches!(ProtocolNodeId::new(8), ROOT));
+}
 
 fn node(name: &str) -> NodeKey {
     NodeKey::new("fixture", vec![PathSegment::Text(name.to_owned())], 0).unwrap()

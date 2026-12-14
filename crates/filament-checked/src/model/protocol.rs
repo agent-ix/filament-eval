@@ -20,30 +20,36 @@ use ix_trace_rs::implements;
 
 /// Identity of one control node in a checked protocol tree.
 #[derive(Clone, Copy, Debug, Eq)]
+#[cfg_attr(
+    not(all(test, feature = "construct", feature = "std")),
+    derive(Hash, Ord, PartialEq, PartialOrd)
+)]
 pub struct ProtocolNodeId(usize);
 
+#[cfg(all(test, feature = "construct", feature = "std"))]
 impl PartialEq for ProtocolNodeId {
     fn eq(&self, other: &Self) -> bool {
-        #[cfg(all(test, feature = "construct", feature = "std"))]
         control_lookup_tests::record_comparison();
         self.0 == other.0
     }
 }
 
+#[cfg(all(test, feature = "construct", feature = "std"))]
 impl Ord for ProtocolNodeId {
     fn cmp(&self, other: &Self) -> core::cmp::Ordering {
-        #[cfg(all(test, feature = "construct", feature = "std"))]
         control_lookup_tests::record_comparison();
         self.0.cmp(&other.0)
     }
 }
 
+#[cfg(all(test, feature = "construct", feature = "std"))]
 impl PartialOrd for ProtocolNodeId {
     fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
         Some(self.cmp(other))
     }
 }
 
+#[cfg(all(test, feature = "construct", feature = "std"))]
 impl core::hash::Hash for ProtocolNodeId {
     fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
         core::hash::Hash::hash(&self.0, state);

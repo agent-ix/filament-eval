@@ -1442,12 +1442,14 @@ pub struct CheckedControlTree {
 }
 
 impl PartialEq for CheckedControlTree {
+    #[implements("FR-019-AC-1")]
     fn eq(&self, other: &Self) -> bool {
         self.controls == other.controls
     }
 }
 
 impl fmt::Debug for CheckedControlTree {
+    #[implements("FR-019-AC-1")]
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("CheckedControlTree")
@@ -1458,6 +1460,7 @@ impl fmt::Debug for CheckedControlTree {
 
 impl CheckedControlTree {
     #[cfg(feature = "construct")]
+    #[implements("FR-019-AC-1", "FR-019-AC-2")]
     pub(crate) fn new(controls: Vec<CheckedControl>) -> Self {
         let mut index: Vec<usize> = (0..controls.len()).collect();
         index.sort_unstable_by_key(|&position| (controls[position].node, position));
@@ -1473,6 +1476,7 @@ impl CheckedControlTree {
         self.controls.first()
     }
     /// Find a control by stable arena identity.
+    #[implements("FR-019-AC-1", "FR-019-AC-2")]
     pub fn control(&self, id: ProtocolNodeId) -> Option<&CheckedControl> {
         let at = self
             .index

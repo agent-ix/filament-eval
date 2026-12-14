@@ -34,6 +34,7 @@ pub use node::{
 #[cfg(feature = "construct")]
 pub mod construct {
     use alloc::vec::Vec;
+    use ix_trace_rs::implements;
 
     use filament_exact::{DivisionProfile, EffectiveId, Identifier, NodeKey, Origin, ValueType};
     use filament_semantic_value::location::ExpressionLocation;
@@ -1235,6 +1236,7 @@ pub mod construct {
     }
 
     /// Construct the evaluator-readable protocol control tree.
+    #[implements("FR-019-AC-3")]
     pub fn checked_control_tree(controls: alloc::vec::Vec<CheckedControl>) -> CheckedControlTree {
         CheckedControlTree::new(controls)
     }

@@ -68,6 +68,8 @@ the clause entry in [FR-017](functional/FR-017-clause-entry.md) and the
 evaluator corpus crate in
 [FR-018](functional/FR-018-evaluator-corpus-crate.md). Test cases TC-006 to
 TC-008 verify FR-015 to FR-018.
+Stable-identity protocol control lookup is specified in
+[FR-019](functional/FR-019-index-checked-protocol-controls-by-stable-identity.md).
 Other crate behavior remains outside this requirement inventory.
 
 The IEEE arithmetic, comparison, rounding, and diagnostic semantics remain

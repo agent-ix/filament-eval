@@ -19,8 +19,8 @@ path = "src/lib.rs"
 filament-checked = { path = "../filament-checked", default-features = false }
 filament-canonical = { git = "https://github.com/agent-ix/filament-canonical", tag = "filament-canonical-v0.3.3", default-features = false }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3", default-features = false }
-filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "0799a50b5d24a5ff6c8a559bddc6451da499f3fe", default-features = false }
-filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "cef38817ed962811b37cb3805fce602f2c75533d", default-features = false }
+filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "c57d072c7628ab46d50c5753d0c0f5f7040ec674", default-features = false }
+filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "35894215325b3e02a33f96df194836219c3e19fd", default-features = false }
 thiserror = { version = "2.0.20", default-features = false }
 
 [dev-dependencies]
@@ -28,7 +28,7 @@ thiserror = { version = "2.0.20", default-features = false }
 # `construct`, a normal dependency never does.
 filament-checked = { path = "../filament-checked", features = ["construct", "test-support"] }
 # The ordered charge log, to assert the exact charge sequence of a run.
-filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "cef38817ed962811b37cb3805fce602f2c75533d", default-features = false, features = ["test-support"] }
+filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "35894215325b3e02a33f96df194836219c3e19fd", default-features = false, features = ["test-support"] }
 
 [lints]
 workspace = true

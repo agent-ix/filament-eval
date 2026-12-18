@@ -25,17 +25,14 @@ states only what the interpreter, as a provider, is verified to do on its own.
 
 ## Behavior
 
-### The successor accounting policy
+### Logical accounting
 
-13. **Explicit policy selection.** A checked application SHALL use the
-    accounting identity selected by its caller. Selecting
-    `filament.value.accounting/v2` creates one caller-owned execution account
-    and canonical cursor at application entry after pre-entry validation. The
-    account and cursor are shared by interpreted and registered host calls,
-    nested protocol-slot evaluations, and suspension/resume. A resume retains
-    its paid prefix; an explicit fresh retry starts a fresh account. No path
-    infers v2 from limits or converts a v1 account or result.
-14. **Checked-expression spans.** Under v2, the interpreter SHALL admit the
+13. **Shared accounting.** A checked application SHALL use the caller's
+    canonical cursor for `filament.value.accounting/v2`. Interpreted and
+    registered host calls, nested protocol-slot evaluations and resumed
+    sessions share that cursor. A resume retains its paid prefix; an
+    explicit fresh retry starts a fresh account.
+14. **Checked-expression spans.** The interpreter SHALL admit the
     body-root span first and then later spans at canonical checked-expression
     entries. It SHALL retain the pre-optimization checked cursor so folded
     and unfolded execution produce the same grants and adjacent-budget result.
@@ -44,13 +41,14 @@ states only what the interpreter, as a provider, is verified to do on its own.
     completion, or the 64-node cap. The next span starts at the first reached
     node after that boundary. Only reached nodes are charged: an untaken
     branch and a short-circuited operand add no events.
-15. **Dispatch and call entry.** Under v2, dispatch and call-entry grants
-    SHALL precede selection or binding. This applies to interpreted, host,
-    recursive and tail calls. The session checks live arguments and
-    occurrences in the selected policy's order; a denied call binds no frame.
+15. **Dispatch and call entry.** Dispatch grants SHALL precede checked
+    linked-entry selection. Call-entry grants SHALL precede binding for
+    interpreted, host, recursive and tail calls. The session checks live
+    arguments before the call grant and live occurrences after it; a denied
+    live-occurrence gate retains the paid call and binds no frame.
     Occurrences are released on return or failure. The same outcomes and paid
     prefixes are required in std and no-std builds.
-16. **Traversal events.** Under v2, constructors, quantifiers, folds,
+16. **Traversal events.** Constructors, quantifiers, folds,
     membership, lookup, navigation, population and reachability SHALL emit
     canonical one-time events before their corresponding effects. Duplicate
     values and duplicate helper hooks do not double-charge one input event;
@@ -73,9 +71,9 @@ states only what the interpreter, as a provider, is verified to do on its own.
 3. **No depth cap.** The bounds of an evaluation are the `work_units` fuel and
    the live-occurrence limit of the session. The interpreter has no depth
    constant, recursion fuel or yield count.
-4. **Charges.** Every charge is made by the kernel meter through
-   `filament-exact` operations and `function.call`. The interpreter keeps no
-   charge log of its own.
+4. **Grants.** The scheduler and checked bodies use the same Exact cursor and
+   two-step admission at their respective canonical checkpoints. Resuming
+   or returning from a scheduler transition adds no grant.
 5. **Outside the value family.** A `Begin` over an expression holding a
    `Pre`, `NamedPopulation`, `PopulationObjects` or `History` node returns
    `CallFailure::Fault` with stage `filament-eval` and invariant
@@ -105,7 +103,7 @@ states only what the interpreter, as a provider, is verified to do on its own.
 | FR-015-AC-3 | `count(3)` records exactly four `function.call` charges, one per source application including the root; in a two-argument call the first argument's charges precede the second's; `a and b` with a false `a` and `if` with an untaken branch record no charge for the operand not evaluated. | Test (TC-006) |
 | FR-015-AC-4 | A call chain of interpreted callees reports the hand-counted `peak_live_occurrences`; an `Undefined` or `Incomplete` outcome that arises in a nested callee reports that callee's `location` and the `frame_depth` of the call chain above the selected frame. | Test (TC-006) |
 | FR-015-AC-5 | A recursive function that builds a 100,000-long `record List { head; tail: List? }` value through `Record` and `If` nodes, an optional `tail` held as a present or null record slot, completes on a 512 KiB thread, and its value holds 100,000 records. | Test (TC-006) |
-| FR-015-AC-6 | A `Begin` over each of `Pre`, `NamedPopulation`, `PopulationObjects` and `History` returns `Fault(filament-eval, outside-value-family)` and leaves the meter's consumed counters at zero. | Test (TC-006) |
+| FR-015-AC-6 | A `Begin` over each of `Pre`, `NamedPopulation`, `PopulationObjects` and `History` returns `Fault(filament-eval, outside-value-family)` and leaves the account's paid counters at zero. | Test (TC-006) |
 | FR-015-AC-7 | `cargo build -p filament-eval --target thumbv7em-none-eabi` and `cargo clippy -p filament-eval --lib --target thumbv7em-none-eabi -- -D warnings` succeed, and the interpreter's source names no `fsl_` item and no `std` path. | Inspection |
 | FR-015-AC-8 | Each structured kind the interpreter handles (`let`, `field`, `tuple`, `tuple_project`, `index`, `value`, `present`, `case`, `union_value`) completes over hand-chosen operands with the value, and the ordered charge list, that FSL FR-262 and FR-403 and the kernel charge-point table give for it; an absent field, tuple position or index the node makes undefined or refused returns that outcome at the node's location. | Test (TC-006) |
 | FR-015-AC-9 | Each numeric kind the interpreter handles (`divide`, `rational`, `rational_negate`, `decimal`, `decimal_negate`, `convert_decimal`, `ieee`, `ieee_square_root`, both `ieee_fma` widths, `ieee_numeric_equality`, `ieee_total_order`, `ieee_bit_identical`, `ieee_to_rational`, `quantity`, `quantity_scale`, `quantity_scale_div`, `quantity_negate`, `quantity_power` and `convert_scalar`) completes over hand-derived operands with the value, losses and ordered charge list that the spec and kernel table give, and a refusal or undefined result is returned at the node's location. | Test (TC-006) |

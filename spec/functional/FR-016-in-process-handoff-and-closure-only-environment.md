@@ -44,24 +44,19 @@ and it admits a call's arguments and arity before any charge.
 5. **Manifest.** `filament-checked` is a normal dependency with default
    features off and no `construct` feature; `construct` and `test-support` are
    enabled by a dev-dependency only.
-6. **Selected accounting policy.** `Begin` SHALL receive an explicit policy
-   selection and, for `filament.value.accounting/v2`, bind one caller-owned
-   execution account and canonical cursor after successful pre-entry
-   validation. The resulting session retains that selection and account for
-   its life, including host-body suspension and resume. Unsupported policy
-   identities are refused before binding or charge. The v1 path keeps its
-   existing behavior; neither path converts accounts or outcomes across
-   identities.
-7. **Continuation preflight.** A v2 `Begin` SHALL require a valid
-   `ContinuationFootprint` for the selected interpreter task and every
-   registered host body it may enter. Its inline continuation metadata SHALL
-   match the concrete shipped task layout; no fixed 128-byte ceiling applies.
-   The declared heap bound H SHALL include every owned
-   stack and boxed/read-map/anchor backing retained across suspension, plus a
-   pending child `Evaluation` and its owned backing. Host declarations SHALL
-   include the actual boxed body and captured backing. Missing or invalid
-   declarations refuse preflight before a plan is selected or a factory is
-   invoked.
+6. **Shared accounting.** `Begin` SHALL borrow the caller's canonical cursor.
+   The resulting session retains that borrow through suspension and resume.
+   Nested evaluations reborrow the same cursor and share its paid prefix.
+7. **Continuation preflight.** `Begin` SHALL require a valid
+   `ContinuationFootprint` for all reachable interpreter tasks and every
+   registered host body. Expression entry and nested call entry SHALL also
+   require a valid declaration for the task they enter. Inline metadata
+   SHALL match the concrete shipped task layout, and fixed continuation
+   metadata including retained out-of-line backing SHALL fit within the
+   128-byte adapter portion of each live frame. Variable payloads SHALL be
+   attributed to existing admitted occurrences or span/bulk capacity.
+   Missing or invalid declarations refuse preflight before plan selection
+   or factory invocation.
 
 ## Acceptance Criteria
 
@@ -69,12 +64,12 @@ and it admits a call's arguments and arity before any charge.
 | --- | --- | --- |
 | FR-016-AC-1 | A registry over unit views holding two functions admits the root call of each by callable identity, and refuses an identity no unit declares, with no charge. | Test (TC-006) |
 | FR-016-AC-2 | `Begin` with one argument too few, one too many and one argument of the wrong kind refuses each with the `Input` refusal for that case and consumes nothing; a dangling reference argument refuses `DanglingReference`. | Test (TC-006) |
-| FR-016-AC-3 | A `Begin` over a meter whose cancel handle is already cancelled returns the application, not a failure, and it ends `Incomplete` at the first `function.call` charge with `work_units` as `limit_kind`, `limit` equal to `consumed`, and no admitted charge (FSL FR-262-AC-10); a handle cancelled at a later charge ends `Incomplete` at that charge. `Cancelled` is returned only for a supplied-value run cancelled at `Begin`. | Test (TC-006) |
+| FR-016-AC-3 | Cancellation before the first grant reports the fixed initial descriptor and zero paid grants, and cancellation after a grant reports the fixed next pending descriptor and the unchanged paid prefix. Child-entry cancellation takes precedence over simultaneous admission refusal. | Test (TC-006) |
 | FR-016-AC-4 | A function with a `Population<T>[3]` parameter runs with populations of 0 and 3 members, and with a population of 4 members or an unresolved population faults `child-request-not-admitted`. | Test (TC-006) |
 | FR-016-AC-5 | An evaluation over a counting environment performs exactly the environment reads the program's nodes require, in program order, and a program with no object node performs none. | Test (TC-006) |
 | FR-016-AC-6 | `cargo tree -p filament-eval -e normal,features -i filament-checked` lists no `construct` feature; `filament-checked` is a normal dependency with default features off. | Inspection |
-| FR-016-AC-7 | An explicit v1 selection retains the existing v1 behavior; an explicit v2 selection binds one account after admission; an unknown identity is refused before account binding or charge, and no outcome converts between identities. | Test (TC-006) |
-| FR-016-AC-8 | A v2 begin with a missing declaration or task inline-size mismatch refuses before plan selection or factory invocation; all registered host bodies have valid declarations and the selected account remains bound across suspension and resume. | Test (TC-006) |
+| FR-016-AC-7 | A session and its nested evaluations use the caller's exclusive cursor, with one paid prefix across suspensions and resumptions. | Test (TC-006) |
+| FR-016-AC-8 | A begin with a missing declaration, task inline-size mismatch or over-envelope continuation refuses before plan selection or factory invocation; expression and nested entry enforce the same declaration contract. | Test (TC-006) |
 
 ## Dependencies
 

@@ -100,7 +100,7 @@ pub trait ValueEnvironment {
     /// Read 4d: how `reference` resolves through the closure and the
     /// population manifest a `reaches` query uses.
     fn resolve_reference(&self, reference: &ObjectReference, types: &TypeEnvironment)
-        -> Resolution;
+    -> Resolution;
 
     /// Read 5: the size of the population an authored bound names (FR-380).
     fn population_bound_size(&self, bound: &AuthoredBound) -> Option<u64>;

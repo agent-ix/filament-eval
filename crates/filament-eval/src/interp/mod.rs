@@ -12,7 +12,6 @@
 //! match over every checked node kind and delegates to the family that
 //! evaluates it.
 
-
 pub mod clause;
 pub mod env;
 pub mod input;
@@ -31,5 +30,5 @@ pub(crate) mod numeric;
 pub(crate) mod records;
 pub(crate) mod structured;
 
-pub use closure::FunctionClosure;
+pub use closure::{FunctionClosure, FunctionContinuationVerifier};
 pub use machine::Task as InterpTask;

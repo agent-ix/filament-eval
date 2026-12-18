@@ -6,8 +6,8 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use filament_checked::node::CheckedNode;
 use filament_checked::NodeKind;
+use filament_checked::node::CheckedNode;
 use filament_exact::accounting_v2::Cursor;
 use filament_exact::{NodeKey, Value};
 use filament_semantic_value::call::InputRefusal;
@@ -170,8 +170,9 @@ fn first_unhandled_from<'a>(
 pub(crate) fn bind(
     _units: &[UnitView<'_>],
     request: &ClauseRequest,
+    anchor_capacity: usize,
 ) -> Result<ClauseTask, InternalFault> {
-    Ok(ClauseTask::of(request))
+    Ok(ClauseTask::of(request, anchor_capacity))
 }
 
 impl<'g, E: ValueEnvironment + 'static> Registry<FunctionClosure<'g, E>> {

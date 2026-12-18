@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The evaluator's ordered logical accounting boundary.
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 use filament_exact::accounting_v2::{
     AdmissionResult, CancellationRecord, Cursor, DenialRecord, EventDescriptor, EventKind,
@@ -8,6 +9,7 @@ use filament_exact::accounting_v2::{
     PreflightToken, SizeIncrement,
 };
 use filament_exact::{CancelCause, Integer, Location};
+use filament_semantic_value::accounting::GrantStop;
 
 /// The Exact account that owns the evaluator's one accounting stream.
 pub use filament_exact::accounting_v2::SelectedAccount as Account;
@@ -30,6 +32,18 @@ pub enum AccountingStop {
     },
     /// A malformed request or stale preflight token.
     Invalid(InvalidRequest),
+    /// A semantic owner's accounting adapter stopped. The original typed
+    /// grant record is retained without collapsing its category or payload.
+    Grant(Box<GrantStop>),
+    /// A semantic size could not be represented by the ledger counter type.
+    AmountOverflow {
+        /// The reached event whose amount overflowed.
+        event: EventDescriptor,
+        /// The fixed pending event at the stop.
+        pending: EventDescriptor,
+        /// The committed counters before the refused request.
+        paid: PaidSnapshot,
+    },
     /// The evaluator's live-occurrence gate denied a frame after its call grant.
     LiveOccurrences {
         /// The one accounting identity.
@@ -47,6 +61,23 @@ pub enum AccountingStop {
         /// The paid prefix including the call grant.
         paid: PaidSnapshot,
     },
+}
+
+impl From<GrantStop> for AccountingStop {
+    fn from(stop: GrantStop) -> Self {
+        match stop {
+            GrantStop::AmountOverflow {
+                event,
+                pending,
+                paid,
+            } => Self::AmountOverflow {
+                event,
+                pending,
+                paid,
+            },
+            stop => Self::Grant(Box::new(stop)),
+        }
+    }
 }
 
 impl AccountingStop {

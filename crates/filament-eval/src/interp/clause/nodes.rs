@@ -11,16 +11,16 @@
 
 use alloc::boxed::Box;
 
-use filament_checked::node::CheckedNode;
 use filament_checked::NodeKind;
+use filament_checked::node::CheckedNode;
 use filament_exact::accounting_v2::EventDescriptor;
-use filament_exact::{form_v2, CollectionV2Error, Outcome, Value, ValueType};
+use filament_exact::{CollectionV2Error, Outcome, Value, ValueType, form_v2};
 use filament_semantic_value::catalog::InternalFault;
 use ix_trace_rs::implements;
 
 use crate::interp::env::ObservedRead;
 use crate::interp::machine::{
-    fault, stop_from_admission, stop_from_preflight, Flow, Machine, Stop,
+    Flow, Machine, Stop, fault, stop_from_admission, stop_from_preflight,
 };
 use crate::result::{FamilyOutcome, FamilyResult};
 

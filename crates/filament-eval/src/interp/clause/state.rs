@@ -6,10 +6,10 @@ use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
+use filament_checked::CheckedBody;
 use filament_checked::model::expression::CheckedExpression;
 use filament_checked::model::observation::Observation;
 use filament_checked::node::NodeId;
-use filament_checked::CheckedBody;
 use filament_exact::Value;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
@@ -56,12 +56,12 @@ pub(crate) struct ClauseState {
 
 impl ClauseState {
     /// The context of a frame that evaluates `request`.
-    pub(crate) fn new(request: &ClauseRequest) -> Self {
+    pub(crate) fn new(request: &ClauseRequest, anchor_capacity: usize) -> Self {
         Self {
             regime: request.regime,
             read_map: request.read_map.clone(),
             environment: request.environment.clone(),
-            anchors: Vec::new(),
+            anchors: Vec::with_capacity(anchor_capacity),
         }
     }
 
@@ -127,7 +127,7 @@ pub(crate) struct ClauseTask {
 
 impl ClauseTask {
     /// The task of an admitted `request`.
-    pub(super) fn of(request: &ClauseRequest) -> Self {
+    pub(super) fn of(request: &ClauseRequest, anchor_capacity: usize) -> Self {
         let (body, root, slots, frame) = match &request.form {
             ClauseForm::Expression(expression) => (
                 TaskBody::Expression(Arc::clone(expression)),
@@ -150,7 +150,7 @@ impl ClauseTask {
             root,
             slots,
             frame,
-            state: Box::new(ClauseState::new(request)),
+            state: Box::new(ClauseState::new(request, anchor_capacity)),
         }
     }
 
@@ -179,8 +179,10 @@ impl ClauseTask {
     /// The frame's initial slots: the request's frame, then `parameters` in
     /// the first slots, with every other slot unbound.
     pub(crate) fn frame(&self, parameters: Vec<Value>) -> Vec<Option<Value>> {
-        let mut slots = self.frame.to_vec();
-        slots.resize(self.slots.max(parameters.len()).max(slots.len()), None);
+        let capacity = self.slots.max(parameters.len()).max(self.frame.len());
+        let mut slots = Vec::with_capacity(capacity);
+        slots.extend(self.frame.iter().cloned());
+        slots.resize(capacity, None);
         for (slot, value) in slots.iter_mut().zip(parameters) {
             *slot = Some(value);
         }

@@ -30,10 +30,10 @@ use filament_exact::accounting_v2::{
     AdmissionResult, EventDescriptor, EventKind, EventLocus, GrantRequest, SizeIncrement,
 };
 use filament_exact::{
-    CardinalityBound, CollectionKind, CollectionType, CollectionV2Error, CollectionValue, Integer,
-    IntegerInterval, IntegerV2Error, LimitKind, Outcome, Refusal, Undefined, Value, ValueArc,
-    ValueType, compare_keys, evaluate_integer_add_subtract_v2, form_grouped_v2, form_v2,
-    member_equal_v2,
+    CardinalityBound, CollectionKind, CollectionType, CollectionV2Error, CollectionValue,
+    IdentityCopyError, Integer, IntegerInterval, IntegerV2Error, LimitKind, Outcome, Refusal,
+    Undefined, Value, ValueArc, ValueType, compare_keys, evaluate_integer_add_subtract_v2,
+    form_grouped_v2, form_v2, member_equal_v2,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::incomplete::UnavailableObservation;
@@ -950,8 +950,20 @@ fn collection_error(
         CollectionV2Error::Construction(_) => {
             Err(fault("collection-construction-refused-after-checking"))
         }
-        CollectionV2Error::Physical(_) => Err(fault("collection-physical-allocation-failed")),
-        CollectionV2Error::SizeOverflow => Err(fault("collection-accounting-size-overflow")),
+        CollectionV2Error::Physical(IdentityCopyError::Policy(never)) => match never {},
+        CollectionV2Error::Physical(IdentityCopyError::Allocation { requested }) => {
+            Ok(Flow::Failed(crate::body::BodyFailure::Allocation {
+                requested,
+            }))
+        }
+        CollectionV2Error::Physical(IdentityCopyError::Capacity { requested }) => {
+            Ok(Flow::Failed(crate::body::BodyFailure::Capacity {
+                requested,
+            }))
+        }
+        CollectionV2Error::SizeOverflow => Ok(Flow::Failed(crate::body::BodyFailure::Capacity {
+            requested: usize::MAX,
+        })),
     }
 }
 

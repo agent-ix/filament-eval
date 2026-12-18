@@ -6,19 +6,19 @@
 //! `filament.value.accounting/v1` and FR-403. None is read from a product run.
 #![allow(dead_code)] // Each integration test uses a different part of this module.
 
+use filament_checked::NodeKind;
 use filament_checked::construct;
 use filament_checked::model::function::FormedUnits;
 use filament_checked::node::Arithmetic;
-use filament_checked::NodeKind;
 use filament_eval::interp::env::ClosureEnvironment;
-use filament_eval::interp::FunctionClosure;
+use filament_eval::interp::{FunctionClosure, FunctionContinuationVerifier};
 use filament_eval::{
     CallFailure, Evaluation, FamilyOutcome, FamilyResult, Registry, SessionLimits,
 };
 use filament_exact::{Meter, NodeKey, Value, ValueType};
 use filament_semantic_value::catalog::CatalogCode;
 
-use super::term::{environment, function, key, meter, Body, Package};
+use super::term::{Body, Package, environment, function, key, meter};
 
 /// The root package's function `top(n: Integer) = callee(n + 1)`, where `callee`
 /// is `imported` in the dependency package.
@@ -83,8 +83,10 @@ pub fn call_across_packages(
 ) -> (Result<Evaluation, CallFailure>, Meter) {
     let root = Package::new(vec![top_function()]);
     let dependency = Package::new(vec![callee_function(callee_by_name)]);
-    let mut registry: Registry<FunctionClosure<'_, ClosureEnvironment>> =
-        Registry::new(FunctionClosure::new(vec![root.unit(), dependency.unit()]));
+    let mut registry: Registry<FunctionClosure<'_, ClosureEnvironment>> = Registry::qualified(
+        FunctionClosure::new(vec![root.unit(), dependency.unit()]),
+        FunctionContinuationVerifier,
+    );
     let environment = environment();
     let mut meter = meter(work_units);
     let result = registry

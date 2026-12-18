@@ -8,13 +8,13 @@
 //! source application or to the end of the body; every step consumes one
 //! checked node or one metered charge, so no yield bound is needed.
 
-use alloc::sync::Arc;
 use alloc::boxed::Box;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
+use filament_checked::CheckedBody;
 use filament_checked::model::expression::CheckedExpression;
 use filament_checked::node::{CheckedNode, NodeId};
-use filament_checked::CheckedBody;
 use filament_exact::accounting_v2::{
     AdmissionResult, Cursor, EventDescriptor, EventKind, EventLocus, PreflightStop, SizeIncrement,
 };
@@ -24,7 +24,7 @@ use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::loss::LocatedLoss;
 
 use crate::accounting::{self, AccountingStop, PaidSpan};
-use crate::body::{ChildRequest, Transition};
+use crate::body::{BodyFailure, ChildRequest, Transition};
 use crate::origins::{self, CheckedOrigin, CheckedOrigins, OriginScope};
 use crate::result::{Evaluation, FamilyOutcome};
 
@@ -61,6 +61,22 @@ pub(crate) struct State {
     pub(crate) losses: Vec<LocatedLoss>,
 }
 
+impl State {
+    /// Allocate the fixed stacks at the checked-plan bound before execution.
+    pub(crate) fn with_capacities(
+        work_items: usize,
+        value_items: usize,
+        binding_slots: usize,
+    ) -> Self {
+        Self {
+            work: Vec::with_capacity(work_items),
+            values: Vec::with_capacity(value_items),
+            slots: Vec::with_capacity(binding_slots),
+            losses: Vec::new(),
+        }
+    }
+}
+
 /// The saved frame of one interpreted application, between transitions.
 pub struct Task {
     pub(crate) source: Source,
@@ -86,6 +102,8 @@ pub(crate) enum Flow {
     Call(ChildRequest),
     /// The shared accounting cursor stopped at the exact reached event.
     AccountingStop(Box<AccountingStop>),
+    /// A semantic body operation failed without an accounting stop.
+    Failed(BodyFailure),
     /// The frame ends without a value.
     Stop(Stop),
 }
@@ -377,7 +395,7 @@ pub(crate) fn fault(invariant: &'static str) -> InternalFault {
 pub(crate) fn run(
     machine: &mut Machine<'_, '_>,
     delivered: Option<Evaluation>,
-) -> Result<Transition, InternalFault> {
+) -> Result<Transition, BodyFailure> {
     if let Some(evaluation) = delivered {
         let completed = matches!(
             &evaluation.outcome,
@@ -413,6 +431,7 @@ pub(crate) fn run(
             Flow::Continue => {}
             Flow::Call(request) => return Ok(Transition::Call(request)),
             Flow::AccountingStop(stop) => return Ok(Transition::Stopped(stop)),
+            Flow::Failed(failure) => return Err(failure),
             Flow::Stop(Stop { outcome, location }) => {
                 return Ok(Transition::Done(Evaluation {
                     outcome,

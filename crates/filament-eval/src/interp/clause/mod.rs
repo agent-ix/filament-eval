@@ -14,7 +14,7 @@ mod contract;
 mod entry;
 mod nodes;
 mod request;
-mod state;
+pub(crate) mod state;
 
 pub use causes::{
     HistoryUnresolved, NamedPopulationIncomplete, ProtocolClauseSnapshot, ProtocolClauseUnsupported,
@@ -25,8 +25,8 @@ pub use request::{ClauseBody, ClauseForm, ClauseRequest, ReadMap, Regime};
 pub(crate) use entry::{admit, bind};
 pub(crate) use state::{ClauseState, ClauseTask};
 
-use filament_checked::node::CheckedNode;
 use filament_checked::NodeKind;
+use filament_checked::node::CheckedNode;
 use filament_semantic_value::catalog::InternalFault;
 
 use super::machine::{Flow, Machine};

@@ -6,14 +6,19 @@ use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
+use core::mem::size_of;
 
+use filament_checked::node::{CheckedBody, NodeKind};
 use filament_exact::accounting_v2::Cursor;
 use filament_exact::{NodeKey, Value};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
 
-use crate::body::Transition;
-use crate::closure::{CheckedClosure, RequestRefusal};
+use crate::body::{
+    BackingBound, BodyFailure, BoundBasis, ContinuationFootprint, HeapBound, QualifiedContinuation,
+    Transition,
+};
+use crate::closure::{CheckedClosure, ContinuationVerifier, ReferenceCursorBounds, RequestRefusal};
 use crate::live_context::LiveContext;
 use crate::origins::{CheckedOrigin, CheckedOrigins, OriginScope};
 use crate::result::{CallFailure, Evaluation};
@@ -26,6 +31,64 @@ use super::env::ValueEnvironment;
 use super::input::InterpInput;
 use super::machine::{self, Machine, Source, State, Task, Work, fault};
 use super::view::UnitView;
+
+/// Independent qualification authority for the shipped interpreter task.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FunctionContinuationVerifier;
+
+impl<'g, E: ValueEnvironment + 'static> ContinuationVerifier<FunctionClosure<'g, E>>
+    for FunctionContinuationVerifier
+{
+    fn callable(
+        &self,
+        closure: &FunctionClosure<'_, E>,
+        callable: &NodeKey,
+        factory: Option<&dyn crate::body::BodyFactory>,
+        reference: Option<&ReferenceCursorBounds>,
+        read_map: Option<&clause::ReadMap>,
+        limits: crate::SessionLimits,
+    ) -> Option<QualifiedContinuation> {
+        // Host factories need their own concrete TypeId-qualified verifier.
+        if factory.is_some() {
+            return None;
+        }
+        // The proof is numeric-limit independent: the admitted body already
+        // passed the S3 node ceiling, fixed backing uses its actual arena
+        // length, and dynamic backing is attributed per grant on this same
+        // cursor. Still derive against this exact invocation's limits below;
+        // a future limit-dependent component cannot be silently skipped.
+        let declared = closure.continuation_footprint(callable)?;
+        let derived = closure.callable_reference_bounds(callable, limits)?;
+        if reference != Some(&derived)
+            || derived.read_map_entries != read_map.map_or(0, clause::ReadMap::len)
+        {
+            return None;
+        }
+        Some(QualifiedContinuation::interpreted::<Task, Work>(
+            declared, limits,
+        ))
+    }
+
+    fn expression(
+        &self,
+        closure: &FunctionClosure<'_, E>,
+        expression: &InterpInput,
+        reference: &ReferenceCursorBounds,
+        read_map: Option<&clause::ReadMap>,
+        limits: crate::SessionLimits,
+    ) -> Option<QualifiedContinuation> {
+        let declared = closure.expression_continuation_footprint(expression)?;
+        let derived = closure.expression_reference_bounds(expression, limits)?;
+        if reference != &derived
+            || derived.read_map_entries != read_map.map_or(0, clause::ReadMap::len)
+        {
+            return None;
+        }
+        Some(QualifiedContinuation::interpreted::<Task, Work>(
+            declared, limits,
+        ))
+    }
+}
 
 /// Where a function of the closure lives.
 #[derive(Clone, Copy, Debug)]
@@ -191,6 +254,63 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
             .filter_map(|(identity, located)| located.callable.then_some(identity))
     }
 
+    fn callable_reference_bounds(
+        &self,
+        callable: &NodeKey,
+        _limits: crate::SessionLimits,
+    ) -> Option<ReferenceCursorBounds> {
+        let located = self.callables.callable(callable)?;
+        let state = self.state_of(located).ok()?;
+        let body = state.body().body();
+        reference_bounds(body, state.slots(), 0)
+    }
+
+    fn continuation_footprint(&self, callable: &NodeKey) -> Option<ContinuationFootprint> {
+        let reference =
+            self.callable_reference_bounds(callable, crate::SessionLimits::default())?;
+        Some(interpreter_footprint(reference))
+    }
+
+    fn callable_read_map(&self, _callable: &NodeKey) -> Option<&clause::ReadMap> {
+        None
+    }
+
+    fn expression_reference_bounds(
+        &self,
+        expression: &InterpInput,
+        _limits: crate::SessionLimits,
+    ) -> Option<ReferenceCursorBounds> {
+        let (body, slots, read_map_entries) = match expression {
+            InterpInput::Checked(checked) => (checked.body(), checked.slots(), 0),
+            InterpInput::Clause(request) => match request.form() {
+                clause::ClauseForm::Expression(checked) => {
+                    (checked.body(), checked.slots(), request.read_map().len())
+                }
+                clause::ClauseForm::Body(form) => {
+                    let body = form.body.as_ref();
+                    if form.root.index() >= body.len() {
+                        return None;
+                    }
+                    (
+                        body,
+                        form.slots.max(form.frame.len()),
+                        request.read_map().len(),
+                    )
+                }
+            },
+        };
+        reference_bounds(body, slots, read_map_entries)
+    }
+
+    fn expression_continuation_footprint(
+        &self,
+        expression: &InterpInput,
+    ) -> Option<ContinuationFootprint> {
+        let reference =
+            self.expression_reference_bounds(expression, crate::SessionLimits::default())?;
+        Some(interpreter_footprint(reference))
+    }
+
     fn admit_call(
         &self,
         callable: &NodeKey,
@@ -291,7 +411,12 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
                 unit: located.unit,
                 function: located.function,
             },
-            state: frame(state.slots(), arguments, state.body().id()),
+            state: frame(
+                state.slots(),
+                arguments,
+                state.body().id(),
+                state.body().body().len(),
+            ),
             root: origin.root.clone(),
         })
     }
@@ -312,23 +437,36 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
                 }
                 Ok(Task {
                     source: Source::Expression(Arc::clone(checked)),
-                    state: frame(checked.slots(), parameters, checked.body().root().id()),
+                    state: frame(
+                        checked.slots(),
+                        parameters,
+                        checked.body().root().id(),
+                        checked.body().len(),
+                    ),
                     root: origin.root.clone(),
                 })
             }
             InterpInput::Clause(request) => {
-                let task = clause::bind(&self.units, request)?;
+                let (body, slots) = match request.form() {
+                    clause::ClauseForm::Expression(checked) => (checked.body(), checked.slots()),
+                    clause::ClauseForm::Body(form) => {
+                        (form.body.as_ref(), form.slots.max(form.frame.len()))
+                    }
+                };
+                let bounds = reference_bounds(body, slots, request.read_map().len())
+                    .ok_or_else(|| fault("clause-reference-bounds-unavailable"))?;
+                let body_len = body.len();
+                let task = clause::bind(&self.units, request, bounds.anchor_entries)?;
                 if origin.scope != task.origin_scope() {
                     return Err(fault("clause-origin-mismatch"));
                 }
-                let state = State {
-                    work: alloc::vec![Work {
-                        node: task.root(),
-                        phase: 0,
-                    }],
-                    slots: task.frame(parameters),
-                    ..State::default()
-                };
+                let mut state =
+                    State::with_capacities(body_len.max(1), body_len.max(1), bounds.binding_slots);
+                state.work.push(Work {
+                    node: task.root(),
+                    phase: 0,
+                });
+                state.slots = task.frame(parameters);
                 Ok(Task {
                     source: Source::Clause(task),
                     state,
@@ -347,7 +485,7 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
         cursor: &mut Cursor<'_>,
         origin: &crate::origins::CheckedOrigin,
         origins: &dyn CheckedOrigins,
-    ) -> Result<Transition, InternalFault> {
+    ) -> Result<Transition, BodyFailure> {
         let Task {
             source,
             state,
@@ -404,20 +542,111 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
     }
 }
 
+/// The fixed task and stack layouts plus growth attributable to paid grants.
+fn interpreter_footprint(reference: ReferenceCursorBounds) -> ContinuationFootprint {
+    let fixed = BoundBasis::FixedLayout;
+    let paid_values = BoundBasis::PaidGrants {
+        // Vec growth can retain spare capacity and briefly retain both the
+        // old and new buffers. A doubling growth step therefore accounts for
+        // at most three entries per grant that caused a push.
+        entries_per_grant: 3,
+    };
+    ContinuationFootprint {
+        continuation_bytes: size_of::<Task>(),
+        heap: HeapBound {
+            work_stack: BackingBound::array::<Work>(reference.work_items, fixed),
+            value_stack_extra: BackingBound::array::<Value>(reference.work_items, fixed),
+            loss_stack: BackingBound::array::<filament_semantic_value::loss::LocatedLoss>(
+                0,
+                paid_values,
+            ),
+            retained: alloc::vec![
+                BackingBound::array::<Option<Value>>(reference.binding_slots, fixed),
+                BackingBound::array::<Value>(reference.pending_arity, fixed),
+                BackingBound::array::<clause::state::ClauseState>(1, fixed),
+                BackingBound::array::<clause::state::Anchor>(reference.anchor_entries, fixed),
+                // Map/Filter result values are pushed only after their
+                // collection.visit grant. This covers overflow growth beyond
+                // the fixed body-sized value stack, including spare capacity
+                // and a reallocation's transient overlap.
+                BackingBound::array::<Value>(0, paid_values),
+            ],
+            pending_child_backing: Vec::new(),
+        },
+        work_items: reference.work_items,
+        pending_arity: reference.pending_arity,
+        binding_slots: reference.binding_slots,
+    }
+}
+
+/// Derive the fixed reference cursor bounds from one bounded pass over the
+/// admitted body. A checked body has already passed the S3 node ceiling, so
+/// its actual arena length is the traversal ceiling; the checked-body API
+/// charges once for initial admission, once for every node, and once for the
+/// terminal check before returning.
+fn reference_bounds(
+    body: &CheckedBody,
+    binding_slots: usize,
+    read_map_entries: usize,
+) -> Option<ReferenceCursorBounds> {
+    let traversal_ceiling = u64::try_from(body.len()).ok()?.checked_add(2)?;
+    let mut remaining = traversal_ceiling;
+    let mut pending_arity = 0usize;
+    let mut anchor_entries = 0usize;
+    body.try_for_each_node_with_work(
+        &mut |work| {
+            remaining = remaining.checked_sub(work).ok_or(())?;
+            Ok::<(), ()>(())
+        },
+        &mut |node| {
+            match node.kind() {
+                NodeKind::Call { arguments, .. } | NodeKind::ImportedCall { arguments, .. } => {
+                    pending_arity = pending_arity.max(arguments.len());
+                }
+                NodeKind::Pre(_) => {
+                    anchor_entries = anchor_entries.checked_add(1).ok_or(())?;
+                }
+                _ => {}
+            }
+            Ok::<(), ()>(())
+        },
+    )
+    .ok()?;
+    if remaining != 0 {
+        return None;
+    }
+    Some(ReferenceCursorBounds {
+        // A frame cannot retain more outstanding work entries than there
+        // are nodes in its checked body. This plan-size upper bound includes
+        // siblings already scheduled while a nested operand is evaluated.
+        work_items: body.len().max(1),
+        pending_arity,
+        binding_slots,
+        read_map_entries,
+        // Every simultaneous Pre anchor corresponds to a distinct Pre node.
+        // The count is a conservative checked-plan upper bound.
+        anchor_entries,
+    })
+}
+
 /// The first frame of a body: `arguments` in the first slots, `root` entered.
-fn frame(slots: usize, arguments: Vec<Value>, root: filament_checked::node::NodeId) -> State {
-    let mut bound: Vec<Option<Value>> = Vec::new();
-    bound.resize(slots.max(arguments.len()), None);
+fn frame(
+    slots: usize,
+    arguments: Vec<Value>,
+    root: filament_checked::node::NodeId,
+    body_len: usize,
+) -> State {
+    let capacity = slots.max(arguments.len());
+    let mut bound: Vec<Option<Value>> = Vec::with_capacity(capacity);
+    bound.resize(capacity, None);
     for (slot, argument) in bound.iter_mut().zip(arguments) {
         *slot = Some(argument);
     }
-    State {
-        work: alloc::vec![Work {
-            node: root,
-            phase: 0,
-        }],
-        values: Vec::new(),
-        slots: bound,
-        losses: Vec::new(),
-    }
+    let mut state = State::with_capacities(body_len.max(1), body_len.max(1), capacity);
+    state.work.push(Work {
+        node: root,
+        phase: 0,
+    });
+    state.slots = bound;
+    state
 }

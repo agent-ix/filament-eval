@@ -14,15 +14,24 @@ use filament_exact::accounting_v2::{
     SizeIncrement,
 };
 use filament_exact::{
-    DivisionMember, DivisionV2Error, Integer, IntegerDomain, IntegerInterval, IntegerV2Error,
-    Outcome, Refusal, Value, ValueType, evaluate_integer_add_subtract_v2,
-    evaluate_integer_division_v2, evaluate_integer_modulo_v2, evaluate_integer_multiply_v2,
-    evaluate_integer_ordering_v2,
+    DivisionMember, DivisionV2Error, EqualityV2Error, IdentityCopyError, Integer, IntegerDomain,
+    IntegerInterval, IntegerReserveError, IntegerV2Error, Outcome, Rational, RationalReserveError,
+    RationalV2Error, Refusal, Reservation, ReservationDenied, Value, ValueType,
+    evaluate_integer_add_subtract_v2, evaluate_integer_division_v2, evaluate_integer_modulo_v2,
+    evaluate_integer_multiply_v2, evaluate_integer_ordering_v2, planned_equality_v2,
 };
 use filament_semantic_value::catalog::InternalFault;
 
 use super::dispatch::{control_kinds, integer_kinds, later_family_kinds, record_kinds};
-use super::machine::{Flow, Machine, fault, stop_from_admission, stop_from_preflight};
+use super::machine::{Flow, Machine, fault, stop, stop_from_admission, stop_from_preflight};
+
+struct Permit;
+
+impl Reservation for Permit {
+    fn reserve(&mut self, _bytes: usize) -> Result<(), ReservationDenied> {
+        Ok(())
+    }
+}
 
 enum KernelError {
     Integer(IntegerV2Error),
@@ -229,10 +238,20 @@ pub(crate) fn step(
                         Err(error) => integer_error(machine, node, error.into()),
                     }
                 }
-                // Exact's pinned numeric API exposes no Cursor counterpart to
-                // `order_numbers` for Rational operands.
-                (OrderedKind::Rationals, Value::Rational(_), Value::Rational(_)) => {
-                    Err(fault("exact-rational-order-cursor-api-unavailable"))
+                (OrderedKind::Rationals, Value::Rational(left), Value::Rational(right)) => {
+                    let continuation = next_pending(machine, node)?;
+                    let pending_for = |ordinal| EventDescriptor {
+                        stream_ordinal: ordinal,
+                        ..continuation.clone()
+                    };
+                    let mut permit = Permit;
+                    match left.compare_v2(right, machine.cursor, pending_for, &mut permit) {
+                        Ok(ordering) => {
+                            machine.push(Value::Boolean(operator.holds(ordering)));
+                            Ok(Flow::Continue)
+                        }
+                        Err(error) => rational_order_error(machine, error),
+                    }
                 }
                 // Exact's pinned numeric API exposes no Cursor counterpart to
                 // `order_numbers` for Decimal operands.
@@ -242,10 +261,84 @@ pub(crate) fn step(
                 _ => Err(fault("order-operands-do-not-match-kind")),
             }
         }
-        // FSV's CheckedEquality only exposes `evaluate(..., &mut Meter)`.
-        // There is no caller-owned Cursor entrypoint to invoke here.
-        NodeKind::Equality(..) => Err(fault("checked-equality-cursor-api-unavailable")),
+        NodeKind::Equality(..) => {
+            let operands = machine.pop_many(2)?;
+            let continuation = next_pending(machine, node)?;
+            let pending_for = |ordinal| EventDescriptor {
+                stream_ordinal: ordinal,
+                ..continuation.clone()
+            };
+            match planned_equality_v2(&operands[0], &operands[1], machine.cursor, pending_for) {
+                Ok(equal) => {
+                    machine.push(Value::Boolean(equal));
+                    Ok(Flow::Continue)
+                }
+                Err(error) => equality_error(machine, node, error),
+            }
+        }
         _ => Err(fault("unreachable-family")),
+    }
+}
+
+fn equality_error(
+    machine: &mut Machine<'_, '_>,
+    node: CheckedNode<'_>,
+    error: EqualityV2Error,
+) -> Result<Flow, InternalFault> {
+    match error {
+        EqualityV2Error::Preflight(stop) => Ok(Flow::AccountingStop(alloc::boxed::Box::new(
+            stop_from_preflight(stop, machine.cursor),
+        ))),
+        EqualityV2Error::Admission(result) => match stop_from_admission(result, machine.cursor) {
+            Ok(()) => Err(fault("equality-v2-granted-as-error")),
+            Err(stop) => Ok(Flow::AccountingStop(alloc::boxed::Box::new(stop))),
+        },
+        EqualityV2Error::Undefined(reason) => Ok(stop(node, Outcome::Undefined(reason))),
+        EqualityV2Error::Refused(reason) => Ok(stop(node, Outcome::Refused(reason))),
+        EqualityV2Error::Incomplete(record) => Ok(stop(node, Outcome::Incomplete(record))),
+        EqualityV2Error::Physical(IdentityCopyError::Allocation { requested }) => {
+            Ok(Flow::Failed(crate::body::BodyFailure::Allocation {
+                requested,
+            }))
+        }
+        EqualityV2Error::Physical(IdentityCopyError::Capacity { requested }) => {
+            Ok(Flow::Failed(crate::body::BodyFailure::Capacity {
+                requested,
+            }))
+        }
+        EqualityV2Error::Physical(IdentityCopyError::Policy(never)) => match never {},
+    }
+}
+
+fn rational_order_error(
+    machine: &mut Machine<'_, '_>,
+    error: RationalV2Error,
+) -> Result<Flow, InternalFault> {
+    match error {
+        RationalV2Error::Admission(stopped) => match stop_from_admission(stopped, machine.cursor) {
+            Ok(()) => Err(fault("rational-order-admission-unexpectedly-granted")),
+            Err(stopped) => Ok(Flow::AccountingStop(alloc::boxed::Box::new(stopped))),
+        },
+        RationalV2Error::Preflight(stopped) => Ok(Flow::AccountingStop(alloc::boxed::Box::new(
+            stop_from_preflight(stopped, machine.cursor),
+        ))),
+        RationalV2Error::CancellationObserved => {
+            let Some(cancelled) = machine.cursor.observe_cancellation() else {
+                return Err(fault("rational-order-cancellation-without-cursor-record"));
+            };
+            Ok(Flow::AccountingStop(alloc::boxed::Box::new(
+                crate::accounting::AccountingStop::cancelled(cancelled),
+            )))
+        }
+        RationalV2Error::Kernel(RationalReserveError::Reserve(
+            IntegerReserveError::Allocation { requested },
+        )) => Ok(Flow::Failed(crate::body::BodyFailure::Allocation {
+            requested,
+        })),
+        RationalV2Error::Kernel(RationalReserveError::Reserve(IntegerReserveError::Denied)) => {
+            Err(fault("rational-order-permit-denied"))
+        }
+        _ => Err(fault("rational-order-kernel-failure")),
     }
 }
 

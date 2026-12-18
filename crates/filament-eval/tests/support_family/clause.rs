@@ -10,18 +10,18 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+use filament_checked::CheckedBody;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::expression::CheckedExpression;
 use filament_checked::model::observation::Observation;
 use filament_checked::node::NodeId;
-use filament_checked::CheckedBody;
 use filament_eval::interp::clause::{
     ClauseEnvironment, ClauseForm, ClauseRequest, PopulationRead, Regime, Side,
 };
 use filament_eval::interp::env::{ClosureEnvironment, ObservedRead, QueryAnswer, ValueEnvironment};
 use filament_eval::interp::input::InterpInput;
 use filament_eval::interp::view::UnitView;
-use filament_eval::interp::FunctionClosure;
+use filament_eval::interp::{FunctionClosure, FunctionContinuationVerifier};
 use filament_eval::{CallFailure, Evaluation, Registry, SessionLimits};
 use filament_exact::{
     AdmittedCharge, CollectionKind, CollectionType, EffectiveId, LimitKind, Meter, ObjectId,
@@ -32,7 +32,7 @@ use filament_semantic_value::absence::AbsenceMode;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 
-use super::term::{key, Package};
+use super::term::{Package, key};
 
 /// The scalar limits every run of a comparison shares: `work_units` as given,
 /// every other counter generous.
@@ -292,7 +292,7 @@ pub fn two_package_registry<'g>(
     imported: &'g Package,
 ) -> Registry<FunctionClosure<'g, ClosureEnvironment>> {
     let units: Vec<UnitView<'g>> = vec![root.unit(), imported.unit()];
-    Registry::new(FunctionClosure::new(units))
+    Registry::qualified(FunctionClosure::new(units), FunctionContinuationVerifier)
 }
 
 /// An expression-form request.

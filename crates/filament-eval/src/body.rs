@@ -14,10 +14,10 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{EnvironmentFailure, EnvironmentLimitKind};
 use filament_semantic_value::loss::LocatedLoss;
 
+use crate::LiveContext;
 use crate::accounting::AccountingStop;
 use crate::origins::{CheckedOrigin, CheckedOrigins};
 use crate::result::Evaluation;
-use crate::LiveContext;
 
 /// A failure returned by a checked body while it is producing one transition.
 ///
@@ -34,6 +34,18 @@ pub enum BodyFailure {
         failure: EnvironmentFailure,
         /// The exact cancellation observed by the FSV operation, if any.
         cancellation: Option<CancelCause>,
+    },
+    /// An Exact operation could not reserve its requested temporary bytes.
+    #[error("Exact operation could not reserve {requested} bytes")]
+    Allocation {
+        /// Requested allocation size, preserved for diagnostics.
+        requested: usize,
+    },
+    /// An Exact operation could not represent its identity-copy count or layout.
+    #[error("Exact operation could not represent capacity of {requested} bytes")]
+    Capacity {
+        /// Requested byte capacity, preserved for diagnostics.
+        requested: usize,
     },
     /// A genuine invariant fault in the body implementation.
     #[error("internal fault in {}: {}", .0.stage(), .0.invariant())]
@@ -287,26 +299,38 @@ impl ContinuationFootprint {
 pub struct QualifiedContinuation {
     footprint: ContinuationFootprint,
     work_entry_bytes: usize,
+    adapter_type: TypeId,
+    limits: crate::SessionLimits,
     host: Option<(TypeId, TypeId, usize)>,
 }
 
 impl QualifiedContinuation {
     /// Qualify an interpreted continuation using the actual work-entry type
     /// after deriving its bounds from the admitted plan.
-    pub fn interpreted<W>(footprint: ContinuationFootprint) -> Self {
+    pub fn interpreted<T: 'static, W>(
+        footprint: ContinuationFootprint,
+        limits: crate::SessionLimits,
+    ) -> Self {
         Self {
             footprint,
             work_entry_bytes: size_of::<W>(),
+            adapter_type: TypeId::of::<T>(),
+            limits,
             host: None,
         }
     }
 
     /// Qualify a host using its actual boxed body type and work-entry type
     /// after checking the factory's reachable continuation allocations.
-    pub fn host<F: BodyFactory, B: Body, W>(footprint: ContinuationFootprint) -> Self {
+    pub fn host<F: BodyFactory, B: Body, W: 'static>(
+        footprint: ContinuationFootprint,
+        limits: crate::SessionLimits,
+    ) -> Self {
         Self {
             footprint,
             work_entry_bytes: size_of::<W>(),
+            adapter_type: TypeId::of::<B>(),
+            limits,
             host: Some((TypeId::of::<F>(), TypeId::of::<B>(), size_of::<B>())),
         }
     }
@@ -316,14 +340,19 @@ impl QualifiedContinuation {
         &self,
         declared: &ContinuationFootprint,
         factory: Option<&dyn BodyFactory>,
+        adapter_type: TypeId,
+        limits: crate::SessionLimits,
     ) -> bool {
         self.footprint == *declared
+            && self.limits == limits
             && declared.layout_matches(self.work_entry_bytes)
             && match (self.host, factory) {
-                (Some((factory_type, _, inline)), Some(factory)) => {
-                    factory.type_id() == factory_type && inline == declared.continuation_bytes
+                (Some((factory_type, body_type, inline)), Some(factory)) => {
+                    self.adapter_type == body_type
+                        && factory.type_id() == factory_type
+                        && inline == declared.continuation_bytes
                 }
-                (None, None) => true,
+                (None, None) => self.adapter_type == adapter_type,
                 _ => false,
             }
     }

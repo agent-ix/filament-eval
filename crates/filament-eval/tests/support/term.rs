@@ -19,7 +19,7 @@ use filament_checked::node::{
 use filament_checked::{CheckedBody, NodeKind};
 use filament_eval::interp::env::ClosureEnvironment;
 use filament_eval::interp::view::UnitView;
-use filament_eval::interp::FunctionClosure;
+use filament_eval::interp::{FunctionClosure, FunctionContinuationVerifier};
 use filament_eval::{CallFailure, Evaluation, Registry, SessionLimits};
 use filament_exact::{
     ChargePoint, DivisionProfile, Integer, IntegerInterval, Meter, NodeKey, OrderingOperator,
@@ -260,7 +260,10 @@ impl Package {
     pub fn registry_for<E: filament_eval::interp::env::ValueEnvironment + 'static>(
         &self,
     ) -> Registry<FunctionClosure<'_, E>> {
-        Registry::new(FunctionClosure::new(vec![self.unit()]))
+        Registry::qualified(
+            FunctionClosure::new(vec![self.unit()]),
+            FunctionContinuationVerifier,
+        )
     }
 }
 

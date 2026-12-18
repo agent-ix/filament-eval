@@ -289,11 +289,43 @@ impl CallFailure {
                 AccountingStop::Denied(_)
                 | AccountingStop::Cancelled { .. }
                 | AccountingStop::LiveOccurrences { .. } => Category::Incomplete,
-                AccountingStop::Invalid(_) => Category::InternalFailure,
+                AccountingStop::Grant(stop) => match stop.as_ref() {
+                    filament_semantic_value::accounting::GrantStop::Preflight { stop, .. } => {
+                        match stop {
+                            filament_exact::accounting_v2::PreflightStop::Denied(_)
+                            | filament_exact::accounting_v2::PreflightStop::Cancelled(_) => {
+                                Category::Incomplete
+                            }
+                            filament_exact::accounting_v2::PreflightStop::Invalid(_) => {
+                                Category::InternalFailure
+                            }
+                        }
+                    }
+                    filament_semantic_value::accounting::GrantStop::Commit { result, .. } => {
+                        match result {
+                            filament_exact::accounting_v2::AdmissionResult::Denied(_)
+                            | filament_exact::accounting_v2::AdmissionResult::Cancelled(_) => {
+                                Category::Incomplete
+                            }
+                            filament_exact::accounting_v2::AdmissionResult::Invalid(_)
+                            | filament_exact::accounting_v2::AdmissionResult::Granted(_) => {
+                                Category::InternalFailure
+                            }
+                        }
+                    }
+                    filament_semantic_value::accounting::GrantStop::AmountOverflow { .. } => {
+                        Category::InternalFailure
+                    }
+                },
+                AccountingStop::Invalid(_) | AccountingStop::AmountOverflow { .. } => {
+                    Category::InternalFailure
+                }
             },
             Self::Fault(fault) => fault.category(),
             Self::Body(body) => match body.as_ref() {
                 BodyFailure::Fault(fault) => fault.category(),
+                BodyFailure::Allocation { .. } => Category::Incomplete,
+                BodyFailure::Capacity { .. } => Category::Incomplete,
                 BodyFailure::FsvEnvironment { failure, .. } => match failure {
                     EnvironmentFailure::Refused(_) => Category::Refusal,
                     EnvironmentFailure::Limit(_)

@@ -8,6 +8,7 @@ use filament_exact::{NodeKey, Value};
 use filament_semantic_value::catalog::InternalFault;
 
 use crate::body::{BodyFactory, ContinuationFootprint, QualifiedContinuation, Transition};
+use crate::interp::clause::ReadMap;
 use crate::origins::{CheckedOrigin, CheckedOrigins};
 use crate::result::{CallFailure, Evaluation};
 use crate::signature::Signature;
@@ -52,6 +53,7 @@ pub trait ContinuationVerifier<C: CheckedClosure>: Send + Sync {
         callable: &NodeKey,
         factory: Option<&dyn BodyFactory>,
         reference: Option<&ReferenceCursorBounds>,
+        read_map: Option<&ReadMap>,
         limits: SessionLimits,
     ) -> Option<QualifiedContinuation>;
 
@@ -61,6 +63,7 @@ pub trait ContinuationVerifier<C: CheckedClosure>: Send + Sync {
         closure: &C,
         expression: &C::Expression,
         reference: &ReferenceCursorBounds,
+        read_map: Option<&ReadMap>,
         limits: SessionLimits,
     ) -> Option<QualifiedContinuation>;
 }
@@ -144,6 +147,12 @@ pub trait CheckedClosure {
         None
     }
 
+    /// The actual admitted read map retained by a callable's continuation,
+    /// if present. Its immutable backing is shared with the input plan.
+    fn callable_read_map(&self, _callable: &NodeKey) -> Option<&ReadMap> {
+        None
+    }
+
     /// Derive the reference cursor's saved-state counts from this actual
     /// expression or clause entry and its applicable caller bounds.
     fn expression_reference_bounds(
@@ -151,6 +160,13 @@ pub trait CheckedClosure {
         _expression: &Self::Expression,
         _limits: SessionLimits,
     ) -> Option<ReferenceCursorBounds> {
+        None
+    }
+
+    /// The actual admitted read map retained by this expression or clause
+    /// entry, if present. Expose the map itself so that preflight and the
+    /// qualifier can inspect every checked key, not just the record count.
+    fn expression_read_map<'a>(&'a self, _expression: &'a Self::Expression) -> Option<&'a ReadMap> {
         None
     }
 

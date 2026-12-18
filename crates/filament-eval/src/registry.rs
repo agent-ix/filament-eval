@@ -15,6 +15,7 @@ use ix_trace_rs::implements;
 use crate::accounting;
 use crate::body::{Body, BodyFactory, ContinuationFootprint, QualifiedContinuation};
 use crate::closure::{CheckedClosure, ContinuationVerifier, ReferenceCursorBounds};
+use crate::interp::clause::ReadMap;
 use crate::origins::CheckedOrigins;
 use crate::result::CallFailure;
 use crate::session::{frame_bytes, Entry, Session, SessionLimits};
@@ -133,6 +134,7 @@ impl<C: CheckedClosure> Registry<C> {
     fn preflight_continuations(
         &self,
         limits: SessionLimits,
+        origins: &dyn CheckedOrigins,
     ) -> Result<Qualifications, CallFailure> {
         let bindings = self.bindings();
         let mut qualified = Qualifications::new();
@@ -145,7 +147,8 @@ impl<C: CheckedClosure> Registry<C> {
                 })?
                 .parameters()
                 .len();
-            let proof = self.qualify_callable(callable, Some(factory.as_ref()), slots, limits)?;
+            let proof =
+                self.qualify_callable(callable, Some(factory.as_ref()), slots, limits, origins)?;
             qualified.insert(callable.clone(), proof);
         }
         for callable in self.closure.callable_identities() {
@@ -154,7 +157,7 @@ impl<C: CheckedClosure> Registry<C> {
                     .closure
                     .signature(callable)
                     .map_or(0, |signature| signature.parameters().len());
-                let proof = self.qualify_callable(callable, None, slots, limits)?;
+                let proof = self.qualify_callable(callable, None, slots, limits, origins)?;
                 qualified.insert(callable.clone(), proof);
             }
         }
@@ -167,6 +170,7 @@ impl<C: CheckedClosure> Registry<C> {
         factory: Option<&dyn BodyFactory>,
         slots: usize,
         limits: SessionLimits,
+        origins: &dyn CheckedOrigins,
     ) -> Result<VerifiedContinuation, CallFailure> {
         let unproved = || CallFailure::ContinuationFootprint {
             callable: callable.clone(),
@@ -175,11 +179,36 @@ impl<C: CheckedClosure> Registry<C> {
         if factory.is_none() && reference.is_none() {
             return Err(unproved());
         }
+        let read_map = self.closure.callable_read_map(callable);
+        if reference
+            .as_ref()
+            .map_or(0, |bounds| bounds.read_map_entries)
+            != read_map.map_or(0, ReadMap::len)
+        {
+            return Err(unproved());
+        }
+        if let Some(map) = read_map {
+            let origin = self
+                .closure
+                .root_call_site(callable, origins)
+                .filter(|origin| origin.is_checked(origins))
+                .ok_or_else(unproved)?;
+            if !map.is_checked(&origin, origins) {
+                return Err(unproved());
+            }
+        }
         let proof = self
             .verifier
             .as_ref()
             .and_then(|verifier| {
-                verifier.callable(&self.closure, callable, factory, reference.as_ref(), limits)
+                verifier.callable(
+                    &self.closure,
+                    callable,
+                    factory,
+                    reference.as_ref(),
+                    read_map,
+                    limits,
+                )
             })
             .ok_or_else(unproved)?;
         let declaration = match factory {
@@ -254,7 +283,7 @@ impl<C: CheckedClosure> Registry<C> {
             self.admitted_call_entry(callable.clone(), arguments, environment, origins, cursor);
         accounting::check_cancellation(cursor)?;
         let entry = admission?;
-        let qualified = self.preflight_continuations(limits)?;
+        let qualified = self.preflight_continuations(limits, origins)?;
         if !qualified
             .get(&callable)
             .is_some_and(|proof| proof.admits_slots(slots))
@@ -322,16 +351,22 @@ impl<C: CheckedClosure> Registry<C> {
                     "expression-root-site-absent",
                 ))
             })?;
-        let qualified = self.preflight_continuations(limits)?;
+        let qualified = self.preflight_continuations(limits, origins)?;
         let reference = self
             .closure
             .expression_reference_bounds(&expression, limits)
             .ok_or(CallFailure::ExpressionContinuationFootprint)?;
+        let read_map = self.closure.expression_read_map(&expression);
+        if reference.read_map_entries != read_map.map_or(0, ReadMap::len)
+            || read_map.is_some_and(|map| !map.is_checked(&origin, origins))
+        {
+            return Err(CallFailure::ExpressionContinuationFootprint);
+        }
         let proof = self
             .verifier
             .as_ref()
             .and_then(|verifier| {
-                verifier.expression(&self.closure, &expression, &reference, limits)
+                verifier.expression(&self.closure, &expression, &reference, read_map, limits)
             })
             .ok_or(CallFailure::ExpressionContinuationFootprint)?;
         let declaration = self

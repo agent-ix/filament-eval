@@ -13,6 +13,7 @@ use filament_exact::Value;
 use filament_semantic_value::location::ExpressionLocation;
 
 use super::contract::ClauseEnvironment;
+use crate::origins::{CheckedOrigin, CheckedOrigins};
 
 /// The regime selects the read and charge rules of field reads: `Clause` is
 /// the regime of FR-107's `ProtocolClause` family, `Value` the regime of the
@@ -28,9 +29,12 @@ pub enum Regime {
 
 /// The read map: a model-read node's location to the observation it reads.
 /// It is empty for a body whose reads all observe the body's own observation.
+/// The admitted input map is immutable and shared with every continuation
+/// that retains it. Cloning this handle does not allocate map nodes, clone
+/// expression-path backing or copy the keys' owned declaration names.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ReadMap {
-    reads: BTreeMap<ExpressionLocation, Observation>,
+    reads: Arc<BTreeMap<ExpressionLocation, Observation>>,
 }
 
 impl ReadMap {
@@ -46,6 +50,23 @@ impl ReadMap {
         self.reads.is_empty()
     }
 
+    /// The actual entries of the admitted input map, including borrowed
+    /// location paths and declaration names for continuation qualification.
+    pub fn iter(&self) -> impl Iterator<Item = (&ExpressionLocation, &Observation)> {
+        self.reads.iter()
+    }
+
+    /// Verify that every key belongs to the checked declaration and resolves
+    /// in its admitted occurrence-map scope. A subnode entry may retain the
+    /// full map for that declaration. A map for another declaration or an
+    /// unadmitted path is refused before constructing a continuation.
+    #[must_use]
+    pub fn is_checked(&self, origin: &CheckedOrigin, origins: &dyn CheckedOrigins) -> bool {
+        self.iter().all(|(path, _)| {
+            path.origin == origin.root_path.origin && !origins.at(origin.scope, path).is_empty()
+        })
+    }
+
     /// The observation recorded for the node at `location`, if any.
     #[must_use]
     pub fn of(&self, location: &ExpressionLocation) -> Option<Observation> {
@@ -56,7 +77,7 @@ impl ReadMap {
 impl FromIterator<(ExpressionLocation, Observation)> for ReadMap {
     fn from_iter<I: IntoIterator<Item = (ExpressionLocation, Observation)>>(reads: I) -> Self {
         Self {
-            reads: reads.into_iter().collect(),
+            reads: Arc::new(reads.into_iter().collect()),
         }
     }
 }

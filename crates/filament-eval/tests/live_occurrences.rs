@@ -4,12 +4,14 @@
 mod support;
 
 use filament_eval::{
+    accounting::{route_event, Account},
     Admission, Evaluation, FamilyOutcome, Progress, Registry, SessionLimits,
     DEFAULT_LIVE_OCCURRENCES,
 };
+use filament_exact::accounting_v2::EventKind;
 use filament_exact::{
-    form_collection, ChargePoint, CollectionKind, CollectionType, Incomplete, Integer, LimitKind,
-    Outcome, Value, ValueType,
+    form_collection_v2, ChargePoint, CollectionKind, CollectionType, Incomplete, Integer,
+    LimitKind, Location, Origin, Outcome, PathSegment, ScalarLimits, Value, ValueType,
 };
 use ix_trace_rs::trace;
 use support::{
@@ -53,10 +55,40 @@ fn assert_stopped(evaluation: &Evaluation, limit: u64, consumed: u64, next_charg
 
 /// A sequence of four Booleans: `occ` 1 + 4 = 5.
 fn occ_five() -> Value {
-    form_collection(
+    let limit = u64::MAX / 2;
+    let mut account = Account::new(
+        ScalarLimits {
+            integer_bits: limit,
+            decimal_digits: limit,
+            scale_expansion: limit,
+            text_input_bytes: limit,
+            text_scalars: limit,
+            normalized_scalars: limit,
+            unit_edges: limit,
+            value_occurrences: limit,
+            work_units: 10_000,
+            result_units: limit,
+            projection_bytes: 0,
+        },
+        route_event(EventKind::Span, 1, 0),
+    )
+    .expect("valid accounting stream");
+    let mut cursor = account.cursor();
+    let location = Location::new(
+        filament_exact::NodeKey::new(
+            "live-occurrences-test",
+            vec![PathSegment::Text("occ_five".into())],
+            1,
+        )
+        .expect("the test location key is valid"),
+        Origin::new("expression".into(), 0),
+    );
+    form_collection_v2(
         &CollectionType::new(CollectionKind::Sequence, ValueType::Boolean, None),
         vec![Value::Boolean(true); 4],
-        &mut meter(10_000),
+        &mut cursor,
+        &location,
+        |ordinal| route_event(EventKind::Span, 1, ordinal),
     )
     .expect("typed sequence")
     .completed()

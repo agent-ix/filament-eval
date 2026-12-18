@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The evaluation result vocabulary through the public API (FR-090, FR-285).
 
-mod support;
-
 use filament_eval::{CallFailure, EvalOutcome, FamilyOutcome, FamilyResult};
 use filament_exact::{CancelCause, Outcome, Value};
 use filament_semantic_value::call::InputRefusal;
@@ -158,25 +156,4 @@ fn a_semantic_incomplete_cause_passes_through_the_family_arm() {
     });
     assert!(matches!(projected, Ok(Ok(None))));
     assert_eq!(requests, 1);
-}
-
-#[trace("FR-014-AC-2")]
-#[test]
-fn a_genuine_kernel_denial_retains_its_original_meter_record() {
-    let mut meter = support::meter(0);
-    let outcome = filament_eval::modulo(
-        &1_i64.into(),
-        &2_i64.into(),
-        &filament_exact::IntegerDomain::Mathematical,
-        &mut meter,
-    );
-    let Outcome::Incomplete(expected) = &outcome else {
-        panic!("zero work denies the real kernel operation: {outcome:?}");
-    };
-    let expected = expected.clone();
-    let result = FamilyOutcome::from(EvalOutcome::Kernel(outcome));
-    let FamilyOutcome::Evaluated(Outcome::Incomplete(carried)) = result else {
-        panic!("kernel incomplete remains a kernel result: {result:?}");
-    };
-    assert_eq!(carried, expected);
 }

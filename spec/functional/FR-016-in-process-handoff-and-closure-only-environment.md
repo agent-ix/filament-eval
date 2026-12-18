@@ -50,8 +50,11 @@ and it admits a call's arguments and arity before any charge.
    The session SHALL also retain the checked occurrence source for the
    closure units and any standalone expression. Each binding receives its
    checked root occurrence and scope; every body can resolve its expression
-   locations through that source. Missing or ambiguous occurrence mappings
-   SHALL NOT be replaced with invented origins.
+   locations through that source using the checked body's node identity and
+   occurrence role. Other records at the same expression path do not affect
+   this selection. If several records still match the node and role, the
+   checker SHALL supply the selected occurrence. Missing or unresolved
+   mappings SHALL NOT be replaced with invented origins.
 7. **Continuation preflight.** `Begin` SHALL require a valid
    `ContinuationFootprint` for all reachable interpreter tasks and every
    registered host body. Expression entry and nested call entry SHALL also

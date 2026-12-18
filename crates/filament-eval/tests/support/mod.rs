@@ -931,6 +931,7 @@ impl CheckedClosure for Toy {
         context: &mut LiveContext,
         _environment: &(),
         cursor: &mut Cursor<'_>,
+        _origin: &CheckedOrigin,
         origins: &dyn CheckedOrigins,
     ) -> Result<Transition, BodyFailure> {
         let (state, arguments, root) = task;
@@ -1327,6 +1328,7 @@ impl Body for RelayBody {
         input: Resume,
         _context: &mut LiveContext,
         _cursor: &mut Cursor<'_>,
+        _origin: &CheckedOrigin,
         _origins: &dyn CheckedOrigins,
     ) -> Result<Transition, BodyFailure> {
         self.counts.resumed.fetch_add(1, Ordering::SeqCst);
@@ -1427,6 +1429,7 @@ impl Body for ChargingBody {
         input: Resume,
         _context: &mut LiveContext,
         cursor: &mut Cursor<'_>,
+        _origin: &CheckedOrigin,
         _origins: &dyn CheckedOrigins,
     ) -> Result<Transition, BodyFailure> {
         self.counts.resumed.fetch_add(1, Ordering::SeqCst);
@@ -1498,6 +1501,7 @@ impl Body for BadRequestBody {
         _input: Resume,
         _context: &mut LiveContext,
         _cursor: &mut Cursor<'_>,
+        _origin: &CheckedOrigin,
         _origins: &dyn CheckedOrigins,
     ) -> Result<Transition, BodyFailure> {
         Ok(Transition::Call(ChildRequest {
@@ -1543,6 +1547,7 @@ impl Body for YieldingBody {
         input: Resume,
         _context: &mut LiveContext,
         _cursor: &mut Cursor<'_>,
+        _origin: &CheckedOrigin,
         _origins: &dyn CheckedOrigins,
     ) -> Result<Transition, BodyFailure> {
         match input {
@@ -1584,6 +1589,7 @@ impl Body for EchoBody {
         input: Resume,
         _context: &mut LiveContext,
         _cursor: &mut Cursor<'_>,
+        _origin: &CheckedOrigin,
         _origins: &dyn CheckedOrigins,
     ) -> Result<Transition, BodyFailure> {
         match input {
@@ -1642,6 +1648,7 @@ impl Body for SequenceBody {
         input: Resume,
         _context: &mut LiveContext,
         _cursor: &mut Cursor<'_>,
+        _origin: &CheckedOrigin,
         _origins: &dyn CheckedOrigins,
     ) -> Result<Transition, BodyFailure> {
         if let Resume::Child(child) = input {

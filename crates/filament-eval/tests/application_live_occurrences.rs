@@ -119,6 +119,7 @@ impl Body for TestBody {
         input: Resume,
         context: &mut LiveContext,
         cursor: &mut Cursor<'_>,
+        _origin: &CheckedOrigin,
         origins: &dyn CheckedOrigins,
     ) -> Result<Transition, BodyFailure> {
         self.record(context);

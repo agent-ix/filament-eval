@@ -48,6 +48,7 @@ impl Body for FailureBody {
         _input: Resume,
         _context: &mut LiveContext,
         cursor: &mut Cursor<'_>,
+        _origin: &CheckedOrigin,
         _origins: &dyn CheckedOrigins,
     ) -> Result<Transition, BodyFailure> {
         let ordinal = cursor.pending().stream_ordinal;
@@ -94,6 +95,7 @@ impl Body for FalseBody {
         _input: Resume,
         _context: &mut LiveContext,
         _cursor: &mut Cursor<'_>,
+        _origin: &CheckedOrigin,
         _origins: &dyn CheckedOrigins,
     ) -> Result<Transition, BodyFailure> {
         Ok(Transition::Done(Evaluation::completed(Value::Boolean(

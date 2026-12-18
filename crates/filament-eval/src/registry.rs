@@ -175,7 +175,9 @@ impl<C: CheckedClosure> Registry<C> {
         let unproved = || CallFailure::ContinuationFootprint {
             callable: callable.clone(),
         };
-        let reference = self.closure.callable_reference_bounds(callable, limits);
+        let reference = self
+            .closure
+            .callable_reference_bounds(callable, origins, limits);
         if factory.is_none() && reference.is_none() {
             return Err(unproved());
         }
@@ -347,7 +349,7 @@ impl<C: CheckedClosure> Registry<C> {
         let qualified = self.preflight_continuations(limits, origins)?;
         let reference = self
             .closure
-            .expression_reference_bounds(&expression, limits)
+            .expression_reference_bounds(&expression, origins, limits)
             .ok_or(CallFailure::ExpressionContinuationFootprint)?;
         let read_map = self.closure.expression_read_map(&expression);
         if reference.read_map_entries != read_map.map_or(0, ReadMap::len)

@@ -141,6 +141,7 @@ pub trait CheckedClosure {
     fn callable_reference_bounds(
         &self,
         _callable: &NodeKey,
+        _origins: &dyn CheckedOrigins,
         _limits: SessionLimits,
     ) -> Option<ReferenceCursorBounds> {
         None
@@ -157,6 +158,7 @@ pub trait CheckedClosure {
     fn expression_reference_bounds(
         &self,
         _expression: &Self::Expression,
+        _origins: &dyn CheckedOrigins,
         _limits: SessionLimits,
     ) -> Option<ReferenceCursorBounds> {
         None

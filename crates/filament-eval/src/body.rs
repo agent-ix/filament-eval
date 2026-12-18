@@ -15,6 +15,7 @@ use filament_semantic_value::declaration::{EnvironmentFailure, EnvironmentLimitK
 use filament_semantic_value::loss::LocatedLoss;
 
 use crate::accounting::AccountingStop;
+use crate::origins::{CheckedOrigin, CheckedOrigins};
 use crate::result::Evaluation;
 use crate::session::SessionLimits;
 use crate::LiveContext;
@@ -350,6 +351,7 @@ pub trait Body: Any + Send {
         input: Resume,
         context: &mut LiveContext,
         cursor: &mut Cursor<'_>,
+        origins: &dyn CheckedOrigins,
     ) -> Result<Transition, BodyFailure>;
 }
 
@@ -362,10 +364,17 @@ pub trait BodyFactory: Any + Send + Sync {
     /// before constructing the body. For a body with no further grants this
     /// is its settlement boundary; for data-dependent work it is the static
     /// continuation at the call boundary.
-    fn first_pending(&self, call_site: &Location, ordinal: u64) -> EventDescriptor;
+    fn first_pending(
+        &self,
+        call_site: &Location,
+        origin: &CheckedOrigin,
+        ordinal: u64,
+    ) -> EventDescriptor;
 
-    /// The fresh invocation state of one call.
-    fn begin(&self) -> Box<dyn Body>;
+    /// The fresh invocation state of one call, with its checked root origin
+    /// and scope supplied by the scheduler. Retain the scope needed to resolve
+    /// subsequent expression paths through the session's occurrence source.
+    fn begin(&self, origin: &CheckedOrigin) -> Box<dyn Body>;
 
     /// The maximum saved footprint of every body this factory can produce.
     /// The adapter returns `None` if its bounds are missing or unproved,

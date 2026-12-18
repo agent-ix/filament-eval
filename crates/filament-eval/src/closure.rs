@@ -4,15 +4,38 @@
 use alloc::vec::Vec;
 
 use filament_exact::accounting_v2::Cursor;
-use filament_exact::{Location, NodeKey, Value};
+use filament_exact::{NodeKey, Value};
 use filament_semantic_value::catalog::InternalFault;
 
 use crate::body::{BodyFactory, ContinuationFootprint, QualifiedContinuation, Transition};
+use crate::origins::{CheckedOrigin, CheckedOrigins};
 use crate::result::{CallFailure, Evaluation};
 use crate::signature::Signature;
 use crate::LiveContext;
 use crate::SessionLimits;
 use filament_semantic_value::declaration::EnvironmentFailure;
+
+/// Saved-state bounds derived from the admitted checked body's reference
+/// cursor, including the actual clause input where one is present. These
+/// facts give the qualification authority the source counts for H; heap
+/// layouts and retained allocation capacity are still independently checked.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ReferenceCursorBounds {
+    /// Maximum simultaneous reference-cursor work entries.
+    pub work_items: usize,
+    /// Maximum simultaneous pending operand/value entries.
+    pub value_entries: usize,
+    /// Maximum retained loss records within the applicable limits.
+    pub loss_records: usize,
+    /// Maximum pending argument vector arity, including nested calls.
+    pub pending_arity: usize,
+    /// Total reserved binding slots, including distinct retained slot arrays.
+    pub binding_slots: usize,
+    /// Number of entries in the actual retained clause read map.
+    pub read_map_entries: usize,
+    /// Maximum simultaneous clause anchors on the reference cursor.
+    pub anchor_entries: usize,
+}
 
 /// The registry owner's independent continuation qualification authority.
 /// Derive the bounds from the actual admitted closure or checked expression,
@@ -28,6 +51,7 @@ pub trait ContinuationVerifier<C: CheckedClosure>: Send + Sync {
         closure: &C,
         callable: &NodeKey,
         factory: Option<&dyn BodyFactory>,
+        reference: Option<&ReferenceCursorBounds>,
         limits: SessionLimits,
     ) -> Option<QualifiedContinuation>;
 
@@ -36,6 +60,7 @@ pub trait ContinuationVerifier<C: CheckedClosure>: Send + Sync {
         &self,
         closure: &C,
         expression: &C::Expression,
+        reference: &ReferenceCursorBounds,
         limits: SessionLimits,
     ) -> Option<QualifiedContinuation>;
 }
@@ -88,12 +113,46 @@ pub trait CheckedClosure {
     ///
     /// `Begin` treats an absent location after admission as a broken closure
     /// invariant, before sealing the registry or granting work.
-    fn root_call_site(&self, callable: &NodeKey) -> Option<Location>;
+    fn root_call_site(
+        &self,
+        callable: &NodeKey,
+        origins: &dyn CheckedOrigins,
+    ) -> Option<CheckedOrigin>;
+
+    /// Checked origin of the actual expression or clause entry, in the
+    /// supplied occurrence source. Refuse an absent checked origin.
+    fn expression_root_site(
+        &self,
+        _expression: &Self::Expression,
+        _origins: &dyn CheckedOrigins,
+    ) -> Option<CheckedOrigin> {
+        None
+    }
 
     /// All interpreted callable identities that a session can enter, including
     /// generated or imported child calls. Used for declaration preflight
     /// before choosing any execution plan.
     fn callable_identities(&self) -> impl Iterator<Item = &NodeKey>;
+
+    /// Derive the reference cursor's saved-state counts from this actual
+    /// checked callable. A missing interpreted bound refuses preflight.
+    fn callable_reference_bounds(
+        &self,
+        _callable: &NodeKey,
+        _limits: SessionLimits,
+    ) -> Option<ReferenceCursorBounds> {
+        None
+    }
+
+    /// Derive the reference cursor's saved-state counts from this actual
+    /// expression or clause entry and its applicable caller bounds.
+    fn expression_reference_bounds(
+        &self,
+        _expression: &Self::Expression,
+        _limits: SessionLimits,
+    ) -> Option<ReferenceCursorBounds> {
+        None
+    }
 
     /// The proved maximum saved footprint for the shipped task created for
     /// `callable`, with capacity derived from the checked body and its
@@ -176,6 +235,7 @@ pub trait CheckedClosure {
         callable: &NodeKey,
         arguments: Vec<Value>,
         environment: &Self::Environment,
+        origin: &CheckedOrigin,
     ) -> Result<Self::Task, InternalFault>;
 
     /// Bind already-admitted `parameters` to `expression` and return its first
@@ -189,6 +249,7 @@ pub trait CheckedClosure {
         expression: &Self::Expression,
         parameters: Vec<Value>,
         environment: &Self::Environment,
+        origin: &CheckedOrigin,
     ) -> Result<Self::Task, InternalFault>;
 
     /// Advance an interpreted frame by one finite transition under the
@@ -216,5 +277,6 @@ pub trait CheckedClosure {
         context: &mut LiveContext,
         environment: &Self::Environment,
         cursor: &mut Cursor<'_>,
+        origins: &dyn CheckedOrigins,
     ) -> Result<Transition, InternalFault>;
 }

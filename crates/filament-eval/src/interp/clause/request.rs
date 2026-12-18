@@ -34,6 +34,18 @@ pub struct ReadMap {
 }
 
 impl ReadMap {
+    /// Number of checked observation records retained by the map.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.reads.len()
+    }
+
+    /// Whether this map contains no observation records.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.reads.is_empty()
+    }
+
     /// The observation recorded for the node at `location`, if any.
     #[must_use]
     pub fn of(&self, location: &ExpressionLocation) -> Option<Observation> {
@@ -121,5 +133,11 @@ impl ClauseRequest {
     #[must_use]
     pub const fn regime(&self) -> Regime {
         self.regime
+    }
+
+    /// The actual checked read map the reference cursor retains in a clause.
+    #[must_use]
+    pub fn read_map(&self) -> &ReadMap {
+        &self.read_map
     }
 }

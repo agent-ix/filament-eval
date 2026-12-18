@@ -17,6 +17,7 @@ use crate::accounting::{self, AccountingStop};
 use crate::body::{Body, ChildRequest, ContinuationFootprint, Resume, Transition};
 use crate::closure::{CheckedClosure, RequestRefusal};
 use crate::live_context::LiveContext;
+use crate::origins::{CheckedOrigin, CheckedOrigins};
 use crate::registry::{Bindings, Qualifications};
 use crate::result::{CallFailure, Evaluation, FamilyOutcome};
 
@@ -53,7 +54,7 @@ pub(crate) enum Entry<C: CheckedClosure> {
     Root {
         callable: NodeKey,
         arguments: Vec<Value>,
-        site: Location,
+        origin: CheckedOrigin,
     },
     /// A body's saved request, validated when it is entered.
     Request(ChildRequest),
@@ -61,6 +62,7 @@ pub(crate) enum Entry<C: CheckedClosure> {
     Expression {
         expression: C::Expression,
         parameters: Vec<Value>,
+        origin: CheckedOrigin,
     },
 }
 
@@ -132,6 +134,7 @@ pub struct Session<'a, 'account, C: CheckedClosure> {
     bindings: Arc<Bindings>,
     qualified: Qualifications,
     environment: &'a C::Environment,
+    origins: &'a dyn CheckedOrigins,
     cursor: &'a mut Cursor<'account>,
     /// What to enter at the next transition, when set.
     entry: Option<Entry<C>>,
@@ -153,6 +156,7 @@ impl<'a, 'account, C: CheckedClosure> Session<'a, 'account, C> {
         entry: Entry<C>,
         limits: SessionLimits,
         environment: &'a C::Environment,
+        origins: &'a dyn CheckedOrigins,
         cursor: &'a mut Cursor<'account>,
     ) -> Self {
         Self {
@@ -160,6 +164,7 @@ impl<'a, 'account, C: CheckedClosure> Session<'a, 'account, C> {
             bindings,
             qualified,
             environment,
+            origins,
             cursor,
             entry: Some(entry),
             frames: Vec::new(),
@@ -248,9 +253,10 @@ impl<'a, 'account, C: CheckedClosure> Session<'a, 'account, C> {
                     &mut context,
                     self.environment,
                     self.cursor,
+                    self.origins,
                 )?
             }
-            Engine::Host(body) => body.resume(input, &mut context, self.cursor)?,
+            Engine::Host(body) => body.resume(input, &mut context, self.cursor, self.origins)?,
         };
         self.live = context.live();
         self.peak = self.peak.max(context.peak());
@@ -293,8 +299,8 @@ impl<'a, 'account, C: CheckedClosure> Session<'a, 'account, C> {
             Entry::Root {
                 callable,
                 arguments,
-                site,
-            } => self.enter_call(callable, arguments, site),
+                origin,
+            } => self.enter_call(callable, arguments, origin.root.clone(), origin),
             Entry::Request(ChildRequest {
                 callee,
                 arguments,
@@ -315,20 +321,29 @@ impl<'a, 'account, C: CheckedClosure> Session<'a, 'account, C> {
                         return Err(CallFailure::Storage { parameter, failure });
                     }
                 }
-                self.enter_call(callee, arguments, site)
+                let origin = self
+                    .closure
+                    .root_call_site(&callee, self.origins)
+                    .filter(|origin| origin.is_checked(self.origins))
+                    .ok_or_else(|| fault("root-call-site-absent"))?;
+                self.enter_call(callee, arguments, site, origin)
             }
             Entry::Expression {
                 expression,
                 parameters,
+                origin,
             } => {
                 // An expression root makes no call, so its frame is counted
                 // but not tested; each call it reaches is tested with it
                 // included. A count past `u64::MAX` saturates there, which
                 // still exceeds every limit at the first call.
                 let occurrences = frame_occurrences(&parameters).to_u64().unwrap_or(u64::MAX);
-                let task =
-                    self.closure
-                        .bind_expression(&expression, parameters, self.environment)?;
+                let task = self.closure.bind_expression(
+                    &expression,
+                    parameters,
+                    self.environment,
+                    &origin,
+                )?;
                 self.push(Frame {
                     engine: Engine::Interpreted(task),
                     input: Resume::Again,
@@ -349,6 +364,7 @@ impl<'a, 'account, C: CheckedClosure> Session<'a, 'account, C> {
         callable: NodeKey,
         arguments: Vec<Value>,
         site: Location,
+        origin: CheckedOrigin,
     ) -> Result<Option<Evaluation>, CallFailure> {
         accounting::check_cancellation(self.cursor)?;
         let ordinal = self.cursor.pending().stream_ordinal;
@@ -366,13 +382,9 @@ impl<'a, 'account, C: CheckedClosure> Session<'a, 'account, C> {
             .ok_or_else(unbounded)?;
         let host = self.bindings.get(&callable);
         let next_pending = if let Some(factory) = host {
-            factory.first_pending(&site, next_ordinal)
+            factory.first_pending(&site, &origin, next_ordinal)
         } else {
-            let root = self
-                .closure
-                .root_call_site(&callable)
-                .ok_or_else(|| fault("root-call-site-absent"))?;
-            accounting::checked_event(EventKind::Span, root, next_ordinal)
+            accounting::checked_event(EventKind::Span, origin.root.clone(), next_ordinal)
         };
         accounting::grant(
             self.cursor,
@@ -402,7 +414,7 @@ impl<'a, 'account, C: CheckedClosure> Session<'a, 'account, C> {
         };
         let frame = match host {
             Some(factory) => {
-                let body = factory.begin();
+                let body = factory.begin(&origin);
                 if !proof.matches_body(body.as_ref()) {
                     return Err(unbounded());
                 }
@@ -419,6 +431,7 @@ impl<'a, 'account, C: CheckedClosure> Session<'a, 'account, C> {
                     &callable,
                     arguments,
                     self.environment,
+                    &origin,
                 )?),
                 input: Resume::Again,
                 occurrences,
@@ -490,7 +503,7 @@ mod layout_tests {
             None
         }
 
-        fn root_call_site(&self, _: &NodeKey) -> Option<Location> {
+        fn root_call_site(&self, _: &NodeKey, _: &dyn CheckedOrigins) -> Option<CheckedOrigin> {
             None
         }
 
@@ -522,11 +535,23 @@ mod layout_tests {
             Err(InternalFault::new("filament-eval", "layout-probe").into())
         }
 
-        fn bind_call(&self, _: &NodeKey, _: Vec<Value>, _: &()) -> Result<(), InternalFault> {
+        fn bind_call(
+            &self,
+            _: &NodeKey,
+            _: Vec<Value>,
+            _: &(),
+            _: &CheckedOrigin,
+        ) -> Result<(), InternalFault> {
             Err(InternalFault::new("filament-eval", "layout-probe"))
         }
 
-        fn bind_expression(&self, _: &(), _: Vec<Value>, _: &()) -> Result<(), InternalFault> {
+        fn bind_expression(
+            &self,
+            _: &(),
+            _: Vec<Value>,
+            _: &(),
+            _: &CheckedOrigin,
+        ) -> Result<(), InternalFault> {
             Err(InternalFault::new("filament-eval", "layout-probe"))
         }
 
@@ -537,6 +562,7 @@ mod layout_tests {
             _: &mut LiveContext,
             _: &(),
             _: &mut Cursor<'_>,
+            _: &dyn CheckedOrigins,
         ) -> Result<Transition, InternalFault> {
             Err(InternalFault::new("filament-eval", "layout-probe"))
         }

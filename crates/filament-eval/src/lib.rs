@@ -44,6 +44,7 @@ pub mod collection;
 mod integer;
 pub mod interp;
 mod live_context;
+mod origins;
 mod prepare_limit;
 mod registry;
 mod result;
@@ -59,11 +60,12 @@ pub use cause::{
     PreconditionFailure, ProtocolReferenceUnsupported, ReferenceUnresolved, StateModelUndefined,
     StepIdentityProjectRefusal, StepIdentityProjectRefused, StepReadNoProtocolPosition,
 };
-pub use closure::{CheckedClosure, ContinuationVerifier, RequestRefusal};
+pub use closure::{CheckedClosure, ContinuationVerifier, ReferenceCursorBounds, RequestRefusal};
 pub use filament_semantic_value::admission::ObservationAdmission;
 pub use integer::modulo;
 pub use interp::structured::project_step_identity;
 pub use live_context::LiveContext;
+pub use origins::{CheckedOrigin, CheckedOriginMaps, CheckedOrigins, OriginScope};
 pub use prepare_limit::{PrepareLimitReached, PrepareSetting};
 pub use registry::{Admission, Registry};
 pub use result::{

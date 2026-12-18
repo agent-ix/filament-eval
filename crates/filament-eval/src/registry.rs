@@ -14,7 +14,8 @@ use ix_trace_rs::implements;
 
 use crate::accounting;
 use crate::body::{Body, BodyFactory, ContinuationFootprint, QualifiedContinuation};
-use crate::closure::{CheckedClosure, ContinuationVerifier};
+use crate::closure::{CheckedClosure, ContinuationVerifier, ReferenceCursorBounds};
+use crate::origins::CheckedOrigins;
 use crate::result::CallFailure;
 use crate::session::{frame_bytes, Entry, Session, SessionLimits};
 use crate::signature::Signature;
@@ -170,18 +171,31 @@ impl<C: CheckedClosure> Registry<C> {
         let unproved = || CallFailure::ContinuationFootprint {
             callable: callable.clone(),
         };
+        let reference = self.closure.callable_reference_bounds(callable, limits);
+        if factory.is_none() && reference.is_none() {
+            return Err(unproved());
+        }
         let proof = self
             .verifier
             .as_ref()
-            .and_then(|verifier| verifier.callable(&self.closure, callable, factory, limits))
+            .and_then(|verifier| {
+                verifier.callable(&self.closure, callable, factory, reference.as_ref(), limits)
+            })
             .ok_or_else(unproved)?;
         let declaration = match factory {
             Some(factory) => factory.continuation_footprint(),
             None => self.closure.continuation_footprint(callable),
         }
         .ok_or_else(unproved)?;
-        validate_qualification::<C>(proof, &declaration, factory, slots, limits)
-            .ok_or_else(unproved)
+        validate_qualification::<C>(
+            proof,
+            &declaration,
+            factory,
+            reference.as_ref(),
+            slots,
+            limits,
+        )
+        .ok_or_else(unproved)
     }
 
     /// Bind `factory` to `callable`, which must be admitted in this
@@ -231,11 +245,13 @@ impl<C: CheckedClosure> Registry<C> {
         arguments: Vec<Value>,
         limits: SessionLimits,
         environment: &'a C::Environment,
+        origins: &'a dyn CheckedOrigins,
         cursor: &'a mut Cursor<'account>,
     ) -> Result<Session<'a, 'account, C>, CallFailure> {
         accounting::check_cancellation(cursor)?;
         let slots = arguments.len();
-        let admission = self.admitted_call_entry(callable.clone(), arguments, environment, cursor);
+        let admission =
+            self.admitted_call_entry(callable.clone(), arguments, environment, origins, cursor);
         accounting::check_cancellation(cursor)?;
         let entry = admission?;
         let qualified = self.preflight_continuations(limits)?;
@@ -245,7 +261,7 @@ impl<C: CheckedClosure> Registry<C> {
         {
             return Err(CallFailure::ContinuationFootprint { callable });
         }
-        Ok(self.session(entry, limits, environment, cursor, qualified))
+        Ok(self.session(entry, limits, environment, origins, cursor, qualified))
     }
 
     pub(crate) fn admitted_call_entry(
@@ -253,17 +269,22 @@ impl<C: CheckedClosure> Registry<C> {
         callable: NodeKey,
         arguments: Vec<Value>,
         environment: &C::Environment,
+        origins: &dyn CheckedOrigins,
         cursor: &mut Cursor<'_>,
     ) -> Result<Entry<C>, CallFailure> {
         self.closure
             .admit_call(&callable, &arguments, environment, cursor)?;
-        let site = self.closure.root_call_site(&callable).ok_or_else(|| {
-            CallFailure::Fault(InternalFault::new("filament-eval", "root-call-site-absent"))
-        })?;
+        let origin = self
+            .closure
+            .root_call_site(&callable, origins)
+            .filter(|origin| origin.is_checked(origins))
+            .ok_or_else(|| {
+                CallFailure::Fault(InternalFault::new("filament-eval", "root-call-site-absent"))
+            })?;
         Ok(Entry::Root {
             callable,
             arguments,
-            site,
+            origin,
         })
     }
 
@@ -282,6 +303,7 @@ impl<C: CheckedClosure> Registry<C> {
         parameters: Vec<Value>,
         limits: SessionLimits,
         environment: &'a C::Environment,
+        origins: &'a dyn CheckedOrigins,
         cursor: &'a mut Cursor<'account>,
     ) -> Result<Session<'a, 'account, C>, CallFailure> {
         accounting::check_cancellation(cursor)?;
@@ -290,23 +312,47 @@ impl<C: CheckedClosure> Registry<C> {
                 .admit_expression(&expression, &parameters, environment, cursor);
         accounting::check_cancellation(cursor)?;
         admission?;
+        let origin = self
+            .closure
+            .expression_root_site(&expression, origins)
+            .filter(|origin| origin.is_checked(origins))
+            .ok_or_else(|| {
+                CallFailure::Fault(InternalFault::new(
+                    "filament-eval",
+                    "expression-root-site-absent",
+                ))
+            })?;
         let qualified = self.preflight_continuations(limits)?;
+        let reference = self
+            .closure
+            .expression_reference_bounds(&expression, limits)
+            .ok_or(CallFailure::ExpressionContinuationFootprint)?;
         let proof = self
             .verifier
             .as_ref()
-            .and_then(|verifier| verifier.expression(&self.closure, &expression, limits))
+            .and_then(|verifier| {
+                verifier.expression(&self.closure, &expression, &reference, limits)
+            })
             .ok_or(CallFailure::ExpressionContinuationFootprint)?;
         let declaration = self
             .closure
             .expression_continuation_footprint(&expression)
             .ok_or(CallFailure::ExpressionContinuationFootprint)?;
-        validate_qualification::<C>(proof, &declaration, None, parameters.len(), limits)
-            .ok_or(CallFailure::ExpressionContinuationFootprint)?;
+        validate_qualification::<C>(
+            proof,
+            &declaration,
+            None,
+            Some(&reference),
+            parameters.len(),
+            limits,
+        )
+        .ok_or(CallFailure::ExpressionContinuationFootprint)?;
         let entry = Entry::Expression {
             expression,
             parameters,
+            origin,
         };
-        Ok(self.session(entry, limits, environment, cursor, qualified))
+        Ok(self.session(entry, limits, environment, origins, cursor, qualified))
     }
 
     pub(crate) fn session<'a, 'account>(
@@ -314,6 +360,7 @@ impl<C: CheckedClosure> Registry<C> {
         entry: Entry<C>,
         limits: SessionLimits,
         environment: &'a C::Environment,
+        origins: &'a dyn CheckedOrigins,
         cursor: &'a mut Cursor<'account>,
         qualified: Qualifications,
     ) -> Session<'a, 'account, C> {
@@ -325,6 +372,7 @@ impl<C: CheckedClosure> Registry<C> {
             entry,
             limits,
             environment,
+            origins,
             cursor,
         )
     }
@@ -348,12 +396,21 @@ fn validate_qualification<C: CheckedClosure>(
     proof: QualifiedContinuation,
     declared: &ContinuationFootprint,
     factory: Option<&dyn BodyFactory>,
+    reference: Option<&ReferenceCursorBounds>,
     required_slots: usize,
     limits: SessionLimits,
 ) -> Option<VerifiedContinuation> {
     let host = factory.is_some();
     (proof.matches(declared, factory, limits)
         && (host || declared.continuation_bytes == mem::size_of::<C::Task>())
+        && (host
+            || reference.is_some_and(|bounds| {
+                declared.work_items >= bounds.work_items
+                    && declared.value_entries >= bounds.value_entries
+                    && declared.loss_records >= bounds.loss_records
+                    && declared.pending_arity >= bounds.pending_arity
+                    && declared.binding_slots >= bounds.binding_slots
+            }))
         && proof.admits_slots(required_slots)
         && frame_bytes::<C>(declared, host).is_some())
     .then_some(VerifiedContinuation(proof))

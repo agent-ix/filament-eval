@@ -8,7 +8,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::mem;
 
-use filament_exact::accounting_v2::{Cursor, EventKind, GrantRequest, InvalidRequest, POLICY_ID};
+use filament_exact::accounting_v2::{Cursor, EventKind, POLICY_ID};
 use filament_exact::{Integer, Location, NodeKey, Outcome, Value};
 use filament_semantic_value::catalog::InternalFault;
 use ix_trace_rs::implements;
@@ -367,14 +367,10 @@ impl<'a, 'account, C: CheckedClosure> Session<'a, 'account, C> {
         origin: CheckedOrigin,
     ) -> Result<Option<Evaluation>, CallFailure> {
         accounting::check_cancellation(self.cursor)?;
-        let ordinal = self.cursor.pending().stream_ordinal;
-        let next_ordinal = ordinal
-            .checked_add(1)
-            .ok_or(AccountingStop::Invalid(InvalidRequest::OrdinalOverflow))?;
+        let next_ordinal = accounting::next_ordinal(self.cursor)?;
         let unbounded = || CallFailure::ContinuationFootprint {
             callable: callable.clone(),
         };
-        let event = accounting::checked_event(EventKind::FunctionCall, site.clone(), ordinal);
         let proof = self
             .qualified
             .get(&callable)
@@ -386,16 +382,12 @@ impl<'a, 'account, C: CheckedClosure> Session<'a, 'account, C> {
         } else {
             accounting::checked_event(EventKind::Span, origin.root.clone(), next_ordinal)
         };
-        accounting::grant(
+        let event = accounting::grant_checkpoint(
             self.cursor,
-            GrantRequest {
-                event: event.clone(),
-                next_pending,
-                work: 1,
-                results: 0,
-                projection: 0,
-                sizes: Vec::new(),
-            },
+            EventKind::FunctionCall,
+            site,
+            next_pending,
+            Vec::new(),
         )?;
 
         let next_charge = frame_occurrences(&arguments);

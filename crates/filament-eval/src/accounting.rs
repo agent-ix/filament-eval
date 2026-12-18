@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The evaluator's ordered logical accounting boundary.
 
+use alloc::vec::Vec;
 use filament_exact::accounting_v2::{
     AdmissionResult, CancellationRecord, Cursor, DenialRecord, EventDescriptor, EventKind,
     EventLocus, GrantRequest, InvalidRequest, PaidSnapshot, PreflightOutcome, PreflightStop,
-    PreflightToken,
+    PreflightToken, SizeIncrement,
 };
 use filament_exact::{CancelCause, Integer, Location};
 
@@ -107,6 +108,87 @@ pub fn commit(cursor: &mut Cursor<'_>, token: PreflightToken) -> Result<(), Acco
 pub fn grant(cursor: &mut Cursor<'_>, request: GrantRequest) -> Result<(), AccountingStop> {
     let token = preflight(cursor, request)?;
     commit(cursor, token)
+}
+
+/// The next slot that a committed checkpoint must fix for cancellation.
+pub(crate) fn next_ordinal(cursor: &Cursor<'_>) -> Result<u64, AccountingStop> {
+    cursor
+        .pending()
+        .stream_ordinal
+        .checked_add(1)
+        .ok_or(AccountingStop::Invalid(InvalidRequest::OrdinalOverflow))
+}
+
+/// Admit a QSL-4874 scheduler-owned checkpoint. Each call, span, dispatch or
+/// visit costs one W; the owner supplies the actual checked occurrence, the
+/// fixed next continuation and any applicable S gate. No scheduler step,
+/// delivery, yield or bookkeeping action calls this merely for running.
+pub(crate) fn grant_checkpoint(
+    cursor: &mut Cursor<'_>,
+    kind: EventKind,
+    site: Location,
+    next_pending: EventDescriptor,
+    sizes: Vec<SizeIncrement>,
+) -> Result<EventDescriptor, AccountingStop> {
+    let event = checked_event(kind, site, cursor.pending().stream_ordinal);
+    let token = preflight(
+        cursor,
+        GrantRequest {
+            event: event.clone(),
+            next_pending,
+            work: 1,
+            results: 0,
+            projection: 0,
+            sizes,
+        },
+    )?;
+    commit(cursor, token)?;
+    Ok(event)
+}
+
+/// The QSL-4874 quantum of one paid ordinary span. This partitions reached
+/// scalar actions into grants; it is not an additional evaluation limit.
+const SPAN_ACTIONS: u8 = 64;
+
+/// A frame's current paid ordinary span. Start empty on entry or resumption
+/// after a call. An owning branch, dispatch or traversal ends the current
+/// span at its actual reference boundary.
+#[derive(Default)]
+pub(crate) struct PaidSpan {
+    remaining: u8,
+}
+
+impl PaidSpan {
+    /// Whether the next reached scalar action starts a span.
+    pub(crate) const fn needs_grant(&self) -> bool {
+        self.remaining == 0
+    }
+
+    /// Admit one reached scalar action, paying at entry to a new span.
+    /// Only a new span evaluates `continuation`: the reference owner must
+    /// provide the fixed next event/continuation descriptor at that grant,
+    /// including a settlement boundary when no later event is reached.
+    pub(crate) fn reach(
+        &mut self,
+        cursor: &mut Cursor<'_>,
+        site: Location,
+        continuation: impl FnOnce(u64) -> EventDescriptor,
+    ) -> Result<(), AccountingStop> {
+        if self.needs_grant() {
+            check_cancellation(cursor)?;
+            let next = continuation(next_ordinal(cursor)?);
+            grant_checkpoint(cursor, EventKind::Span, site, next, Vec::new())?;
+            self.remaining = SPAN_ACTIONS;
+        }
+        self.remaining -= 1;
+        Ok(())
+    }
+
+    /// End the current span at a reached call, dispatch, traversal, branch
+    /// or short-circuit boundary. Resuming scalar work starts a new grant.
+    pub(crate) fn end(&mut self) {
+        self.remaining = 0;
+    }
 }
 
 /// Observe cancellation at the fixed pending descriptor before another gate.

@@ -14,12 +14,13 @@ use alloc::vec::Vec;
 use filament_checked::model::expression::CheckedExpression;
 use filament_checked::node::{CheckedNode, NodeId};
 use filament_checked::CheckedBody;
-use filament_exact::accounting_v2::Cursor;
-use filament_exact::{Location, NodeKey, Origin, Outcome, Value};
+use filament_exact::accounting_v2::{Cursor, EventDescriptor, EventKind, SizeIncrement};
+use filament_exact::{LimitKind, Location, NodeKey, Origin, Outcome, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::loss::LocatedLoss;
 
+use crate::accounting::{self, AccountingStop, PaidSpan};
 use crate::body::{ChildRequest, Transition};
 use crate::origins::{self, CheckedOrigins, OriginScope};
 use crate::result::{Evaluation, FamilyOutcome};
@@ -91,6 +92,9 @@ pub(crate) struct Machine<'m, 'account> {
     pub(crate) state: &'m mut State,
     /// The session's exclusive caller-owned accounting cursor.
     pub(crate) cursor: &'m mut Cursor<'account>,
+    /// The paid ordinary span in this finite frame transition. A body-root
+    /// entry and a resumption after a child both start empty.
+    pub(crate) span: PaidSpan,
     /// The admitted checked occurrence source for this task's expression paths.
     pub(crate) origins: &'m dyn CheckedOrigins,
     pub(crate) origin_scope: OriginScope,
@@ -99,6 +103,71 @@ pub(crate) struct Machine<'m, 'account> {
 }
 
 impl Machine<'_, '_> {
+    /// Whether the next reached scalar action needs its span grant. The
+    /// reference owner fixes the actual next descriptor before such a grant.
+    pub(crate) const fn needs_span(&self) -> bool {
+        self.span.needs_grant()
+    }
+
+    /// Admit a reached scalar action before performing it. Only a new span
+    /// invokes the continuation producer; other actions within the same paid
+    /// span add no W. The producer supplies the canonical fixed next slot.
+    pub(crate) fn scalar_checkpoint(
+        &mut self,
+        site: Location,
+        continuation: impl FnOnce(u64) -> EventDescriptor,
+    ) -> Result<(), AccountingStop> {
+        self.span.reach(self.cursor, site, continuation)
+    }
+
+    /// End a paid span before a reached branch or short-circuit decision,
+    /// or before crossing another canonical checkpoint. This adds no event.
+    pub(crate) fn end_span(&mut self) {
+        self.span.end();
+    }
+
+    /// Grant the actual linked-entry selection before choosing the callee.
+    /// The linked candidate count is the S gate; the selected application's
+    /// separate call grant is owned by the Session.
+    pub(crate) fn dispatch_checkpoint(
+        &mut self,
+        site: Location,
+        linked_candidates: u64,
+        next_pending: EventDescriptor,
+    ) -> Result<(), AccountingStop> {
+        self.end_span();
+        accounting::grant_checkpoint(
+            self.cursor,
+            EventKind::Dispatch,
+            site,
+            next_pending,
+            alloc::vec![SizeIncrement {
+                kind: LimitKind::ValueOccurrences,
+                amount: linked_candidates,
+            }],
+        )?;
+        Ok(())
+    }
+
+    /// Grant one canonical collection visit before visiting the reached
+    /// element, including a rejected filter item. A later scalar body starts
+    /// a new span; no helper repeats the visit grant.
+    pub(crate) fn collection_visit_checkpoint(
+        &mut self,
+        site: Location,
+        next_pending: EventDescriptor,
+    ) -> Result<(), AccountingStop> {
+        self.end_span();
+        accounting::grant_checkpoint(
+            self.cursor,
+            EventKind::CollectionVisit,
+            site,
+            next_pending,
+            Vec::new(),
+        )?;
+        Ok(())
+    }
+
     /// The actual checked occurrences of a node's expression path. A path
     /// with multiple records requires the owning operation to select its
     /// checked role; evaluation never manufactures an origin.

@@ -382,6 +382,7 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
             unit,
             state,
             cursor,
+            span: crate::accounting::PaidSpan::default(),
             origins,
             origin_scope,
             clause,

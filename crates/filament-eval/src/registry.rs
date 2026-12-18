@@ -175,12 +175,16 @@ impl<C: CheckedClosure> Registry<C> {
         let unproved = || CallFailure::ContinuationFootprint {
             callable: callable.clone(),
         };
-        let reference = self
-            .closure
-            .callable_reference_bounds(callable, limits)
-            .ok_or_else(unproved)?;
+        let reference = self.closure.callable_reference_bounds(callable, limits);
+        if factory.is_none() && reference.is_none() {
+            return Err(unproved());
+        }
         let read_map = self.closure.callable_read_map(callable);
-        if reference.read_map_entries != read_map.map_or(0, ReadMap::len) {
+        if reference
+            .as_ref()
+            .map_or(0, |bounds| bounds.read_map_entries)
+            != read_map.map_or(0, ReadMap::len)
+        {
             return Err(unproved());
         }
         if let Some(map) = read_map {
@@ -201,17 +205,15 @@ impl<C: CheckedClosure> Registry<C> {
                     &self.closure,
                     callable,
                     factory,
-                    Some(&reference),
+                    reference.as_ref(),
                     read_map,
                     limits,
                 )
             })
             .ok_or_else(unproved)?;
         let declaration = match factory {
-            Some(factory) => factory.continuation_footprint(&reference, limits),
-            None => self
-                .closure
-                .continuation_footprint(callable, &reference, limits),
+            Some(factory) => factory.continuation_footprint(),
+            None => self.closure.continuation_footprint(callable),
         }
         .ok_or_else(unproved)?;
         validate_qualification::<C>(proof, &declaration, factory, reference.as_ref(), slots)
@@ -362,7 +364,7 @@ impl<C: CheckedClosure> Registry<C> {
             .ok_or(CallFailure::ExpressionContinuationFootprint)?;
         let declaration = self
             .closure
-            .expression_continuation_footprint(&expression, &reference, limits)
+            .expression_continuation_footprint(&expression)
             .ok_or(CallFailure::ExpressionContinuationFootprint)?;
         validate_qualification::<C>(
             proof,

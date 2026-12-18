@@ -8,7 +8,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::mem;
 
-use filament_exact::accounting_v2::{Cursor, EventKind, POLICY_ID};
+use filament_exact::accounting_v2::{Cursor, EventDescriptor, EventKind, PaidSnapshot, POLICY_ID};
 use filament_exact::{Integer, Location, NodeKey, Outcome, Value};
 use filament_semantic_value::catalog::InternalFault;
 use ix_trace_rs::implements;
@@ -112,10 +112,23 @@ pub(crate) fn frame_bytes<C: CheckedClosure>(
 pub enum Progress<'a, 'account, C: CheckedClosure> {
     /// The application is still runnable: step the session again.
     Runnable(Session<'a, 'account, C>),
-    /// The application ended, with the evaluation or the call failure. The
-    /// session is gone; suspended frames were released without executing
-    /// their continuations.
+    /// The application ended with an evaluation or a non-accounting call
+    /// failure. The session is gone; suspended frames were released without
+    /// executing their continuations.
     Terminal(Result<Evaluation, CallFailure>),
+    /// The accounting stream stopped. The session and all suspended frames
+    /// are released without executing continuations or publishing a value.
+    Stopped {
+        /// The original typed stop, including the denied event or fixed
+        /// cancellation descriptor when applicable.
+        stop: Box<AccountingStop>,
+        /// The committed prefix when the session ended. A failed grant has
+        /// not changed this snapshot.
+        paid: PaidSnapshot,
+        /// The cursor's fixed pending descriptor at termination. This can
+        /// differ from the resolved denied event stored in `stop`.
+        pending: EventDescriptor,
+    },
 }
 
 /// The opaque, live session of one application.
@@ -200,6 +213,11 @@ impl<'a, 'account, C: CheckedClosure> Session<'a, 'account, C> {
                 evaluation.peak_live_occurrences = self.peak;
                 Progress::Terminal(Ok(evaluation))
             }
+            Err(CallFailure::Accounting(stop)) => Progress::Stopped {
+                stop,
+                paid: self.cursor.snapshot(),
+                pending: self.cursor.pending().clone(),
+            },
             Err(failure) => Progress::Terminal(Err(failure)),
         }
     }
@@ -216,6 +234,7 @@ impl<'a, 'account, C: CheckedClosure> Session<'a, 'account, C> {
             match session.step() {
                 Progress::Runnable(next) => session = next,
                 Progress::Terminal(result) => return result,
+                Progress::Stopped { stop, .. } => return Err(CallFailure::Accounting(stop)),
             }
         }
     }

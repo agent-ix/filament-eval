@@ -21,8 +21,8 @@ charge-log = ["filament-exact/test-support"]
 
 [dependencies]
 filament-eval = { path = "../filament-eval" }
-filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "3719c09cd03b5f70e12c0b6a1f7366125ab8a6be", default-features = false }
-filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "bf64effb6f1f692af01b47cd65193fc5797c2767", default-features = false }
+filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "cbb54c8d1059ddaadd43073ab2f442446aeec326", default-features = false }
+filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "7b9dd1c12bbe1440cd85380410a0e22f5a8b7df6", default-features = false }
 quire-canonical = { git = "https://github.com/agent-ix/quire-canonical", rev = "cfa18d4abcd14bf944d7c99e8eec8be5ccf0c860", features = ["serde_json"] }
 serde_json = "1"
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3" }

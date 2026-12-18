@@ -5,15 +5,18 @@
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
+use core::any::{Any, TypeId};
 use core::mem::size_of;
 
 use filament_exact::accounting_v2::{Cursor, EventDescriptor};
 use filament_exact::{Cancel, CancelCause, Location, NodeKey, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{EnvironmentFailure, EnvironmentLimitKind};
+use filament_semantic_value::loss::LocatedLoss;
 
 use crate::accounting::AccountingStop;
 use crate::result::Evaluation;
+use crate::session::SessionLimits;
 use crate::LiveContext;
 
 /// A failure returned by a checked body while it is producing one transition.
@@ -120,8 +123,8 @@ pub enum BoundBasis {
     CheckedBody,
     /// A bound derived from the reference cursor over the checked body.
     ReferenceCursor,
-    /// A storage bound derived from another caller-configured limit.
-    CallerLimit(&'static str),
+    /// A bound derived from the actual session's live-occurrence limit.
+    LiveOccurrences,
 }
 
 /// One retained allocation's proven capacity and concrete element layout.
@@ -147,12 +150,19 @@ impl BackingBound {
 
     /// Bytes required for the declared capacity, if representable.
     pub const fn bytes(self) -> Option<usize> {
-        if let BoundBasis::CallerLimit(setting) = self.basis {
-            if setting.is_empty() {
-                return None;
-            }
+        if self.entries != 0 && self.entry_bytes == 0 {
+            return None;
         }
         self.entries.checked_mul(self.entry_bytes)
+    }
+
+    fn matches_limits(self, limits: SessionLimits) -> bool {
+        match self.basis {
+            BoundBasis::LiveOccurrences => {
+                u64::try_from(self.entries).is_ok_and(|entries| entries <= limits.live_occurrences)
+            }
+            _ => true,
+        }
     }
 }
 
@@ -194,11 +204,19 @@ impl HeapBound {
                 |total, bound| total.checked_add(bound.bytes()?),
             )
     }
+
+    fn matches_limits(&self, limits: SessionLimits) -> bool {
+        [self.work_stack, self.value_stack_extra, self.loss_stack]
+            .iter()
+            .chain(&self.retained)
+            .chain(&self.pending_child_backing)
+            .all(|bound| bound.matches_limits(limits))
+    }
 }
 
-/// Auditable upper bound for the continuation retained across a scheduler
-/// suspension. An adapter returns a declaration only when it has established
-/// the component bounds against its checked plan and representation.
+/// An adapter's declaration of the continuation retained across suspension.
+/// The registry compares it against an independently qualified declaration
+/// for the same checked plan and concrete adapter before using it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContinuationFootprint {
     /// Physical inline bytes for the concrete task or host body.
@@ -219,13 +237,18 @@ pub struct ContinuationFootprint {
 }
 
 impl ContinuationFootprint {
-    /// Check the component bounds and require representable layout arithmetic.
-    /// A verified heap allowance is derived from the named allocations; the
-    /// declaration cannot supply an independent, unconstrained byte total.
-    #[must_use]
-    pub fn is_valid(&self) -> bool {
+    /// Check component bounds against the independently measured work entry
+    /// layout, together with the concrete Value and LocatedLoss layouts.
+    pub(crate) fn layout_matches(&self, work_entry_bytes: usize, limits: SessionLimits) -> bool {
         self.work_items <= self.heap.work_stack.entries
+            && (self.heap.work_stack.entries == 0
+                || self.heap.work_stack.entry_bytes == work_entry_bytes)
             && self.loss_records <= self.heap.loss_stack.entries
+            && self.heap.matches_limits(limits)
+            && (self.heap.loss_stack.entries == 0
+                || self.heap.loss_stack.entry_bytes == size_of::<LocatedLoss>())
+            && (self.heap.value_stack_extra.entries == 0
+                || self.heap.value_stack_extra.entry_bytes == size_of::<Value>())
             && self.value_entries.checked_mul(size_of::<Value>()).is_some()
             && self.pending_arity.checked_mul(size_of::<Value>()).is_some()
             && self
@@ -237,6 +260,66 @@ impl ContinuationFootprint {
                 .bytes()
                 .and_then(|heap| heap.checked_add(self.continuation_bytes))
                 .is_some()
+    }
+}
+
+/// Facts established by the registry owner's independent qualification
+/// authority. Constructors measure the actual Rust type layouts. The body
+/// cannot authorize itself by returning one of these as its declaration.
+pub struct QualifiedContinuation {
+    footprint: ContinuationFootprint,
+    work_entry_bytes: usize,
+    host: Option<(TypeId, TypeId, usize)>,
+}
+
+impl QualifiedContinuation {
+    /// Qualify an interpreted continuation using the actual work-entry type
+    /// after deriving its bounds from the admitted plan.
+    pub fn interpreted<W>(footprint: ContinuationFootprint) -> Self {
+        Self {
+            footprint,
+            work_entry_bytes: size_of::<W>(),
+            host: None,
+        }
+    }
+
+    /// Qualify a host using its actual boxed body type and work-entry type
+    /// after checking the factory's reachable continuation allocations.
+    pub fn host<F: BodyFactory, B: Body, W>(footprint: ContinuationFootprint) -> Self {
+        Self {
+            footprint,
+            work_entry_bytes: size_of::<W>(),
+            host: Some((TypeId::of::<F>(), TypeId::of::<B>(), size_of::<B>())),
+        }
+    }
+
+    /// Check the adapter's declaration against the independently derived facts.
+    pub(crate) fn matches(
+        &self,
+        declared: &ContinuationFootprint,
+        factory: Option<&dyn BodyFactory>,
+        limits: SessionLimits,
+    ) -> bool {
+        self.footprint == *declared
+            && declared.layout_matches(self.work_entry_bytes, limits)
+            && match (self.host, factory) {
+                (Some((factory_type, _, inline)), Some(factory)) => {
+                    factory.type_id() == factory_type && inline == declared.continuation_bytes
+                }
+                (None, None) => true,
+                _ => false,
+            }
+    }
+
+    /// Check that a factory constructed the qualified concrete body.
+    pub(crate) fn matches_body(&self, body: &dyn Body) -> bool {
+        self.host.is_some_and(|(_, id, inline)| {
+            body.type_id() == id && core::mem::size_of_val(body) == inline
+        })
+    }
+
+    pub(crate) fn admits_slots(&self, slots: usize) -> bool {
+        slots <= self.footprint.binding_slots
     }
 }
 
@@ -253,7 +336,7 @@ impl ContinuationFootprint {
 /// environment are returned as [`BodyFailure::FsvEnvironment`]; they must not
 /// be converted to a completed value or an internal fault. Only a broken body
 /// invariant is [`BodyFailure::Fault`].
-pub trait Body: Send {
+pub trait Body: Any + Send {
     /// Run one finite transition under the application's live-occurrence
     /// count and limit.
     /// Every grant fixes the next pending checked continuation or settlement
@@ -274,7 +357,7 @@ pub trait Body: Send {
 ///
 /// A factory is stored at registration and invoked only when the scheduler
 /// applies its callable, once per call.
-pub trait BodyFactory: Send + Sync {
+pub trait BodyFactory: Any + Send + Sync {
     /// The fixed next pending event after the application grant, known
     /// before constructing the body. For a body with no further grants this
     /// is its settlement boundary; for data-dependent work it is the static

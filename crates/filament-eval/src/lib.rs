@@ -53,13 +53,13 @@ mod unsupported;
 
 pub use body::{
     BackingBound, Body, BodyFactory, BodyFailure, BoundBasis, ChildRequest, ContinuationFootprint,
-    HeapBound, Resume, Transition,
+    HeapBound, QualifiedContinuation, Resume, Transition,
 };
 pub use cause::{
     PreconditionFailure, ProtocolReferenceUnsupported, ReferenceUnresolved, StateModelUndefined,
     StepIdentityProjectRefusal, StepIdentityProjectRefused, StepReadNoProtocolPosition,
 };
-pub use closure::{CheckedClosure, RequestRefusal};
+pub use closure::{CheckedClosure, ContinuationVerifier, RequestRefusal};
 pub use filament_semantic_value::admission::ObservationAdmission;
 pub use integer::modulo;
 pub use interp::structured::project_step_identity;

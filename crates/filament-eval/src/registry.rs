@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The host-body registry of one checked closure, and `Begin`.
 
+use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -12,14 +13,30 @@ use filament_semantic_value::catalog::InternalFault;
 use ix_trace_rs::implements;
 
 use crate::accounting;
-use crate::body::{BodyFactory, ContinuationFootprint};
-use crate::closure::CheckedClosure;
+use crate::body::{Body, BodyFactory, ContinuationFootprint, QualifiedContinuation};
+use crate::closure::{CheckedClosure, ContinuationVerifier};
 use crate::result::CallFailure;
 use crate::session::{frame_bytes, Entry, Session, SessionLimits};
 use crate::signature::Signature;
 
 /// The bindings a sealed registry holds, shared by every session that uses it.
 pub(crate) type Bindings = BTreeMap<NodeKey, Arc<dyn BodyFactory>>;
+/// Only the registry's qualification step populates this session-bound map.
+pub(crate) type Qualifications = BTreeMap<NodeKey, VerifiedContinuation>;
+
+/// An accepted qualification. Its constructor is private to the registry's
+/// validation step and cannot be called by a body, factory, or verifier.
+pub(crate) struct VerifiedContinuation(QualifiedContinuation);
+
+impl VerifiedContinuation {
+    pub(crate) fn admits_slots(&self, slots: usize) -> bool {
+        self.0.admits_slots(slots)
+    }
+
+    pub(crate) fn matches_body(&self, body: &dyn Body) -> bool {
+        self.0.matches_body(body)
+    }
+}
 
 /// The typed result of registering a host body. These are in-process results,
 /// not runtime refusal codes, kernel outcomes or wire causes.
@@ -67,14 +84,26 @@ enum State {
 pub struct Registry<C> {
     closure: Arc<C>,
     state: State,
+    verifier: Option<Box<dyn ContinuationVerifier<C>>>,
 }
 
 impl<C: CheckedClosure> Registry<C> {
-    /// An open registry for `closure`, with no bindings.
+    /// An open registry for `closure`, with no bindings or qualification
+    /// authority. `Begin` refuses any unqualified continuation.
     pub fn new(closure: C) -> Self {
         Self {
             closure: Arc::new(closure),
             state: State::Open(Bindings::new()),
+            verifier: None,
+        }
+    }
+
+    /// An open registry with the owner's independent qualification authority.
+    /// Bodies and factories cannot install or replace that authority.
+    pub fn qualified(closure: C, verifier: impl ContinuationVerifier<C> + 'static) -> Self {
+        Self {
+            verifier: Some(Box::new(verifier)),
+            ..Self::new(closure)
         }
     }
 
@@ -100,8 +129,12 @@ impl<C: CheckedClosure> Registry<C> {
     /// Check the entire reachable closure and host registry before choosing a
     /// plan. A host binding supplies the declaration for its own callable.
     #[implements("FR-016-AC-8")]
-    fn preflight_continuations(&self) -> Result<(), CallFailure> {
+    fn preflight_continuations(
+        &self,
+        limits: SessionLimits,
+    ) -> Result<Qualifications, CallFailure> {
         let bindings = self.bindings();
+        let mut qualified = Qualifications::new();
         for (callable, factory) in bindings {
             let slots = self
                 .closure
@@ -111,11 +144,8 @@ impl<C: CheckedClosure> Registry<C> {
                 })?
                 .parameters()
                 .len();
-            preflight_host::<C>(factory.continuation_footprint(), slots).ok_or_else(|| {
-                CallFailure::ContinuationFootprint {
-                    callable: callable.clone(),
-                }
-            })?;
+            let proof = self.qualify_callable(callable, Some(factory.as_ref()), slots, limits)?;
+            qualified.insert(callable.clone(), proof);
         }
         for callable in self.closure.callable_identities() {
             if !bindings.contains_key(callable) {
@@ -123,13 +153,35 @@ impl<C: CheckedClosure> Registry<C> {
                     .closure
                     .signature(callable)
                     .map_or(0, |signature| signature.parameters().len());
-                preflight_task::<C>(self.closure.continuation_footprint(callable), slots)
-                    .ok_or_else(|| CallFailure::ContinuationFootprint {
-                        callable: callable.clone(),
-                    })?;
+                let proof = self.qualify_callable(callable, None, slots, limits)?;
+                qualified.insert(callable.clone(), proof);
             }
         }
-        Ok(())
+        Ok(qualified)
+    }
+
+    fn qualify_callable(
+        &self,
+        callable: &NodeKey,
+        factory: Option<&dyn BodyFactory>,
+        slots: usize,
+        limits: SessionLimits,
+    ) -> Result<VerifiedContinuation, CallFailure> {
+        let unproved = || CallFailure::ContinuationFootprint {
+            callable: callable.clone(),
+        };
+        let proof = self
+            .verifier
+            .as_ref()
+            .and_then(|verifier| verifier.callable(&self.closure, callable, factory, limits))
+            .ok_or_else(unproved)?;
+        let declaration = match factory {
+            Some(factory) => factory.continuation_footprint(),
+            None => self.closure.continuation_footprint(callable),
+        }
+        .ok_or_else(unproved)?;
+        validate_qualification::<C>(proof, &declaration, factory, slots, limits)
+            .ok_or_else(unproved)
     }
 
     /// Bind `factory` to `callable`, which must be admitted in this
@@ -186,13 +238,14 @@ impl<C: CheckedClosure> Registry<C> {
         let admission = self.admitted_call_entry(callable.clone(), arguments, environment, cursor);
         accounting::check_cancellation(cursor)?;
         let entry = admission?;
-        self.preflight_continuations()?;
-        let footprint = match self.bindings().get(&callable) {
-            Some(factory) => preflight_host::<C>(factory.continuation_footprint(), slots),
-            None => preflight_task::<C>(self.closure.continuation_footprint(&callable), slots),
-        };
-        footprint.ok_or(CallFailure::ContinuationFootprint { callable })?;
-        Ok(self.session(entry, limits, environment, cursor))
+        let qualified = self.preflight_continuations(limits)?;
+        if !qualified
+            .get(&callable)
+            .is_some_and(|proof| proof.admits_slots(slots))
+        {
+            return Err(CallFailure::ContinuationFootprint { callable });
+        }
+        Ok(self.session(entry, limits, environment, cursor, qualified))
     }
 
     pub(crate) fn admitted_call_entry(
@@ -237,17 +290,23 @@ impl<C: CheckedClosure> Registry<C> {
                 .admit_expression(&expression, &parameters, environment, cursor);
         accounting::check_cancellation(cursor)?;
         admission?;
-        self.preflight_continuations()?;
-        preflight_task::<C>(
-            self.closure.expression_continuation_footprint(&expression),
-            parameters.len(),
-        )
-        .ok_or(CallFailure::ExpressionContinuationFootprint)?;
+        let qualified = self.preflight_continuations(limits)?;
+        let proof = self
+            .verifier
+            .as_ref()
+            .and_then(|verifier| verifier.expression(&self.closure, &expression, limits))
+            .ok_or(CallFailure::ExpressionContinuationFootprint)?;
+        let declaration = self
+            .closure
+            .expression_continuation_footprint(&expression)
+            .ok_or(CallFailure::ExpressionContinuationFootprint)?;
+        validate_qualification::<C>(proof, &declaration, None, parameters.len(), limits)
+            .ok_or(CallFailure::ExpressionContinuationFootprint)?;
         let entry = Entry::Expression {
             expression,
             parameters,
         };
-        Ok(self.session(entry, limits, environment, cursor))
+        Ok(self.session(entry, limits, environment, cursor, qualified))
     }
 
     pub(crate) fn session<'a, 'account>(
@@ -256,11 +315,13 @@ impl<C: CheckedClosure> Registry<C> {
         limits: SessionLimits,
         environment: &'a C::Environment,
         cursor: &'a mut Cursor<'account>,
+        qualified: Qualifications,
     ) -> Session<'a, 'account, C> {
         let bindings = self.seal();
         Session::new(
             Arc::clone(&self.closure),
             bindings,
+            qualified,
             entry,
             limits,
             environment,
@@ -281,28 +342,19 @@ impl<C: CheckedClosure> Registry<C> {
     }
 }
 
-/// Compare a declared interpreted task's inline metadata to its actual layout.
-pub(crate) fn preflight_task<C: CheckedClosure>(
-    footprint: Option<ContinuationFootprint>,
+/// Establish the authority's independent facts against the adapter's claim,
+/// the actual concrete layout, the supplied slots and the bound session limits.
+fn validate_qualification<C: CheckedClosure>(
+    proof: QualifiedContinuation,
+    declared: &ContinuationFootprint,
+    factory: Option<&dyn BodyFactory>,
     required_slots: usize,
-) -> Option<ContinuationFootprint> {
-    footprint.filter(|footprint| {
-        footprint.is_valid()
-            && footprint.continuation_bytes == mem::size_of::<C::Task>()
-            && footprint.binding_slots >= required_slots
-            && frame_bytes::<C>(footprint, false).is_some()
-    })
-}
-
-/// Validate a host's declaration before factory invocation, including the
-/// additional boxed allocation alongside the actual scheduler stride.
-pub(crate) fn preflight_host<C: CheckedClosure>(
-    footprint: Option<ContinuationFootprint>,
-    required_slots: usize,
-) -> Option<ContinuationFootprint> {
-    footprint.filter(|footprint| {
-        footprint.is_valid()
-            && footprint.binding_slots >= required_slots
-            && frame_bytes::<C>(footprint, true).is_some()
-    })
+    limits: SessionLimits,
+) -> Option<VerifiedContinuation> {
+    let host = factory.is_some();
+    (proof.matches(declared, factory, limits)
+        && (host || declared.continuation_bytes == mem::size_of::<C::Task>())
+        && proof.admits_slots(required_slots)
+        && frame_bytes::<C>(declared, host).is_some())
+    .then_some(VerifiedContinuation(proof))
 }

@@ -17,7 +17,7 @@ use crate::accounting::{self, AccountingStop};
 use crate::body::{Body, ChildRequest, ContinuationFootprint, Resume, Transition};
 use crate::closure::{CheckedClosure, RequestRefusal};
 use crate::live_context::LiveContext;
-use crate::registry::{preflight_host, preflight_task, Bindings};
+use crate::registry::{Bindings, Qualifications};
 use crate::result::{CallFailure, Evaluation, FamilyOutcome};
 
 /// The default live-occurrence limit of a session: 1,048,576, the default of
@@ -130,6 +130,7 @@ pub enum Progress<'a, 'account, C: CheckedClosure> {
 pub struct Session<'a, 'account, C: CheckedClosure> {
     closure: Arc<C>,
     bindings: Arc<Bindings>,
+    qualified: Qualifications,
     environment: &'a C::Environment,
     cursor: &'a mut Cursor<'account>,
     /// What to enter at the next transition, when set.
@@ -148,6 +149,7 @@ impl<'a, 'account, C: CheckedClosure> Session<'a, 'account, C> {
     pub(crate) fn new(
         closure: Arc<C>,
         bindings: Arc<Bindings>,
+        qualified: Qualifications,
         entry: Entry<C>,
         limits: SessionLimits,
         environment: &'a C::Environment,
@@ -156,6 +158,7 @@ impl<'a, 'account, C: CheckedClosure> Session<'a, 'account, C> {
         Self {
             closure,
             bindings,
+            qualified,
             environment,
             cursor,
             entry: Some(entry),
@@ -356,19 +359,13 @@ impl<'a, 'account, C: CheckedClosure> Session<'a, 'account, C> {
             callable: callable.clone(),
         };
         let event = accounting::checked_event(EventKind::FunctionCall, site.clone(), ordinal);
-        let host = if let Some(factory) = self.bindings.get(&callable) {
-            let footprint = preflight_host::<C>(factory.continuation_footprint(), arguments.len())
-                .ok_or_else(unbounded)?;
-            Some((factory, footprint))
-        } else {
-            preflight_task::<C>(
-                self.closure.continuation_footprint(&callable),
-                arguments.len(),
-            )
+        let proof = self
+            .qualified
+            .get(&callable)
+            .filter(|proof| proof.admits_slots(arguments.len()))
             .ok_or_else(unbounded)?;
-            None
-        };
-        let next_pending = if let Some((factory, _)) = &host {
+        let host = self.bindings.get(&callable);
+        let next_pending = if let Some(factory) = host {
             factory.first_pending(&site, next_ordinal)
         } else {
             let root = self
@@ -404,9 +401,9 @@ impl<'a, 'account, C: CheckedClosure> Session<'a, 'account, C> {
             return Err(stop.into());
         };
         let frame = match host {
-            Some((factory, footprint)) => {
+            Some(factory) => {
                 let body = factory.begin();
-                if mem::size_of_val(body.as_ref()) > footprint.continuation_bytes {
+                if !proof.matches_body(body.as_ref()) {
                     return Err(unbounded());
                 }
                 Frame {

@@ -7,11 +7,38 @@ use filament_exact::accounting_v2::Cursor;
 use filament_exact::{Location, NodeKey, Value};
 use filament_semantic_value::catalog::InternalFault;
 
-use crate::body::{ContinuationFootprint, Transition};
+use crate::body::{BodyFactory, ContinuationFootprint, QualifiedContinuation, Transition};
 use crate::result::{CallFailure, Evaluation};
 use crate::signature::Signature;
 use crate::LiveContext;
+use crate::SessionLimits;
 use filament_semantic_value::declaration::EnvironmentFailure;
+
+/// The registry owner's independent continuation qualification authority.
+/// Derive the bounds from the actual admitted closure or checked expression,
+/// the concrete registered factory (if present), and the bound session
+/// limits. The authority must have established each adapter's backing and
+/// capacity proof. An adapter's own declaration is insufficient; the
+/// authority receives the plan and actual limits and supplies its independently
+/// derived facts. Return `None` for an adapter or plan without that proof.
+pub trait ContinuationVerifier<C: CheckedClosure>: Send + Sync {
+    /// Qualify this checked callable and its selected adapter.
+    fn callable(
+        &self,
+        closure: &C,
+        callable: &NodeKey,
+        factory: Option<&dyn BodyFactory>,
+        limits: SessionLimits,
+    ) -> Option<QualifiedContinuation>;
+
+    /// Qualify this actual expression plan and its interpreted adapter.
+    fn expression(
+        &self,
+        closure: &C,
+        expression: &C::Expression,
+        limits: SessionLimits,
+    ) -> Option<QualifiedContinuation>;
+}
 
 /// Why a body's nested request failed validation (FR-262).
 #[derive(Clone, Debug, Eq, PartialEq)]

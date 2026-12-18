@@ -6,6 +6,7 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
+use filament_exact::accounting_v2::Cursor;
 use filament_exact::{Cancel, CancelCause, Meter, NodeKey, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{EnvironmentFailure, EnvironmentLimitKind};
@@ -142,16 +143,15 @@ impl ContinuationFootprint {
 /// must terminate; arbitrary host recursion or blocking I/O is outside the
 /// checked evaluation contract.
 ///
-/// The `meter` is the session's one meter, lent for this transition. A body
-/// charges its own kernel work through it, at the charge points the
-/// reference evaluator uses, and reports a denied charge by returning
-/// `Done` with the located incomplete evaluation. A failure constructing or
-/// querying a FSV type environment is returned as [`BodyFailure::FsvEnvironment`];
-/// it must not be converted to a completed value or an internal fault. Only a
-/// broken body invariant is [`BodyFailure::Fault`].
+/// The v1 [`Body::resume`] method receives the session's meter. V2 bodies use
+/// [`Body::resume_v2`] instead and receive the caller's exclusive cursor.
+/// Failures constructing or querying a FSV type environment are returned as
+/// [`BodyFailure::FsvEnvironment`]; they must not be converted to a completed
+/// value or an internal fault. Only a broken body invariant is
+/// [`BodyFailure::Fault`].
 pub trait Body: Send {
-    /// Run one finite transition under the application's live-occurrence
-    /// count and limit.
+    /// Run one finite v1 transition under the application's live-occurrence
+    /// count and limit, with the v1 session meter.
     ///
     /// # Errors
     ///
@@ -162,6 +162,29 @@ pub trait Body: Send {
         context: &mut LiveContext,
         meter: &mut Meter,
     ) -> Result<Transition, BodyFailure>;
+
+    /// Run one finite transition under the selected v2 account.
+    ///
+    /// This separate v2-only boundary receives the caller's exclusive cursor
+    /// and no v1 meter. Implementations that support v2 override this method;
+    /// the default keeps existing v1-only bodies source-compatible and
+    /// refuses to execute them under v2.
+    ///
+    /// # Errors
+    ///
+    /// A typed FSV environment failure or a broken invariant, including a
+    /// body without a v2 transition.
+    fn resume_v2(
+        &mut self,
+        _input: Resume,
+        _context: &mut LiveContext,
+        _cursor: &mut Cursor<'_>,
+    ) -> Result<Transition, BodyFailure> {
+        Err(BodyFailure::Fault(InternalFault::new(
+            "filament-eval",
+            "v2-body-transition-unavailable",
+        )))
+    }
 }
 
 /// Supplies fresh invocation state for each call of a registered callable.

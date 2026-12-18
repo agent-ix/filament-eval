@@ -3,6 +3,7 @@
 
 use alloc::vec::Vec;
 
+use filament_exact::accounting_v2::Cursor;
 use filament_exact::{Meter, NodeKey, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
@@ -151,8 +152,9 @@ pub trait CheckedClosure {
         environment: &Self::Environment,
     ) -> Result<Self::Task, InternalFault>;
 
-    /// Advance an interpreted frame by one finite transition under the
-    /// application's live-occurrence count and limit.
+    /// Advance an interpreted frame by one finite v1 transition under the
+    /// application's live-occurrence count and limit, with the v1 session
+    /// meter.
     ///
     /// `delivered` is the matching child's evaluation when the frame is
     /// resumed after a [`Transition::Call`], and `None` otherwise. The frame
@@ -173,4 +175,28 @@ pub trait CheckedClosure {
         environment: &Self::Environment,
         meter: &mut Meter,
     ) -> Result<Transition, InternalFault>;
+
+    /// Advance an interpreted frame under the selected v2 account.
+    ///
+    /// Unlike [`Self::advance`], this v2-only boundary receives the caller's
+    /// exclusive cursor and no v1 meter. Implementations that support v2
+    /// override this method; the default keeps existing v1-only closures
+    /// source-compatible and refuses to execute them under v2.
+    ///
+    /// # Errors
+    ///
+    /// A broken invariant, including a closure without a v2 transition.
+    fn advance_v2(
+        &self,
+        _task: &mut Self::Task,
+        _delivered: Option<Evaluation>,
+        _context: &mut LiveContext,
+        _environment: &Self::Environment,
+        _cursor: &mut Cursor<'_>,
+    ) -> Result<Transition, InternalFault> {
+        Err(InternalFault::new(
+            "filament-eval",
+            "v2-task-transition-unavailable",
+        ))
+    }
 }

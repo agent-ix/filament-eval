@@ -27,6 +27,13 @@ whatever mix of host bodies, interpreted frames, calls evaluated inside a
 transition and nested sessions holds its frames. A live-occurrence stop SHALL
 end the application wherever it arises.
 
+For `filament.value.accounting/v2`, the session SHALL also retain the one
+caller-owned execution account and canonical cursor selected at application
+entry. Every interpreted or host frame, nested protocol-slot evaluation and
+suspension/resume SHALL use that same account and cursor. Resuming a saved
+session retains its paid prefix; only an explicit fresh retry creates a new
+account. Route counters remain with their owning route.
+
 ## Rationale
 
 FR-011 counts the frames on the session's own stack. A closure whose

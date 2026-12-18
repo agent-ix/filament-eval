@@ -25,6 +25,39 @@ states only what the interpreter, as a provider, is verified to do on its own.
 
 ## Behavior
 
+### The successor accounting policy
+
+13. **Explicit policy selection.** A checked application SHALL use the
+    accounting identity selected by its caller. Selecting
+    `filament.value.accounting/v2` creates one caller-owned execution account
+    and canonical cursor at application entry after pre-entry validation. The
+    account and cursor are shared by interpreted and registered host calls,
+    nested protocol-slot evaluations, and suspension/resume. A resume retains
+    its paid prefix; an explicit fresh retry starts a fresh account. No path
+    infers v2 from limits or converts a v1 account or result.
+14. **Checked-expression spans.** Under v2, the interpreter SHALL admit the
+    body-root span first and then later spans at canonical checked-expression
+    entries. It SHALL retain the pre-optimization checked cursor so folded
+    and unfolded execution produce the same grants and adjacent-budget result.
+    A span counts at most 64 reached checked-node entries and ends at a branch
+    or short-circuit decision, a call or traversal boundary, a fault,
+    completion, or the 64-node cap. The next span starts at the first reached
+    node after that boundary. Only reached nodes are charged: an untaken
+    branch and a short-circuited operand add no events.
+15. **Dispatch and call entry.** Under v2, dispatch and call-entry grants
+    SHALL precede selection or binding. This applies to interpreted, host,
+    recursive and tail calls. The session checks live arguments and
+    occurrences in the selected policy's order; a denied call binds no frame.
+    Occurrences are released on return or failure. The same outcomes and paid
+    prefixes are required in std and no-std builds.
+16. **Traversal events.** Under v2, constructors, quantifiers, folds,
+    membership, lookup, navigation, population and reachability SHALL emit
+    canonical one-time events before their corresponding effects. Duplicate
+    values and duplicate helper hooks do not double-charge one input event;
+    cycles, empty domains and short-circuit behavior follow canonical reached
+    order. Warm and cold memo paths grant the same event stream. Result
+    retention is checked before publication.
+
 1. **Kinds.** The interpreter evaluates the checked node kinds `Literal`,
    `Local`, `Coerce`, `If`, `Arithmetic`, `IntegerDivision`, `Negate`,
    `Order`, `Equality`, `Connective`, `Not`, `Call`, `Record` and
@@ -79,6 +112,10 @@ states only what the interpreter, as a provider, is verified to do on its own.
 | FR-015-AC-10 | Each collection kind the interpreter handles (`collection`, `flatten`, `fold`, `size`, `contains`, `bytes_length`, `bytes_concat`, `drop_first`, `remove_one`, and `query` other than over `Visit::Only`) completes over hand-chosen collections with the hand-derived value and ordered charge list, and a result outside the declared type is refused at the node's location. | Test (TC-006) |
 | FR-015-AC-11 | An `imported_call` node evaluates its arguments left to right and makes one child request to its callee, whose evaluation it delivers; a `protocol_reference` node ends the frame with the family refusal `ProtocolReferenceUnsupported` and a `step_read` node with `StepReadNoProtocolPosition`, each at the node's location and with no further charge. | Test (TC-006) |
 | FR-015-AC-12 | An entry holding any node kind of the typed-Unsupported set in Behavior item 6 returns `CallFailure::Unsupported` for the interpreter backend naming that kind's form name and location, before any charge; with two such kinds in different callables it names the first in clause-node order, and an entry with none of them is not refused. | Test (TC-006) |
+| FR-015-AC-13 | Two protocol slots each fit alone but exhaust a shared v2 account together at the first denied location; suspension and resume preserve the paid prefix, while an explicit fresh retry begins at zero. | Test (TC-006) |
+| FR-015-AC-14 | Equivalent folded and unfolded checked terms yield the same span grants and adjacent-budget outcomes; a 64/65-node straight-line control denies at the canonical later entry, and skipped branches contribute no events. | Test (TC-006) |
+| FR-015-AC-15 | Deep recursion, empty and indirect calls, and mixed interpreted/host stacks grant dispatch and call entry before selection/binding, enforce live occurrences in canonical order, and release them on return and failure with matching std/no-std stops. | Test (TC-006) |
+| FR-015-AC-16 | Constructors, quantifiers, folds, membership, lookup, navigation, population and reachability grant each canonical reached traversal event once; duplicate values, cycles, empty domains, short-circuit and warm/cold memo controls preserve order, and retention denial publishes no value. | Test (TC-006) |
 
 ## Dependencies
 

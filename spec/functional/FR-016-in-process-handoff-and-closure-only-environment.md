@@ -44,6 +44,14 @@ and it admits a call's arguments and arity before any charge.
 5. **Manifest.** `filament-checked` is a normal dependency with default
    features off and no `construct` feature; `construct` and `test-support` are
    enabled by a dev-dependency only.
+6. **Selected accounting policy.** `Begin` SHALL receive an explicit policy
+   selection and, for `filament.value.accounting/v2`, bind one caller-owned
+   execution account and canonical cursor after successful pre-entry
+   validation. The resulting session retains that selection and account for
+   its life, including host-body suspension and resume. Unsupported policy
+   identities are refused before binding or charge. The v1 path keeps its
+   existing behavior; neither path converts accounts or outcomes across
+   identities.
 
 ## Acceptance Criteria
 
@@ -55,6 +63,7 @@ and it admits a call's arguments and arity before any charge.
 | FR-016-AC-4 | A function with a `Population<T>[3]` parameter runs with populations of 0 and 3 members, and with a population of 4 members or an unresolved population faults `child-request-not-admitted`. | Test (TC-006) |
 | FR-016-AC-5 | An evaluation over a counting environment performs exactly the environment reads the program's nodes require, in program order, and a program with no object node performs none. | Test (TC-006) |
 | FR-016-AC-6 | `cargo tree -p filament-eval -e normal,features -i filament-checked` lists no `construct` feature; `filament-checked` is a normal dependency with default features off. | Inspection |
+| FR-016-AC-7 | An explicit v1 selection retains the existing v1 behavior; an explicit v2 selection binds one account after admission; an unknown identity is refused before account binding or charge, and no outcome converts between identities. | Test (TC-006) |
 
 ## Dependencies
 

@@ -149,11 +149,7 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
     ) -> Option<CheckedOrigin> {
         let located = self.callables.resolve(callable)?;
         let state = self.state_of(located).ok()?;
-        CheckedOrigin::from_path(
-            OriginScope::Unit(located.unit),
-            state.body().location(),
-            origins,
-        )
+        CheckedOrigin::from_node(OriginScope::Unit(located.unit), state.body(), origins)
     }
 
     fn expression_root_site(
@@ -175,7 +171,7 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
                 }
             },
         };
-        CheckedOrigin::from_path(scope, root.location(), origins)
+        CheckedOrigin::from_node(scope, root, origins)
     }
 
     fn callable_identities(&self) -> impl Iterator<Item = &NodeKey> {

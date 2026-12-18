@@ -65,7 +65,9 @@ pub use filament_semantic_value::admission::ObservationAdmission;
 pub use integer::modulo;
 pub use interp::structured::project_step_identity;
 pub use live_context::LiveContext;
-pub use origins::{CheckedOrigin, CheckedOriginMaps, CheckedOrigins, OriginScope};
+pub use origins::{
+    CheckedExpressionOrigins, CheckedOrigin, CheckedOriginMaps, CheckedOrigins, OriginScope,
+};
 pub use prepare_limit::{PrepareLimitReached, PrepareSetting};
 pub use registry::{Admission, Registry};
 pub use result::{

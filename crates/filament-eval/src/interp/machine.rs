@@ -21,7 +21,7 @@ use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::loss::LocatedLoss;
 
 use crate::body::{ChildRequest, Transition};
-use crate::origins::{CheckedOrigins, OriginScope};
+use crate::origins::{self, CheckedOrigins, OriginScope};
 use crate::result::{Evaluation, FamilyOutcome};
 
 use super::clause::{ClauseState, ClauseTask};
@@ -106,15 +106,14 @@ impl Machine<'_, '_> {
         self.origins.at(self.origin_scope, node.location())
     }
 
-    /// The checked Exact location of an unambiguous expression occurrence.
+    /// The checked Exact location of the actual arena node and its selected
+    /// expression occurrence, even when other records share the path.
     pub(crate) fn checked_location(
         &self,
         node: CheckedNode<'_>,
     ) -> Result<Location, InternalFault> {
-        let [(key, origin)] = self.checked_occurrences(node) else {
-            return Err(fault("checked-occurrence-absent-or-ambiguous"));
-        };
-        Ok(Location::new(key.clone(), origin.clone()))
+        origins::checked_location(self.origins, self.origin_scope, node)
+            .ok_or_else(|| fault("checked-occurrence-absent-or-ambiguous"))
     }
     /// Schedule `node` at `phase`, to run after everything scheduled later.
     pub(crate) fn schedule(&mut self, node: NodeId, phase: u32) {

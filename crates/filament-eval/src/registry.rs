@@ -15,7 +15,7 @@ use crate::accounting;
 use crate::body::{BodyFactory, ContinuationFootprint};
 use crate::closure::CheckedClosure;
 use crate::result::CallFailure;
-use crate::session::{Entry, Session, SessionLimits};
+use crate::session::{frame_bytes, Entry, Session, SessionLimits};
 use crate::signature::Signature;
 
 /// The bindings a sealed registry holds, shared by every session that uses it.
@@ -103,22 +103,30 @@ impl<C: CheckedClosure> Registry<C> {
     fn preflight_continuations(&self) -> Result<(), CallFailure> {
         let bindings = self.bindings();
         for (callable, factory) in bindings {
-            if !factory
-                .continuation_footprint()
-                .is_some_and(ContinuationFootprint::is_valid)
-            {
-                return Err(CallFailure::ContinuationFootprint {
+            let slots = self
+                .closure
+                .signature(callable)
+                .ok_or_else(|| CallFailure::ContinuationFootprint {
                     callable: callable.clone(),
-                });
-            }
+                })?
+                .parameters()
+                .len();
+            preflight_host::<C>(factory.continuation_footprint(), slots).ok_or_else(|| {
+                CallFailure::ContinuationFootprint {
+                    callable: callable.clone(),
+                }
+            })?;
         }
         for callable in self.closure.callable_identities() {
             if !bindings.contains_key(callable) {
-                preflight_task::<C>(self.closure.continuation_footprint(callable)).ok_or_else(
-                    || CallFailure::ContinuationFootprint {
+                let slots = self
+                    .closure
+                    .signature(callable)
+                    .map_or(0, |signature| signature.parameters().len());
+                preflight_task::<C>(self.closure.continuation_footprint(callable), slots)
+                    .ok_or_else(|| CallFailure::ContinuationFootprint {
                         callable: callable.clone(),
-                    },
-                )?;
+                    })?;
             }
         }
         Ok(())
@@ -174,14 +182,16 @@ impl<C: CheckedClosure> Registry<C> {
         cursor: &'a mut Cursor<'account>,
     ) -> Result<Session<'a, 'account, C>, CallFailure> {
         accounting::check_cancellation(cursor)?;
+        let slots = arguments.len();
         let admission = self.admitted_call_entry(callable.clone(), arguments, environment, cursor);
         accounting::check_cancellation(cursor)?;
         let entry = admission?;
         self.preflight_continuations()?;
-        if !self.bindings().contains_key(&callable) {
-            preflight_task::<C>(self.closure.continuation_footprint(&callable))
-                .ok_or(CallFailure::ContinuationFootprint { callable })?;
-        }
+        let footprint = match self.bindings().get(&callable) {
+            Some(factory) => preflight_host::<C>(factory.continuation_footprint(), slots),
+            None => preflight_task::<C>(self.closure.continuation_footprint(&callable), slots),
+        };
+        footprint.ok_or(CallFailure::ContinuationFootprint { callable })?;
         Ok(self.session(entry, limits, environment, cursor))
     }
 
@@ -228,8 +238,11 @@ impl<C: CheckedClosure> Registry<C> {
         accounting::check_cancellation(cursor)?;
         admission?;
         self.preflight_continuations()?;
-        preflight_task::<C>(self.closure.expression_continuation_footprint(&expression))
-            .ok_or(CallFailure::ExpressionContinuationFootprint)?;
+        preflight_task::<C>(
+            self.closure.expression_continuation_footprint(&expression),
+            parameters.len(),
+        )
+        .ok_or(CallFailure::ExpressionContinuationFootprint)?;
         let entry = Entry::Expression {
             expression,
             parameters,
@@ -271,8 +284,25 @@ impl<C: CheckedClosure> Registry<C> {
 /// Compare a declared interpreted task's inline metadata to its actual layout.
 pub(crate) fn preflight_task<C: CheckedClosure>(
     footprint: Option<ContinuationFootprint>,
+    required_slots: usize,
 ) -> Option<ContinuationFootprint> {
     footprint.filter(|footprint| {
-        footprint.is_valid() && footprint.continuation_bytes == mem::size_of::<C::Task>()
+        footprint.is_valid()
+            && footprint.continuation_bytes == mem::size_of::<C::Task>()
+            && footprint.binding_slots >= required_slots
+            && frame_bytes::<C>(footprint, false).is_some()
+    })
+}
+
+/// Validate a host's declaration before factory invocation, including the
+/// additional boxed allocation alongside the actual scheduler stride.
+pub(crate) fn preflight_host<C: CheckedClosure>(
+    footprint: Option<ContinuationFootprint>,
+    required_slots: usize,
+) -> Option<ContinuationFootprint> {
+    footprint.filter(|footprint| {
+        footprint.is_valid()
+            && footprint.binding_slots >= required_slots
+            && frame_bytes::<C>(footprint, true).is_some()
     })
 }

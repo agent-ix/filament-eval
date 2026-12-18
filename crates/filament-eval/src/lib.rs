@@ -52,7 +52,8 @@ mod signature;
 mod unsupported;
 
 pub use body::{
-    Body, BodyFactory, BodyFailure, ChildRequest, ContinuationFootprint, Resume, Transition,
+    BackingBound, Body, BodyFactory, BodyFailure, BoundBasis, ChildRequest, ContinuationFootprint,
+    HeapBound, Resume, Transition,
 };
 pub use cause::{
     PreconditionFailure, ProtocolReferenceUnsupported, ReferenceUnresolved, StateModelUndefined,

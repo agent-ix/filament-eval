@@ -68,8 +68,9 @@ pub trait CheckedClosure {
     /// before choosing any execution plan.
     fn callable_identities(&self) -> impl Iterator<Item = &NodeKey>;
 
-    /// The declared maximum saved footprint for the shipped task created for
-    /// `callable`. A missing declaration refuses preflight.
+    /// The proved maximum saved footprint for the shipped task created for
+    /// `callable`, with capacity derived from the checked body and its
+    /// reference cursor. Missing or unproved declarations refuse preflight.
     fn continuation_footprint(&self, _callable: &NodeKey) -> Option<ContinuationFootprint> {
         None
     }

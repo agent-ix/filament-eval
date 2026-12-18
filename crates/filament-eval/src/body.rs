@@ -5,6 +5,7 @@
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
+use core::mem::size_of;
 
 use filament_exact::accounting_v2::{Cursor, EventDescriptor};
 use filament_exact::{Cancel, CancelCause, Location, NodeKey, Value};
@@ -110,16 +111,100 @@ pub enum Transition {
     Stopped(Box<AccountingStop>),
 }
 
-/// Auditable upper bound for the continuation retained across a scheduler
-/// suspension.
+/// The source from which the adapter derives a retained allocation bound.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BoundBasis {
+    /// A fixed allocation count in the adapter's representation.
+    FixedLayout,
+    /// A bound derived from the admitted checked body's structure.
+    CheckedBody,
+    /// A bound derived from the reference cursor over the checked body.
+    ReferenceCursor,
+    /// A storage bound derived from another caller-configured limit.
+    CallerLimit(&'static str),
+}
+
+/// One retained allocation's proven capacity and concrete element layout.
+/// Capacity includes unused entries and overlapping growth allocations.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BackingBound {
+    entries: usize,
+    entry_bytes: usize,
+    basis: BoundBasis,
+}
+
+impl BackingBound {
+    /// Describe an allocation using its actual element type and the capacity
+    /// proved for the named source. The adapter must demonstrate this bound
+    /// over all of its reachable continuations as part of qualification.
+    pub const fn array<T>(entries: usize, basis: BoundBasis) -> Self {
+        Self {
+            entries,
+            entry_bytes: size_of::<T>(),
+            basis,
+        }
+    }
+
+    /// Bytes required for the declared capacity, if representable.
+    pub const fn bytes(self) -> Option<usize> {
+        if let BoundBasis::CallerLimit(setting) = self.basis {
+            if setting.is_empty() {
+                return None;
+            }
+        }
+        self.entries.checked_mul(self.entry_bytes)
+    }
+}
+
+/// The derived heap bound H. Each category accounts for its own retained
+/// backing, including excess capacity and transient growth overlap. Payload
+/// and slots attributed to separately admitted storage are excluded here.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HeapBound {
+    /// All work-stack backing retained across suspension.
+    pub work_stack: BackingBound,
+    /// Value-stack backing beyond entries already covered by a paid span or
+    /// live occurrence, including spare capacity and growth overlap.
+    pub value_stack_extra: BackingBound,
+    /// All loss-stack backing not attributed to another admitted payload.
+    pub loss_stack: BackingBound,
+    /// Additional retained allocations, such as boxed state, read maps,
+    /// anchors, captured backing and spare slot capacity.
+    pub retained: Vec<BackingBound>,
+    /// Owned backing of a pending child evaluation, throughout delivery.
+    /// The scheduler accounts for the evaluation's boxed inline payload
+    /// separately at the actual target size.
+    pub pending_child_backing: Vec<BackingBound>,
+}
+
+impl HeapBound {
+    /// Sum the independently derived backing capacities and the pending
+    /// child's inline box. Overflow refuses the declaration at preflight.
+    pub fn bytes(&self) -> Option<usize> {
+        let stack_bytes = self
+            .work_stack
+            .bytes()?
+            .checked_add(self.value_stack_extra.bytes()?)?
+            .checked_add(self.loss_stack.bytes()?)?;
+        self.retained
+            .iter()
+            .chain(&self.pending_child_backing)
+            .try_fold(
+                stack_bytes.checked_add(size_of::<Evaluation>())?,
+                |total, bound| total.checked_add(bound.bytes()?),
+            )
+    }
+}
+
+/// Auditable upper bound for the continuation retained across a scheduler
+/// suspension. An adapter returns a declaration only when it has established
+/// the component bounds against its checked plan and representation.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContinuationFootprint {
     /// Physical inline bytes for the concrete task or host body.
     pub continuation_bytes: usize,
-    /// Fixed continuation metadata in owned backing, including captures and
-    /// boxed state. Variable payload storage must be attributed to already
-    /// admitted occurrences or span/bulk capacity.
-    pub heap_bytes: usize,
+    /// Proven allocation bounds giving the owned heap allowance H.
+    pub heap: HeapBound,
     /// Maximum checked work entries retained by the continuation.
     pub work_items: usize,
     /// Maximum operand/value entries retained by the continuation.
@@ -128,18 +213,30 @@ pub struct ContinuationFootprint {
     pub loss_records: usize,
     /// Maximum pending call arguments.
     pub pending_arity: usize,
-    /// Maximum declared binding slots.
+    /// Total declared binding slots, including empty slots and every distinct
+    /// retained binding array. Excess capacity and growth overlap belong to H.
     pub binding_slots: usize,
 }
 
 impl ContinuationFootprint {
-    /// Whether the fixed metadata fits its adapter portion of a live frame.
+    /// Check the component bounds and require representable layout arithmetic.
+    /// A verified heap allowance is derived from the named allocations; the
+    /// declaration cannot supply an independent, unconstrained byte total.
     #[must_use]
-    pub const fn is_valid(self) -> bool {
-        match self.continuation_bytes.checked_add(self.heap_bytes) {
-            Some(bytes) => bytes <= 128,
-            None => false,
-        }
+    pub fn is_valid(&self) -> bool {
+        self.work_items <= self.heap.work_stack.entries
+            && self.loss_records <= self.heap.loss_stack.entries
+            && self.value_entries.checked_mul(size_of::<Value>()).is_some()
+            && self.pending_arity.checked_mul(size_of::<Value>()).is_some()
+            && self
+                .binding_slots
+                .checked_mul(size_of::<Option<Value>>())
+                .is_some()
+            && self
+                .heap
+                .bytes()
+                .and_then(|heap| heap.checked_add(self.continuation_bytes))
+                .is_some()
     }
 }
 
@@ -188,7 +285,8 @@ pub trait BodyFactory: Send + Sync {
     fn begin(&self) -> Box<dyn Body>;
 
     /// The maximum saved footprint of every body this factory can produce.
-    /// `None` means the continuation is undeclared and blocks preflight.
+    /// The adapter returns `None` if its bounds are missing or unproved,
+    /// which refuses preflight before the factory is invoked.
     fn continuation_footprint(&self) -> Option<ContinuationFootprint> {
         None
     }

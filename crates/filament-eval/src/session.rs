@@ -14,10 +14,10 @@ use filament_semantic_value::catalog::InternalFault;
 use ix_trace_rs::implements;
 
 use crate::accounting::{self, AccountingStop};
-use crate::body::{Body, ChildRequest, Resume, Transition};
+use crate::body::{Body, ChildRequest, ContinuationFootprint, Resume, Transition};
 use crate::closure::{CheckedClosure, RequestRefusal};
 use crate::live_context::LiveContext;
-use crate::registry::{preflight_task, Bindings};
+use crate::registry::{preflight_host, preflight_task, Bindings};
 use crate::result::{CallFailure, Evaluation, FamilyOutcome};
 
 /// The default live-occurrence limit of a session: 1,048,576, the default of
@@ -79,6 +79,30 @@ struct Frame<C: CheckedClosure> {
     carried_occurrences: u64,
     /// Frames opened by this frame inside its transitions and still live.
     carried_frames: u64,
+}
+
+/// Representable per-frame structural reservation for the concrete closure.
+/// The inline scheduler stride includes an interpreted task or the host
+/// pointer and any union slack. A host's boxed body allocation is additional.
+/// The declared binding-slot reservation and owned heap bound are counted
+/// once. Pending ordinary value entries remain attributed to their paid spans
+/// or live occurrences rather than duplicated here.
+pub(crate) fn frame_bytes<C: CheckedClosure>(
+    footprint: &ContinuationFootprint,
+    host: bool,
+) -> Option<usize> {
+    let slots = footprint
+        .binding_slots
+        .checked_mul(mem::size_of::<Option<Value>>())?;
+    let boxed_body = if host {
+        footprint.continuation_bytes
+    } else {
+        0
+    };
+    mem::size_of::<Frame<C>>()
+        .checked_add(boxed_body)?
+        .checked_add(slots)?
+        .checked_add(footprint.heap.bytes()?)
 }
 
 /// The result of one [`Session::step`].
@@ -333,17 +357,18 @@ impl<'a, 'account, C: CheckedClosure> Session<'a, 'account, C> {
         };
         let event = accounting::checked_event(EventKind::FunctionCall, site.clone(), ordinal);
         let host = if let Some(factory) = self.bindings.get(&callable) {
-            let footprint = factory
-                .continuation_footprint()
-                .filter(|footprint| footprint.is_valid())
+            let footprint = preflight_host::<C>(factory.continuation_footprint(), arguments.len())
                 .ok_or_else(unbounded)?;
             Some((factory, footprint))
         } else {
-            preflight_task::<C>(self.closure.continuation_footprint(&callable))
-                .ok_or_else(unbounded)?;
+            preflight_task::<C>(
+                self.closure.continuation_footprint(&callable),
+                arguments.len(),
+            )
+            .ok_or_else(unbounded)?;
             None
         };
-        let next_pending = if let Some((factory, _)) = host {
+        let next_pending = if let Some((factory, _)) = &host {
             factory.first_pending(&site, next_ordinal)
         } else {
             let root = self

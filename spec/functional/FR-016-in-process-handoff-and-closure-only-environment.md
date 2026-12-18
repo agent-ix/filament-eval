@@ -72,6 +72,12 @@ and it admits a call's arguments and arity before any charge.
    value, loss, pending-argument and binding-slot bounds, including retained
    read-map and anchor counts where applicable. The verifier uses those
    bounds to derive the applicable backing reservation.
+   A retained read map SHALL expose its actual borrowed entries for
+   qualification. Every key SHALL resolve in the admitted occurrence source
+   of the checked body. The clause request and continuation share immutable
+   admitted map backing, including the location keys and their owned paths
+   and strings. The continuation counts its shared handle in its concrete
+   layout; it performs no allocation or key clone when retaining the map.
    An adapter's declaration alone SHALL NOT establish qualification. A
    registered host proof SHALL identify the concrete invocation body type
    and its verified bound. Only a matching, verified declaration may enter.

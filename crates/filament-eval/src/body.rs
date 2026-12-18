@@ -17,7 +17,6 @@ use filament_semantic_value::loss::LocatedLoss;
 use crate::accounting::AccountingStop;
 use crate::origins::{CheckedOrigin, CheckedOrigins};
 use crate::result::Evaluation;
-use crate::session::SessionLimits;
 use crate::LiveContext;
 
 /// A failure returned by a checked body while it is producing one transition.
@@ -118,14 +117,16 @@ pub enum Transition {
 /// The source from which the adapter derives a retained allocation bound.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BoundBasis {
-    /// A fixed allocation count in the adapter's representation.
+    /// A fixed allocation count derived from the concrete representation
+    /// and the checked plan's reference cursor.
     FixedLayout,
-    /// A bound derived from the admitted checked body's structure.
-    CheckedBody,
-    /// A bound derived from the reference cursor over the checked body.
-    ReferenceCursor,
-    /// A bound derived from the actual session's live-occurrence limit.
-    LiveOccurrences,
+    /// Storage attributed to existing paid span, visit and call events,
+    /// including attributed storage transferred from a completed child.
+    PaidGrants {
+        /// Maximum retained entries per attributed grant, including spare
+        /// capacity and reallocating overlap.
+        entries_per_grant: usize,
+    },
 }
 
 /// One retained allocation's proven capacity and concrete element layout.
@@ -141,6 +142,8 @@ impl BackingBound {
     /// Describe an allocation using its actual element type and the capacity
     /// proved for the named source. The adapter must demonstrate this bound
     /// over all of its reachable continuations as part of qualification.
+    /// For `PaidGrants`, `entries` must be zero; the per-grant coefficient
+    /// is the bound instead of an absolute allocation count.
     pub const fn array<T>(entries: usize, basis: BoundBasis) -> Self {
         Self {
             entries,
@@ -149,20 +152,37 @@ impl BackingBound {
         }
     }
 
-    /// Bytes required for the declared capacity, if representable.
-    pub const fn bytes(self) -> Option<usize> {
-        if self.entries != 0 && self.entry_bytes == 0 {
-            return None;
+    /// Absolute bytes, excluding grant-attributed backing.
+    pub const fn fixed_bytes(self) -> Option<usize> {
+        match self.basis {
+            BoundBasis::FixedLayout if self.entries == 0 || self.entry_bytes != 0 => {
+                self.entries.checked_mul(self.entry_bytes)
+            }
+            BoundBasis::PaidGrants { entries_per_grant }
+                if self.entries == 0 && entries_per_grant != 0 && self.entry_bytes != 0 =>
+            {
+                Some(0)
+            }
+            _ => None,
         }
-        self.entries.checked_mul(self.entry_bytes)
     }
 
-    fn matches_limits(self, limits: SessionLimits) -> bool {
+    /// Physical bytes per attributed paid grant. The W limit is not
+    /// multiplied into the fixed reservation.
+    pub fn bytes_per_grant(self) -> Option<usize> {
+        self.fixed_bytes()?;
         match self.basis {
-            BoundBasis::LiveOccurrences => {
-                u64::try_from(self.entries).is_ok_and(|entries| entries <= limits.live_occurrences)
+            BoundBasis::FixedLayout => Some(0),
+            BoundBasis::PaidGrants { entries_per_grant } => {
+                entries_per_grant.checked_mul(self.entry_bytes)
             }
-            _ => true,
+        }
+    }
+
+    const fn has_entries(self) -> bool {
+        match self.basis {
+            BoundBasis::FixedLayout => self.entries != 0,
+            BoundBasis::PaidGrants { entries_per_grant } => entries_per_grant != 0,
         }
     }
 }
@@ -179,8 +199,8 @@ pub struct HeapBound {
     pub value_stack_extra: BackingBound,
     /// All loss-stack backing not attributed to another admitted payload.
     pub loss_stack: BackingBound,
-    /// Additional retained allocations, such as boxed state, read maps,
-    /// anchors, captured backing and spare slot capacity.
+    /// Additional owned allocations, such as boxed state, anchors, captured
+    /// backing and spare slots. Shared admitted input backing is excluded.
     pub retained: Vec<BackingBound>,
     /// Owned backing of a pending child evaluation, throughout delivery.
     /// The scheduler accounts for the evaluation's boxed inline payload
@@ -189,29 +209,32 @@ pub struct HeapBound {
 }
 
 impl HeapBound {
-    /// Sum the independently derived backing capacities and the pending
-    /// child's inline box. Overflow refuses the declaration at preflight.
-    pub fn bytes(&self) -> Option<usize> {
+    /// Sum fixed backing and the pending child's inline box. Grant-dependent
+    /// backing contributes only to the separate per-grant coefficient.
+    pub fn fixed_bytes(&self) -> Option<usize> {
         let stack_bytes = self
             .work_stack
-            .bytes()?
-            .checked_add(self.value_stack_extra.bytes()?)?
-            .checked_add(self.loss_stack.bytes()?)?;
+            .fixed_bytes()?
+            .checked_add(self.value_stack_extra.fixed_bytes()?)?
+            .checked_add(self.loss_stack.fixed_bytes()?)?;
         self.retained
             .iter()
             .chain(&self.pending_child_backing)
             .try_fold(
                 stack_bytes.checked_add(size_of::<Evaluation>())?,
-                |total, bound| total.checked_add(bound.bytes()?),
+                |total, bound| total.checked_add(bound.fixed_bytes()?),
             )
     }
 
-    fn matches_limits(&self, limits: SessionLimits) -> bool {
+    /// Combine the physical byte coefficients without multiplying by W.
+    pub fn bytes_per_grant(&self) -> Option<usize> {
         [self.work_stack, self.value_stack_extra, self.loss_stack]
             .iter()
             .chain(&self.retained)
             .chain(&self.pending_child_backing)
-            .all(|bound| bound.matches_limits(limits))
+            .try_fold(0usize, |total, bound| {
+                total.checked_add(bound.bytes_per_grant()?)
+            })
     }
 }
 
@@ -226,10 +249,6 @@ pub struct ContinuationFootprint {
     pub heap: HeapBound,
     /// Maximum checked work entries retained by the continuation.
     pub work_items: usize,
-    /// Maximum operand/value entries retained by the continuation.
-    pub value_entries: usize,
-    /// Maximum located loss records retained by the continuation.
-    pub loss_records: usize,
     /// Maximum pending call arguments.
     pub pending_arity: usize,
     /// Total declared binding slots, including empty slots and every distinct
@@ -240,17 +259,14 @@ pub struct ContinuationFootprint {
 impl ContinuationFootprint {
     /// Check component bounds against the independently measured work entry
     /// layout, together with the concrete Value and LocatedLoss layouts.
-    pub(crate) fn layout_matches(&self, work_entry_bytes: usize, limits: SessionLimits) -> bool {
+    pub(crate) fn layout_matches(&self, work_entry_bytes: usize) -> bool {
         self.work_items <= self.heap.work_stack.entries
-            && (self.heap.work_stack.entries == 0
+            && (!self.heap.work_stack.has_entries()
                 || self.heap.work_stack.entry_bytes == work_entry_bytes)
-            && self.loss_records <= self.heap.loss_stack.entries
-            && self.heap.matches_limits(limits)
-            && (self.heap.loss_stack.entries == 0
+            && (!self.heap.loss_stack.has_entries()
                 || self.heap.loss_stack.entry_bytes == size_of::<LocatedLoss>())
-            && (self.heap.value_stack_extra.entries == 0
+            && (!self.heap.value_stack_extra.has_entries()
                 || self.heap.value_stack_extra.entry_bytes == size_of::<Value>())
-            && self.value_entries.checked_mul(size_of::<Value>()).is_some()
             && self.pending_arity.checked_mul(size_of::<Value>()).is_some()
             && self
                 .binding_slots
@@ -258,9 +274,10 @@ impl ContinuationFootprint {
                 .is_some()
             && self
                 .heap
-                .bytes()
+                .fixed_bytes()
                 .and_then(|heap| heap.checked_add(self.continuation_bytes))
                 .is_some()
+            && self.heap.bytes_per_grant().is_some()
     }
 }
 
@@ -299,10 +316,9 @@ impl QualifiedContinuation {
         &self,
         declared: &ContinuationFootprint,
         factory: Option<&dyn BodyFactory>,
-        limits: SessionLimits,
     ) -> bool {
         self.footprint == *declared
-            && declared.layout_matches(self.work_entry_bytes, limits)
+            && declared.layout_matches(self.work_entry_bytes)
             && match (self.host, factory) {
                 (Some((factory_type, _, inline)), Some(factory)) => {
                     factory.type_id() == factory_type && inline == declared.continuation_bytes

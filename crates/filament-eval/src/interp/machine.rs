@@ -14,12 +14,14 @@ use alloc::vec::Vec;
 use filament_checked::model::expression::CheckedExpression;
 use filament_checked::node::{CheckedNode, NodeId};
 use filament_checked::CheckedBody;
-use filament_exact::{Meter, Outcome, Value};
+use filament_exact::accounting_v2::Cursor;
+use filament_exact::{Location, NodeKey, Origin, Outcome, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::loss::LocatedLoss;
 
 use crate::body::{ChildRequest, Transition};
+use crate::origins::{CheckedOrigins, OriginScope};
 use crate::result::{Evaluation, FamilyOutcome};
 
 use super::clause::{ClauseState, ClauseTask};
@@ -81,18 +83,39 @@ pub(crate) enum Flow {
 }
 
 /// The borrowed view of one frame that a node step reads and writes.
-pub(crate) struct Machine<'m> {
+pub(crate) struct Machine<'m, 'account> {
     /// The body the frame's node ids index.
     pub(crate) body: &'m CheckedBody,
     /// The checked views of the package that declares this body.
     pub(crate) unit: UnitView<'m>,
     pub(crate) state: &'m mut State,
-    pub(crate) meter: &'m mut Meter,
+    /// The session's exclusive caller-owned accounting cursor.
+    pub(crate) cursor: &'m mut Cursor<'account>,
+    /// The admitted checked occurrence source for this task's expression paths.
+    pub(crate) origins: &'m dyn CheckedOrigins,
+    pub(crate) origin_scope: OriginScope,
     /// The clause context, present only in a clause entry.
     pub(crate) clause: Option<&'m mut ClauseState>,
 }
 
-impl<'m> Machine<'m> {
+impl Machine<'_, '_> {
+    /// The actual checked occurrences of a node's expression path. A path
+    /// with multiple records requires the owning operation to select its
+    /// checked role; evaluation never manufactures an origin.
+    pub(crate) fn checked_occurrences(&self, node: CheckedNode<'_>) -> &[(NodeKey, Origin)] {
+        self.origins.at(self.origin_scope, node.location())
+    }
+
+    /// The checked Exact location of an unambiguous expression occurrence.
+    pub(crate) fn checked_location(
+        &self,
+        node: CheckedNode<'_>,
+    ) -> Result<Location, InternalFault> {
+        let [(key, origin)] = self.checked_occurrences(node) else {
+            return Err(fault("checked-occurrence-absent-or-ambiguous"));
+        };
+        Ok(Location::new(key.clone(), origin.clone()))
+    }
     /// Schedule `node` at `phase`, to run after everything scheduled later.
     pub(crate) fn schedule(&mut self, node: NodeId, phase: u32) {
         self.state.work.push(Work { node, phase });
@@ -219,7 +242,7 @@ pub(crate) fn fault(invariant: &'static str) -> InternalFault {
 ///
 /// A broken invariant.
 pub(crate) fn run(
-    machine: &mut Machine<'_>,
+    machine: &mut Machine<'_, '_>,
     delivered: Option<Evaluation>,
 ) -> Result<Transition, InternalFault> {
     if let Some(evaluation) = delivered {

@@ -24,10 +24,6 @@ use filament_semantic_value::declaration::EnvironmentFailure;
 pub struct ReferenceCursorBounds {
     /// Maximum simultaneous reference-cursor work entries.
     pub work_items: usize,
-    /// Maximum simultaneous pending operand/value entries.
-    pub value_entries: usize,
-    /// Maximum retained loss records within the applicable limits.
-    pub loss_records: usize,
     /// Maximum pending argument vector arity, including nested calls.
     pub pending_arity: usize,
     /// Total reserved binding slots, including distinct retained slot arrays.
@@ -137,8 +133,11 @@ pub trait CheckedClosure {
     /// before choosing any execution plan.
     fn callable_identities(&self) -> impl Iterator<Item = &NodeKey>;
 
-    /// Derive the reference cursor's saved-state counts from this actual
-    /// checked callable. A missing interpreted bound refuses preflight.
+    /// Derive the reference cursor's fixed work depth, pending-call arity
+    /// and binding-slot counts in one pass over the checked body using the
+    /// node ceiling and operand order. Dynamic Map/Filter entries and child
+    /// losses use the paid-grant backing declaration instead of a census.
+    /// A missing interpreted bound refuses preflight.
     fn callable_reference_bounds(
         &self,
         _callable: &NodeKey,

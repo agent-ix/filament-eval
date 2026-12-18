@@ -7,14 +7,15 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
+use filament_exact::accounting_v2::Cursor;
 use filament_exact::{Meter, NodeKey, Value};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
-use filament_semantic_value::location::ExpressionLocation;
 
 use crate::body::Transition;
 use crate::closure::{CheckedClosure, RequestRefusal};
 use crate::live_context::LiveContext;
+use crate::origins::{CheckedOrigin, CheckedOrigins, OriginScope};
 use crate::result::{CallFailure, Evaluation};
 use crate::signature::Signature;
 
@@ -141,9 +142,54 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
         ))
     }
 
-    fn root_call_site(&self, callable: &NodeKey) -> Option<ExpressionLocation> {
-        let located = self.callables.callable(callable)?;
-        Some(self.state_of(located).ok()?.body().location().clone())
+    fn root_call_site(
+        &self,
+        callable: &NodeKey,
+        origins: &dyn CheckedOrigins,
+    ) -> Option<CheckedOrigin> {
+        let located = self.callables.resolve(callable)?;
+        let state = self.state_of(located).ok()?;
+        CheckedOrigin::from_path(
+            OriginScope::Unit(located.unit),
+            state.body().location(),
+            origins,
+        )
+    }
+
+    fn expression_root_site(
+        &self,
+        expression: &InterpInput,
+        origins: &dyn CheckedOrigins,
+    ) -> Option<CheckedOrigin> {
+        let (scope, root) = match expression {
+            InterpInput::Checked(checked) => (OriginScope::Expression, checked.body().root()),
+            InterpInput::Clause(request) => match request.form() {
+                clause::ClauseForm::Expression(checked) => {
+                    (OriginScope::Expression, checked.body().root())
+                }
+                clause::ClauseForm::Body(form) => {
+                    if form.root.index() >= form.body.len() || self.units.get(form.unit).is_none() {
+                        return None;
+                    }
+                    (OriginScope::Unit(form.unit), form.body.node(form.root))
+                }
+            },
+        };
+        CheckedOrigin::from_path(scope, root.location(), origins)
+    }
+
+    fn callable_identities(&self) -> impl Iterator<Item = &NodeKey> {
+        self.callables.by_identity.keys()
+    }
+
+    fn expression_read_map<'a>(
+        &'a self,
+        expression: &'a InterpInput,
+    ) -> Option<&'a clause::ReadMap> {
+        match expression {
+            InterpInput::Checked(_) => None,
+            InterpInput::Clause(request) => Some(request.read_map()),
+        }
     }
 
     fn admit_call(
@@ -229,12 +275,18 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
         callable: &NodeKey,
         arguments: Vec<Value>,
         _environment: &E,
+        origin: &CheckedOrigin,
     ) -> Result<Task, InternalFault> {
         let located = self
             .callables
             .resolve(callable)
             .ok_or_else(|| fault("callable-outside-closure"))?;
         let state = self.state_of(located)?;
+        if origin.scope != OriginScope::Unit(located.unit)
+            || &origin.root_path != state.body().location()
+        {
+            return Err(fault("callable-origin-mismatch"));
+        }
         Ok(Task {
             source: Source::Function {
                 unit: located.unit,
@@ -249,14 +301,25 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
         expression: &InterpInput,
         parameters: Vec<Value>,
         _environment: &E,
+        origin: &CheckedOrigin,
     ) -> Result<Task, InternalFault> {
         match expression {
-            InterpInput::Checked(checked) => Ok(Task {
-                source: Source::Expression(Arc::clone(checked)),
-                state: frame(checked.slots(), parameters, checked.body().root().id()),
-            }),
+            InterpInput::Checked(checked) => {
+                if origin.scope != OriginScope::Expression
+                    || &origin.root_path != checked.body().root().location()
+                {
+                    return Err(fault("expression-origin-mismatch"));
+                }
+                Ok(Task {
+                    source: Source::Expression(Arc::clone(checked)),
+                    state: frame(checked.slots(), parameters, checked.body().root().id()),
+                })
+            }
             InterpInput::Clause(request) => {
                 let task = clause::bind(&self.units, request)?;
+                if origin.scope != task.origin_scope() {
+                    return Err(fault("clause-origin-mismatch"));
+                }
                 let state = State {
                     work: alloc::vec![Work {
                         node: task.root(),
@@ -279,11 +342,12 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
         delivered: Option<Evaluation>,
         _context: &mut LiveContext,
         _environment: &E,
-        meter: &mut Meter,
+        cursor: &mut Cursor<'_>,
+        origins: &dyn CheckedOrigins,
     ) -> Result<Transition, InternalFault> {
         let Task { source, state } = task;
         let expression;
-        let (body, unit, clause) = match source {
+        let (body, unit, clause, origin_scope) = match source {
             Source::Function { unit, function } => {
                 let view = *self
                     .units
@@ -293,7 +357,7 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
                     .functions
                     .function_state(*function)
                     .ok_or_else(|| fault("function-outside-closure"))?;
-                (function.body().body(), view, None)
+                (function.body().body(), view, None, OriginScope::Unit(*unit))
             }
             Source::Expression(checked) => {
                 expression = Arc::clone(checked);
@@ -301,22 +365,29 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
                     .units
                     .first()
                     .ok_or_else(|| fault("closure-without-units"))?;
-                (expression.body(), view, None)
+                (expression.body(), view, None, OriginScope::Expression)
             }
             Source::Clause(task) => {
+                let origin_scope = task.origin_scope();
+                let unit = match origin_scope {
+                    OriginScope::Unit(unit) => unit,
+                    OriginScope::Expression => 0,
+                };
                 let view = *self
                     .units
-                    .first()
+                    .get(unit)
                     .ok_or_else(|| fault("closure-without-units"))?;
                 let (body, clause) = task.parts();
-                (body, view, Some(clause))
+                (body, view, Some(clause), origin_scope)
             }
         };
         let mut machine = Machine {
             body,
             unit,
             state,
-            meter,
+            cursor,
+            origins,
+            origin_scope,
             clause,
         };
         machine::run(&mut machine, delivered)

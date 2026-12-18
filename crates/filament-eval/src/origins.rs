@@ -27,6 +27,25 @@ pub struct CheckedOrigin {
 }
 
 impl CheckedOrigin {
+    /// Construct the root context from an unambiguous checker-minted
+    /// occurrence. If several records share the path, the plan owner must
+    /// select its checked occurrence explicitly.
+    #[must_use]
+    pub fn from_path(
+        scope: OriginScope,
+        path: &ExpressionLocation,
+        origins: &dyn CheckedOrigins,
+    ) -> Option<Self> {
+        let [(node, origin)] = origins.at(scope, path) else {
+            return None;
+        };
+        Some(Self {
+            root: Location::new(node.clone(), origin.clone()),
+            scope,
+            root_path: path.clone(),
+        })
+    }
+
     /// Confirm that the root is an actual occurrence in the supplied checked
     /// source, including when the root path contains several records.
     #[must_use]

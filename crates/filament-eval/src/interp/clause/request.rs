@@ -3,7 +3,6 @@
 
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
-use alloc::vec::Vec;
 
 use filament_checked::model::expression::CheckedExpression;
 use filament_checked::model::observation::Observation;
@@ -94,9 +93,10 @@ pub struct ClauseBody {
     pub root: NodeId,
     /// The slot count of the frame.
     pub slots: usize,
-    /// The frame's initial values, one entry per slot from the first. The
-    /// frame is extended with unbound slots to `slots`.
-    pub frame: Vec<Option<Value>>,
+    /// The admitted initial frame, one entry per slot from the first. The
+    /// request and its continuation share this immutable backing; only the
+    /// evaluator's mutable binding slots are reserved in its frame envelope.
+    pub frame: Arc<[Option<Value>]>,
 }
 
 /// What a clause request evaluates.

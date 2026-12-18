@@ -104,7 +104,7 @@ pub(crate) fn frame_bytes<C: CheckedClosure>(
     mem::size_of::<Frame<C>>()
         .checked_add(boxed_body)?
         .checked_add(slots)?
-        .checked_add(footprint.heap.bytes()?)
+        .checked_add(footprint.heap.fixed_bytes()?)
 }
 
 /// The result of one [`Session::step`].

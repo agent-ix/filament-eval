@@ -16,6 +16,7 @@ use filament_semantic_value::location::ExpressionLocation;
 use ix_trace_rs::implements;
 
 use crate::interp::machine::fault;
+use crate::origins::OriginScope;
 
 use super::contract::{ClauseEnvironment, Side};
 use super::request::{ClauseForm, ClauseRequest, ReadMap, Regime};
@@ -111,7 +112,7 @@ impl ClauseState {
 /// The body a clause frame evaluates.
 enum TaskBody {
     Expression(Arc<CheckedExpression>),
-    Body(Arc<CheckedBody>),
+    Body { body: Arc<CheckedBody>, unit: usize },
 }
 
 /// The saved frame of a clause entry: the body it evaluates, its root node and
@@ -120,7 +121,7 @@ pub(crate) struct ClauseTask {
     body: TaskBody,
     root: NodeId,
     slots: usize,
-    frame: Vec<Option<Value>>,
+    frame: Arc<[Option<Value>]>,
     state: Box<ClauseState>,
 }
 
@@ -132,10 +133,13 @@ impl ClauseTask {
                 TaskBody::Expression(Arc::clone(expression)),
                 expression.body().root().id(),
                 expression.slots(),
-                Vec::new(),
+                Arc::from([]),
             ),
             ClauseForm::Body(form) => (
-                TaskBody::Body(Arc::clone(&form.body)),
+                TaskBody::Body {
+                    body: Arc::clone(&form.body),
+                    unit: form.unit,
+                },
                 form.root,
                 form.slots,
                 form.frame.clone(),
@@ -154,7 +158,7 @@ impl ClauseTask {
     pub(crate) fn parts(&mut self) -> (&CheckedBody, &mut ClauseState) {
         let body = match &self.body {
             TaskBody::Expression(expression) => expression.body(),
-            TaskBody::Body(body) => body,
+            TaskBody::Body { body, .. } => body,
         };
         (body, &mut *self.state)
     }
@@ -164,10 +168,18 @@ impl ClauseTask {
         self.root
     }
 
+    /// The checked occurrence-map scope of this clause task's source.
+    pub(crate) fn origin_scope(&self) -> OriginScope {
+        match &self.body {
+            TaskBody::Expression(_) => OriginScope::Expression,
+            TaskBody::Body { unit, .. } => OriginScope::Unit(*unit),
+        }
+    }
+
     /// The frame's initial slots: the request's frame, then `parameters` in
     /// the first slots, with every other slot unbound.
     pub(crate) fn frame(&self, parameters: Vec<Value>) -> Vec<Option<Value>> {
-        let mut slots = self.frame.clone();
+        let mut slots = self.frame.to_vec();
         slots.resize(self.slots.max(parameters.len()).max(slots.len()), None);
         for (slot, value) in slots.iter_mut().zip(parameters) {
             *slot = Some(value);

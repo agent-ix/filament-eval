@@ -216,15 +216,8 @@ impl<C: CheckedClosure> Registry<C> {
             None => self.closure.continuation_footprint(callable),
         }
         .ok_or_else(unproved)?;
-        validate_qualification::<C>(
-            proof,
-            &declaration,
-            factory,
-            reference.as_ref(),
-            slots,
-            limits,
-        )
-        .ok_or_else(unproved)
+        validate_qualification::<C>(proof, &declaration, factory, reference.as_ref(), slots)
+            .ok_or_else(unproved)
     }
 
     /// Bind `factory` to `callable`, which must be admitted in this
@@ -379,7 +372,6 @@ impl<C: CheckedClosure> Registry<C> {
             None,
             Some(&reference),
             parameters.len(),
-            limits,
         )
         .ok_or(CallFailure::ExpressionContinuationFootprint)?;
         let entry = Entry::Expression {
@@ -433,16 +425,13 @@ fn validate_qualification<C: CheckedClosure>(
     factory: Option<&dyn BodyFactory>,
     reference: Option<&ReferenceCursorBounds>,
     required_slots: usize,
-    limits: SessionLimits,
 ) -> Option<VerifiedContinuation> {
     let host = factory.is_some();
-    (proof.matches(declared, factory, limits)
+    (proof.matches(declared, factory)
         && (host || declared.continuation_bytes == mem::size_of::<C::Task>())
         && (host
             || reference.is_some_and(|bounds| {
                 declared.work_items >= bounds.work_items
-                    && declared.value_entries >= bounds.value_entries
-                    && declared.loss_records >= bounds.loss_records
                     && declared.pending_arity >= bounds.pending_arity
                     && declared.binding_slots >= bounds.binding_slots
             }))

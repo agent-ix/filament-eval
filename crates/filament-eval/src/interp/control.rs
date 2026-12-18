@@ -2,8 +2,8 @@
 //! Control and scalar-structure nodes (S1): `Literal`, `Local`, `Coerce`,
 //! `If`, `Connective`, `Not` and `Call`.
 //!
-//! None of them charges the meter itself. A literal, a local read, a branch
-//! choice and a call hand-off are steps; the charges of a run are the kernel
+//! None of them requests an account grant itself. A literal, a local read, a
+//! branch choice and a call hand-off are steps; the grants of a run are kernel
 //! operations the other families make, the Boolean retention of a connective
 //! and the `function.call` the scheduler makes for each application.
 

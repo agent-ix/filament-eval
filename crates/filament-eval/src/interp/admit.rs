@@ -3,9 +3,8 @@
 //! the arguments of an application, and of the arguments a body requests.
 //!
 //! `Begin` admits through a supplied-value run of its own at the default
-//! limits over a handle no caller holds, so a cancellation the meter's handle
-//! carries is observed at the meter's charges and never here (FR-262-AC-10).
-//! The run charges its own admission budget, never the meter.
+//! limits. Its admission budget is independent of the evaluation account and
+//! does not consume account grants (FR-262-AC-10).
 
 use alloc::string::String;
 use alloc::vec::Vec;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The clause entry (FR-406): the second entry of the evaluator, which shares
-//! the `Value` entry's node dispatch, scheduler, task stack, meter and charge
+//! the `Value` entry's node dispatch, scheduler, task stack, account and grant
 //! points, and evaluates clause bodies in either regime.
 //!
 //! A [`ClauseRequest`] reaches the registry through

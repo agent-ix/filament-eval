@@ -164,7 +164,7 @@ fn small_list_has_exact_heads() {
 
 #[test]
 #[trace("FR-015-AC-5")]
-fn option_some_wraps_its_payload_and_charges_nothing() {
+fn option_some_wraps_its_payload_in_the_ordinary_span() {
     let mut body = Body::new();
     let payload = body.local(0, int_type(0, 9));
     body.add(
@@ -186,7 +186,7 @@ fn option_some_wraps_its_payload_and_charges_nothing() {
         panic!("expected an option");
     };
     assert!(matches!(option.payload(), Some(Value::Integer(value)) if *value == term::big(4)));
-    assert!(term::points(&meter).is_empty());
+    assert_eq!(meter.consumed(filament_exact::LimitKind::WorkUnits), 1);
 }
 
 /// The integer a present slot holds.

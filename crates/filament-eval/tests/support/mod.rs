@@ -17,20 +17,29 @@
 //! tests.
 #![allow(dead_code)] // Each integration test uses a different part of this module.
 
+pub mod fixture;
+
 use core::mem::size_of;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use filament_eval::accounting::{check_cancellation, checked_event, grant, settlement_event};
+use filament_checked::model::function::FormedUnits;
+use filament_checked::node::CheckedLiteral;
+use filament_checked::{construct, CheckedBody, CheckedGraph, NodeKind};
+use filament_eval::accounting::{
+    check_cancellation, checked_event, grant, route_event, settlement_event, Account,
+};
 use filament_eval::{
-    Body, BodyFactory, BodyFailure, CallFailure, CheckedClosure, CheckedOrigin, CheckedOrigins,
-    ChildRequest, ContinuationFootprint, Evaluation, FamilyOutcome, LiveContext, RequestRefusal,
-    Resume, Signature, Transition,
+    BackingBound, Body, BodyFactory, BodyFailure, BoundBasis, CallFailure, CheckedClosure,
+    CheckedOrigin, CheckedOriginMaps, CheckedOrigins, ChildRequest, ContinuationFootprint,
+    ContinuationVerifier, Evaluation, FamilyOutcome, HeapBound, LiveContext, OriginScope,
+    QualifiedContinuation, ReferenceCursorBounds, RequestRefusal, Resume, SessionLimits, Signature,
+    Transition,
 };
 use filament_exact::accounting_v2::{Cursor, EventDescriptor, EventKind, GrantRequest};
 use filament_exact::{
-    IeeeFlag, IeeeWidth, Integer, LimitKind, Location, Meter, NodeKey, Outcome, PathSegment,
-    Refusal, ScalarLimits, Undefined, Value, ValueType,
+    IeeeFlag, IeeeWidth, Integer, LimitKind, Location, NodeKey, Outcome, PathSegment, Refusal,
+    Undefined, Value, ValueType,
 };
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
@@ -163,13 +172,6 @@ pub fn root_site(callable: &NodeKey) -> ExpressionLocation {
     })
 }
 
-/// The call site of the request that applies `COUNT` to `argument`, so a
-/// denied call identifies how deep the run got.
-pub fn count_site(argument: u64) -> ExpressionLocation {
-    let step = usize::try_from(argument).unwrap_or(usize::MAX);
-    ExpressionLocation::at(ExpressionOwner::Expression, &[step])
-}
-
 /// The integer a completed evaluation holds.
 pub fn completed_int(evaluation: &Evaluation) -> Option<u64> {
     match &evaluation.outcome {
@@ -178,26 +180,43 @@ pub fn completed_int(evaluation: &Evaluation) -> Option<u64> {
     }
 }
 
-/// A meter with `work_units` fuel and every other limit generous.
-pub fn meter(work_units: u64) -> Meter {
-    let limit = u64::from(u32::MAX);
-    Meter::new(ScalarLimits {
-        integer_bits: limit,
-        decimal_digits: limit,
-        scale_expansion: limit,
-        text_input_bytes: limit,
-        text_scalars: limit,
-        normalized_scalars: limit,
-        unit_edges: limit,
-        value_occurrences: limit,
-        work_units,
-        result_units: limit,
-        projection_bytes: 0,
-    })
+/// An account starting at the given checked callable's root event.
+pub fn call_account(work_units: u64, callable: &NodeKey) -> Account {
+    let toy = Toy::default();
+    let first = toy.root_call_site(callable, origins()).map_or_else(
+        || route_event(EventKind::FunctionCall, 1, 0),
+        |origin| checked_event(EventKind::FunctionCall, origin.root, 0),
+    );
+    fixture::account(work_units, first)
 }
 
-pub fn spent(meter: &Meter) -> u64 {
-    meter.consumed(LimitKind::WorkUnits)
+pub fn call_location(callable: &NodeKey) -> Location {
+    Toy::default()
+        .root_call_site(callable, origins())
+        .expect("checked toy callable")
+        .root
+}
+
+pub fn expression_location(expression: &Expression) -> Location {
+    Toy::default()
+        .expression_root_site(expression, origins())
+        .expect("checked toy expression")
+        .root
+}
+
+pub fn expression_account(work_units: u64, expression: &Expression) -> Account {
+    let toy = Toy::default();
+    let origin = toy
+        .expression_root_site(expression, origins())
+        .expect("checked toy expression root");
+    fixture::account(work_units, checked_event(EventKind::Span, origin.root, 0))
+}
+
+pub fn spent(cursor: &Cursor<'_>) -> u64 {
+    cursor
+        .snapshot()
+        .consumed(LimitKind::WorkUnits)
+        .expect("work counter")
 }
 
 pub enum Expression {
@@ -206,7 +225,11 @@ pub enum Expression {
     /// Apply `callee` to `argument`, completing with its value.
     Apply { callee: NodeKey, argument: u64 },
     /// As `Apply`, but admitted with any parameters, which it binds unused.
-    ApplyWith { callee: NodeKey, argument: u64 },
+    ApplyWith {
+        callee: NodeKey,
+        argument: u64,
+        parameters: usize,
+    },
     /// Apply `outer` to the values of `left` and then `right`: the source call
     /// `outer(left(x), right(y))`, whose argument applications run left to
     /// right before `outer`'s own call.
@@ -233,7 +256,8 @@ pub enum Task {
         outer: NodeKey,
         left: (NodeKey, u64),
         right: (NodeKey, u64),
-        values: Vec<u64>,
+        values: [u64; 3],
+        returned: usize,
     },
     /// Admitted but never given an interpreted body.
     Bodiless,
@@ -246,7 +270,7 @@ pub enum Task {
     /// Begins a nested application with the current context's limits.
     NestedCall {
         callable: NodeKey,
-        arguments: Vec<Value>,
+        arguments: Box<[Value]>,
         open_occurrences: Option<u64>,
     },
     /// Calls a child which opens and closes an in-transition frame.
@@ -255,7 +279,7 @@ pub enum Task {
     NativePeakThenCall,
     /// Carries C and N across a child request, then closes both when resumed.
     NativeCarryCall {
-        carried: Vec<u64>,
+        carried: [Option<u64>; 2],
     },
     /// Records the transition context and completes.
     LiveObserve,
@@ -266,11 +290,79 @@ pub enum Task {
 /// The callables entered, in order, with their integer arguments.
 pub type Binds = Arc<Mutex<Vec<(NodeKey, Vec<u64>)>>>;
 
-#[derive(Default)]
 pub struct Toy {
     binds: Binds,
     live_contexts: Arc<Mutex<Vec<(u64, u64, u64)>>>,
     missing_root_site: bool,
+    graph: &'static CheckedGraph,
+    expression_bodies: &'static [CheckedBody; 4],
+}
+
+fn checked_root(location: ExpressionLocation) -> CheckedBody {
+    construct::checked_body(
+        construct::body_identity(),
+        vec![construct::node(
+            NodeKind::Literal(CheckedLiteral(int(0))),
+            ValueType::Integer,
+            location,
+        )],
+    )
+    .expect("fixture body root")
+}
+
+fn checked_toy() -> &'static (CheckedGraph, [CheckedBody; 4], fixture::Tables) {
+    static CHECKED: OnceLock<(CheckedGraph, [CheckedBody; 4], fixture::Tables)> = OnceLock::new();
+    CHECKED.get_or_init(|| {
+        let functions = construct::checked_functions(
+            Toy::admitted_keys()
+                .iter()
+                .map(|key| {
+                    let location = root_site(key);
+                    let arity = Toy::arity(key);
+                    construct::checked_function(
+                        key.clone(),
+                        format!("toy_{}", key.ordinal()),
+                        (0..arity)
+                            .map(|index| (format!("p{index}"), ValueType::Integer))
+                            .collect(),
+                        ValueType::Integer,
+                        checked_root(location),
+                        arity,
+                        FormedUnits::default(),
+                        true,
+                        true,
+                    )
+                })
+                .collect(),
+        );
+        let graph = fixture::graph(&functions, &Default::default(), &[], []);
+        let expression_bodies = std::array::from_fn(|_| checked_root(site()));
+        let expression_tables = fixture::Tables::new("toy_expression", &expression_bodies);
+        (graph, expression_bodies, expression_tables)
+    })
+}
+
+pub fn origins() -> &'static CheckedOriginMaps<'static> {
+    static UNITS: OnceLock<[&'static CheckedGraph; 1]> = OnceLock::new();
+    static ORIGINS: OnceLock<CheckedOriginMaps<'static>> = OnceLock::new();
+    let (graph, _, tables) = checked_toy();
+    ORIGINS.get_or_init(|| CheckedOriginMaps {
+        units: UNITS.get_or_init(|| [graph]),
+        expression: Some(tables.expression()),
+    })
+}
+
+impl Default for Toy {
+    fn default() -> Self {
+        let (graph, expression_bodies, _) = checked_toy();
+        Self {
+            binds: Binds::default(),
+            live_contexts: Arc::default(),
+            missing_root_site: false,
+            graph,
+            expression_bodies,
+        }
+    }
 }
 
 impl Toy {
@@ -350,6 +442,211 @@ impl Toy {
             1
         }
     }
+
+    fn pending_arity(callable: &NodeKey) -> usize {
+        if *callable == nested_over_child() {
+            4
+        } else if *callable == nested_fit_child() || *callable == native_nested_over() {
+            3
+        } else if *callable == native_nested_fit() || *callable == native_peak_then_call() {
+            2
+        } else if [
+            count(),
+            recursive_undefined(),
+            repeat(),
+            native_carry_call(),
+        ]
+        .contains(callable)
+        {
+            1
+        } else {
+            0
+        }
+    }
+
+    fn retained_arguments(callable: &NodeKey) -> usize {
+        if [
+            nested_fit_child(),
+            nested_over_child(),
+            native_nested_fit(),
+            native_nested_over(),
+        ]
+        .contains(callable)
+        {
+            Self::pending_arity(callable)
+        } else {
+            0
+        }
+    }
+}
+
+fn reference(binding_slots: usize, pending_arity: usize) -> ReferenceCursorBounds {
+    ReferenceCursorBounds {
+        work_items: 0,
+        pending_arity,
+        binding_slots,
+        read_map_entries: 0,
+        anchor_entries: 0,
+    }
+}
+
+/// The fixture state keeps the expression-role text and any separately saved
+/// argument slice. Its task arrays and other scalar state are inline.
+pub fn footprint<T>(
+    binding_slots: usize,
+    pending_arity: usize,
+    saved_values: usize,
+    site: bool,
+) -> ContinuationFootprint {
+    let fixed = BoundBasis::FixedLayout;
+    let mut retained = Vec::new();
+    if site {
+        retained.push(BackingBound::array::<u8>("expression".len(), fixed));
+    }
+    if saved_values != 0 {
+        retained.push(BackingBound::array::<Value>(saved_values, fixed));
+    }
+    ContinuationFootprint {
+        continuation_bytes: size_of::<T>(),
+        heap: HeapBound {
+            work_stack: BackingBound::array::<()>(0, fixed),
+            value_stack_extra: BackingBound::array::<Value>(0, fixed),
+            loss_stack: BackingBound::array::<LocatedLoss>(0, fixed),
+            retained,
+            pending_child_backing: vec![BackingBound::array::<LocatedLoss>(
+                0,
+                BoundBasis::PaidGrants {
+                    entries_per_grant: 1,
+                },
+            )],
+        },
+        work_items: 0,
+        pending_arity,
+        binding_slots,
+    }
+}
+
+fn toy_footprint(reference: ReferenceCursorBounds, saved_values: usize) -> ContinuationFootprint {
+    footprint::<<Toy as CheckedClosure>::Task>(
+        reference.binding_slots,
+        reference.pending_arity,
+        saved_values,
+        true,
+    )
+}
+
+type HostVerifier = fn(&dyn BodyFactory, &NodeKey, SessionLimits) -> Option<QualifiedContinuation>;
+
+/// The fixture's qualification authority identifies each actual adapter and
+/// checks it against the checked signature and its concrete retained state.
+#[derive(Default)]
+pub struct ToyVerifier {
+    additional_host: Option<HostVerifier>,
+}
+
+impl ToyVerifier {
+    pub fn with_host(verifier: HostVerifier) -> Self {
+        Self {
+            additional_host: Some(verifier),
+        }
+    }
+}
+
+impl ContinuationVerifier<Toy> for ToyVerifier {
+    fn callable(
+        &self,
+        closure: &Toy,
+        callable: &NodeKey,
+        factory: Option<&dyn BodyFactory>,
+        provided: Option<&ReferenceCursorBounds>,
+        read_map: Option<&filament_eval::interp::clause::ReadMap>,
+        limits: SessionLimits,
+    ) -> Option<QualifiedContinuation> {
+        if read_map.is_some() {
+            return None;
+        }
+        let reference = closure.callable_reference_bounds(callable, limits)?;
+        if provided != Some(&reference) {
+            return None;
+        }
+        if let Some(factory) = factory {
+            let value = factory as &dyn std::any::Any;
+            if reference.binding_slots == 1 {
+                if value.is::<Relay>() {
+                    return Some(QualifiedContinuation::host::<Relay, RelayBody, ()>(
+                        footprint::<RelayBody>(1, 1, 0, true),
+                        limits,
+                    ));
+                }
+                if value.is::<ChargingRelay>() {
+                    return Some(
+                        QualifiedContinuation::host::<ChargingRelay, ChargingBody, ()>(
+                            footprint::<ChargingBody>(1, 1, 0, true),
+                            limits,
+                        ),
+                    );
+                }
+                if let Some(factory) = value.downcast_ref::<BadRequest>() {
+                    let saved = factory.arguments.len();
+                    return Some(
+                        QualifiedContinuation::host::<BadRequest, BadRequestBody, ()>(
+                            footprint::<BadRequestBody>(1, saved, saved, true),
+                            limits,
+                        ),
+                    );
+                }
+                if value.is::<Yielding>() {
+                    return Some(QualifiedContinuation::host::<Yielding, YieldingBody, ()>(
+                        footprint::<YieldingBody>(1, 1, 1, true),
+                        limits,
+                    ));
+                }
+                if value.is::<Echo>() {
+                    return Some(QualifiedContinuation::host::<Echo, EchoBody, ()>(
+                        footprint::<EchoBody>(1, 0, 0, false),
+                        limits,
+                    ));
+                }
+                if let Some(factory) = value.downcast_ref::<Sequence>() {
+                    return Some(QualifiedContinuation::host::<Sequence, SequenceBody, ()>(
+                        footprint::<SequenceBody>(1, usize::from(factory.times != 0), 0, true),
+                        limits,
+                    ));
+                }
+            }
+            return self
+                .additional_host
+                .and_then(|verify| verify(factory, callable, limits));
+        }
+        let footprint = toy_footprint(reference, Toy::retained_arguments(callable));
+        Some(QualifiedContinuation::interpreted::<
+            <Toy as CheckedClosure>::Task,
+            (),
+        >(footprint, limits))
+    }
+
+    fn expression(
+        &self,
+        closure: &Toy,
+        expression: &Expression,
+        provided: &ReferenceCursorBounds,
+        read_map: Option<&filament_eval::interp::clause::ReadMap>,
+        limits: SessionLimits,
+    ) -> Option<QualifiedContinuation> {
+        if read_map.is_some()
+            || closure.expression_reference_bounds(expression, limits)? != *provided
+        {
+            return None;
+        }
+        Some(QualifiedContinuation::interpreted::<
+            <Toy as CheckedClosure>::Task,
+            (),
+        >(toy_footprint(*provided, 0), limits))
+    }
+}
+
+pub fn registry(toy: Toy) -> filament_eval::Registry<Toy> {
+    filament_eval::Registry::qualified(toy, ToyVerifier::default())
 }
 
 fn integers(values: &[Value]) -> Vec<u64> {
@@ -365,7 +662,7 @@ fn integers(values: &[Value]) -> Vec<u64> {
 impl CheckedClosure for Toy {
     type Expression = Expression;
     type Environment = ();
-    type Task = (Task, Vec<Value>, CheckedOrigin);
+    type Task = (Task, Box<[Value]>, Location);
 
     fn signature(&self, callable: &NodeKey) -> Option<Signature> {
         Self::admitted(callable).then(|| signature_of_arity(Self::arity(callable)))
@@ -378,20 +675,83 @@ impl CheckedClosure for Toy {
             .filter(move |key| !bodiless.contains(key))
     }
 
-    fn root_call_site(&self, callable: &NodeKey) -> Option<ExpressionLocation> {
-        (Self::admitted(callable) && !self.missing_root_site).then(|| root_site(callable))
+    fn root_call_site(
+        &self,
+        callable: &NodeKey,
+        origins: &dyn CheckedOrigins,
+    ) -> Option<CheckedOrigin> {
+        if self.missing_root_site {
+            return None;
+        }
+        let function = self
+            .graph
+            .functions()
+            .functions()
+            .iter()
+            .find(|f| f.identity() == callable)?;
+        CheckedOrigin::from_node(OriginScope::Unit(0), function.body().root(), origins)
     }
 
-    fn continuation_footprint(&self, _callable: &NodeKey) -> Option<ContinuationFootprint> {
-        Some(ContinuationFootprint {
-            continuation_bytes: size_of::<Self::Task>(),
-            heap_bytes: 4_096,
-            work_items: 32,
-            value_entries: 32,
-            loss_records: 8,
-            pending_arity: 2,
-            binding_slots: 2,
-        })
+    fn expression_root_site(
+        &self,
+        expression: &Expression,
+        origins: &dyn CheckedOrigins,
+    ) -> Option<CheckedOrigin> {
+        let index = match expression {
+            Expression::Literal(_) => 0,
+            Expression::Apply { .. } => 1,
+            Expression::ApplyWith { .. } => 2,
+            Expression::Nested { .. } => 3,
+        };
+        CheckedOrigin::from_node(
+            OriginScope::Expression,
+            self.expression_bodies[index].root(),
+            origins,
+        )
+    }
+
+    fn callable_reference_bounds(
+        &self,
+        callable: &NodeKey,
+        _: SessionLimits,
+    ) -> Option<ReferenceCursorBounds> {
+        let function = self
+            .graph
+            .functions()
+            .functions()
+            .iter()
+            .find(|f| f.identity() == callable)?;
+        Some(reference(
+            function.parameters().len(),
+            Self::pending_arity(callable),
+        ))
+    }
+
+    fn expression_reference_bounds(
+        &self,
+        expression: &Expression,
+        _: SessionLimits,
+    ) -> Option<ReferenceCursorBounds> {
+        let bounds = match expression {
+            Expression::Literal(_) => reference(0, 0),
+            Expression::Apply { .. } => reference(0, 1),
+            Expression::ApplyWith { parameters, .. } => reference(*parameters, 1),
+            Expression::Nested { .. } => reference(0, 2),
+        };
+        Some(bounds)
+    }
+
+    fn continuation_footprint(&self, callable: &NodeKey) -> Option<ContinuationFootprint> {
+        let bounds = self.callable_reference_bounds(callable, SessionLimits::default())?;
+        Some(toy_footprint(bounds, Self::retained_arguments(callable)))
+    }
+
+    fn expression_continuation_footprint(
+        &self,
+        expression: &Expression,
+    ) -> Option<ContinuationFootprint> {
+        let bounds = self.expression_reference_bounds(expression, SessionLimits::default())?;
+        Some(toy_footprint(bounds, 0))
     }
 
     fn admit_call(
@@ -450,11 +810,15 @@ impl CheckedClosure for Toy {
         _environment: &(),
         _cursor: &mut Cursor<'_>,
     ) -> Result<(), CallFailure> {
-        if parameters.is_empty() || matches!(expression, Expression::ApplyWith { .. }) {
+        let declared = match expression {
+            Expression::ApplyWith { parameters, .. } => *parameters,
+            _ => 0,
+        };
+        if parameters.len() == declared {
             Ok(())
         } else {
             Err(InputRefusal::Arity {
-                declared: 0,
+                declared,
                 supplied: parameters.len(),
             }
             .into())
@@ -493,25 +857,25 @@ impl CheckedClosure for Toy {
         } else if *callable == nested_fit_child() {
             Task::NestedCall {
                 callable: live_done_three(),
-                arguments: vec![int(0), int(0), int(0)],
+                arguments: vec![int(0), int(0), int(0)].into_boxed_slice(),
                 open_occurrences: None,
             }
         } else if *callable == nested_over_child() {
             Task::NestedCall {
                 callable: live_done_four(),
-                arguments: vec![int(0), int(0), int(0), int(0)],
+                arguments: vec![int(0), int(0), int(0), int(0)].into_boxed_slice(),
                 open_occurrences: None,
             }
         } else if *callable == native_nested_fit() {
             Task::NestedCall {
                 callable: live_done_two(),
-                arguments: vec![int(0), int(0)],
+                arguments: vec![int(0), int(0)].into_boxed_slice(),
                 open_occurrences: Some(4),
             }
         } else if *callable == native_nested_over() {
             Task::NestedCall {
                 callable: live_done_three(),
-                arguments: vec![int(0), int(0), int(0)],
+                arguments: vec![int(0), int(0), int(0)].into_boxed_slice(),
                 open_occurrences: Some(4),
             }
         } else if *callable == native_chain() {
@@ -521,9 +885,7 @@ impl CheckedClosure for Toy {
         } else if *callable == live_observe() {
             Task::LiveObserve
         } else if *callable == native_carry_call() {
-            Task::NativeCarryCall {
-                carried: Vec::new(),
-            }
+            Task::NativeCarryCall { carried: [None; 2] }
         } else if *callable == live_done_two()
             || *callable == live_done_three()
             || *callable == live_done_four()
@@ -532,7 +894,7 @@ impl CheckedClosure for Toy {
         } else {
             Task::Bodiless
         };
-        Ok((task, arguments, origin.clone()))
+        Ok((task, arguments.into_boxed_slice(), origin.root.clone()))
     }
 
     fn bind_expression(
@@ -544,20 +906,22 @@ impl CheckedClosure for Toy {
     ) -> Result<Self::Task, InternalFault> {
         let task = match expression {
             Expression::Literal(n) => Task::Literal(*n),
-            Expression::Apply { callee, argument } | Expression::ApplyWith { callee, argument } => {
-                Task::Apply {
-                    callee: callee.clone(),
-                    argument: *argument,
-                }
-            }
+            Expression::Apply { callee, argument }
+            | Expression::ApplyWith {
+                callee, argument, ..
+            } => Task::Apply {
+                callee: callee.clone(),
+                argument: *argument,
+            },
             Expression::Nested { outer, left, right } => Task::Nested {
                 outer: outer.clone(),
                 left: left.clone(),
                 right: right.clone(),
-                values: Vec::new(),
+                values: [0; 3],
+                returned: 0,
             },
         };
-        Ok((task, parameters, origin.clone()))
+        Ok((task, parameters.into_boxed_slice(), origin.root.clone()))
     }
 
     fn advance(
@@ -569,7 +933,7 @@ impl CheckedClosure for Toy {
         cursor: &mut Cursor<'_>,
         origins: &dyn CheckedOrigins,
     ) -> Result<Transition, BodyFailure> {
-        let (state, arguments, origin) = task;
+        let (state, arguments, root) = task;
         if matches!(
             state,
             Task::LiveOpen | Task::LiveObserve | Task::NativeCarryCall { .. }
@@ -598,7 +962,7 @@ impl CheckedClosure for Toy {
                 None => Ok(Transition::Call(ChildRequest {
                     callee: count(),
                     arguments: vec![int(argument - 1)],
-                    site: origin.root.clone(),
+                    site: root.clone(),
                 })),
             },
             Task::RecursiveUndefined => match delivered {
@@ -607,7 +971,7 @@ impl CheckedClosure for Toy {
                     outcome: FamilyOutcome::Evaluated(Outcome::Undefined(
                         Undefined::DivisionByZero,
                     )),
-                    location: Some(site()),
+                    location: Some(root_site(&recursive_undefined())),
                     losses: Vec::new(),
                     frame_depth: 0,
                     peak_live_occurrences: 0,
@@ -615,7 +979,7 @@ impl CheckedClosure for Toy {
                 None => Ok(Transition::Call(ChildRequest {
                     callee: recursive_undefined(),
                     arguments: vec![int(argument - 1)],
-                    site: origin.root.clone(),
+                    site: root.clone(),
                 })),
             },
             Task::Repeat(returned) => {
@@ -631,11 +995,11 @@ impl CheckedClosure for Toy {
                 Ok(Transition::Call(ChildRequest {
                     callee: count(),
                     arguments: vec![int(0)],
-                    site: origin.root.clone(),
+                    site: root.clone(),
                 }))
             }
             Task::LiveOpen => {
-                if let Err(stop) = grant_frame_call(cursor, &origin.root, false) {
+                if let Err(stop) = grant_frame_call(cursor, root, false) {
                     return Ok(Transition::Stopped(Box::new(stop)));
                 }
                 match context.open(&Integer::from(4_u64)) {
@@ -643,13 +1007,7 @@ impl CheckedClosure for Toy {
                         context.close(occurrences);
                         Ok(Transition::Done(Evaluation::completed(int(context.live()))))
                     }
-                    Err(incomplete) => Ok(Transition::Done(Evaluation {
-                        outcome: FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)),
-                        location: Some(site()),
-                        losses: Vec::new(),
-                        frame_depth: 0,
-                        peak_live_occurrences: 0,
-                    })),
+                    Err(incomplete) => Ok(live_stop(cursor, root, incomplete)),
                 }
             }
             Task::NestedCall {
@@ -659,32 +1017,22 @@ impl CheckedClosure for Toy {
             } => {
                 let opened = match open_occurrences {
                     Some(occurrences) => {
-                        if let Err(stop) = grant_frame_call(cursor, &origin.root, true) {
+                        if let Err(stop) = grant_frame_call(cursor, root, true) {
                             return Ok(Transition::Stopped(Box::new(stop)));
                         }
                         match context.open(&Integer::from(*occurrences)) {
                             Ok(opened) => Some(opened),
-                            Err(incomplete) => {
-                                return Ok(Transition::Done(Evaluation {
-                                    outcome: FamilyOutcome::Evaluated(Outcome::Incomplete(
-                                        incomplete,
-                                    )),
-                                    location: Some(site()),
-                                    losses: Vec::new(),
-                                    frame_depth: 0,
-                                    peak_live_occurrences: 0,
-                                }));
-                            }
+                            Err(incomplete) => return Ok(live_stop(cursor, root, incomplete)),
                         }
                     }
                     None => None,
                 };
                 let limits = context.nested();
-                let mut registry = filament_eval::Registry::new(Toy::default());
+                let mut registry = registry(Toy::default());
                 let nested = match registry
                     .begin_call(
                         callable.clone(),
-                        nested_arguments.clone(),
+                        nested_arguments.to_vec(),
                         limits,
                         &(),
                         origins,
@@ -703,25 +1051,18 @@ impl CheckedClosure for Toy {
                 Ok(Transition::Done(nested))
             }
             Task::NativeChain => {
-                if let Err(stop) = grant_frame_call(cursor, &origin.root, true) {
+                if let Err(stop) = grant_frame_call(cursor, root, true) {
                     return Ok(Transition::Stopped(Box::new(stop)));
                 }
                 let c = context.open(&Integer::from(3_u64)).expect("C fits");
-                if let Err(stop) = grant_frame_call(cursor, &origin.root, false) {
+                if let Err(stop) = grant_frame_call(cursor, root, false) {
                     return Ok(Transition::Stopped(Box::new(stop)));
                 }
                 let n = match context.open(&Integer::from(4_u64)) {
                     Ok(n) => n,
                     Err(incomplete) => {
                         context.close(c);
-                        return Ok(Transition::Done(Evaluation {
-                            outcome: FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)),
-                            location: Some(site()),
-                            losses: Vec::new(),
-                            // C is still open where N is refused (FR-013 item 8).
-                            frame_depth: 1,
-                            peak_live_occurrences: 0,
-                        }));
+                        return Ok(live_stop(cursor, root, incomplete));
                     }
                 };
                 context.close(n);
@@ -729,11 +1070,11 @@ impl CheckedClosure for Toy {
                 Ok(Transition::Done(Evaluation::completed(int(6))))
             }
             Task::NativePeakThenCall => {
-                if let Err(stop) = grant_frame_call(cursor, &origin.root, true) {
+                if let Err(stop) = grant_frame_call(cursor, root, true) {
                     return Ok(Transition::Stopped(Box::new(stop)));
                 }
                 let c = context.open(&Integer::from(4_u64)).expect("C fits");
-                if let Err(stop) = grant_frame_call(cursor, &origin.root, true) {
+                if let Err(stop) = grant_frame_call(cursor, root, true) {
                     return Ok(Transition::Stopped(Box::new(stop)));
                 }
                 let n = context.open(&Integer::from(4_u64)).expect("N fits");
@@ -743,28 +1084,28 @@ impl CheckedClosure for Toy {
                 Ok(Transition::Call(ChildRequest {
                     callee: live_done_two(),
                     arguments: vec![int(0), int(0)],
-                    site: origin.root.clone(),
+                    site: root.clone(),
                 }))
             }
             Task::NativeCarryCall { carried } => {
                 if let Some(child) = delivered {
-                    for occurrences in carried.drain(..) {
+                    for occurrences in carried.iter_mut().filter_map(Option::take) {
                         context.close(occurrences);
                     }
                     Ok(Transition::Done(child))
                 } else {
-                    if let Err(stop) = grant_frame_call(cursor, &origin.root, true) {
+                    if let Err(stop) = grant_frame_call(cursor, root, true) {
                         return Ok(Transition::Stopped(Box::new(stop)));
                     }
-                    carried.push(context.open(&Integer::from(4_u64)).expect("C fits"));
-                    if let Err(stop) = grant_frame_call(cursor, &origin.root, true) {
+                    carried[0] = Some(context.open(&Integer::from(4_u64)).expect("C fits"));
+                    if let Err(stop) = grant_frame_call(cursor, root, true) {
                         return Ok(Transition::Stopped(Box::new(stop)));
                     }
-                    carried.push(context.open(&Integer::from(4_u64)).expect("N fits"));
+                    carried[1] = Some(context.open(&Integer::from(4_u64)).expect("N fits"));
                     Ok(Transition::Call(ChildRequest {
                         callee: live_observe(),
                         arguments: vec![int(0)],
-                        site: origin.root.clone(),
+                        site: root.clone(),
                     }))
                 }
             }
@@ -779,7 +1120,7 @@ impl CheckedClosure for Toy {
             })),
             Task::Boom => Ok(Transition::Done(Evaluation {
                 outcome: FamilyOutcome::Evaluated(Outcome::Undefined(Undefined::DivisionByZero)),
-                location: Some(site()),
+                location: Some(root_site(&boom())),
                 losses: Vec::new(),
                 frame_depth: 0,
                 peak_live_occurrences: 0,
@@ -796,7 +1137,7 @@ impl CheckedClosure for Toy {
                         source: IeeeWidth::Binary64,
                     },
                 )),
-                location: Some(site()),
+                location: Some(root_site(&refuse())),
                 losses: Vec::new(),
                 frame_depth: 0,
                 peak_live_occurrences: 0,
@@ -813,14 +1154,18 @@ impl CheckedClosure for Toy {
                 left,
                 right,
                 values,
+                returned,
             } => {
                 if let Some(child) = delivered {
                     match completed_int(&child) {
-                        Some(value) => values.push(value),
+                        Some(value) => {
+                            values[*returned] = value;
+                            *returned += 1;
+                        }
                         None => return Ok(Transition::Done(child)),
                     }
                 }
-                let (callee, arguments) = match values.as_slice() {
+                let (callee, arguments) = match &values[..*returned] {
                     [] => (left.0.clone(), vec![int(left.1)]),
                     [_] => (right.0.clone(), vec![int(right.1)]),
                     [l, r] => (outer.clone(), vec![int(*l), int(*r)]),
@@ -831,7 +1176,7 @@ impl CheckedClosure for Toy {
                 Ok(Transition::Call(ChildRequest {
                     callee,
                     arguments,
-                    site: origin.root.clone(),
+                    site: root.clone(),
                 }))
             }
             Task::Literal(n) => Ok(Transition::Done(Evaluation::completed(int(*n)))),
@@ -839,7 +1184,7 @@ impl CheckedClosure for Toy {
                 let request = ChildRequest {
                     callee: callee.clone(),
                     arguments: vec![int(*argument)],
-                    site: origin.root.clone(),
+                    site: root.clone(),
                 };
                 *state = Task::Applied;
                 Ok(Transition::Call(request))
@@ -881,6 +1226,29 @@ fn grant_frame_call(
     )
 }
 
+fn live_stop(
+    cursor: &Cursor<'_>,
+    site: &Location,
+    incomplete: filament_exact::Incomplete,
+) -> Transition {
+    let pending = cursor.pending().clone();
+    let ordinal = pending
+        .stream_ordinal
+        .checked_sub(1)
+        .expect("the call grant is already paid");
+    Transition::Stopped(Box::new(
+        filament_eval::accounting::AccountingStop::LiveOccurrences {
+            policy: filament_exact::accounting_v2::POLICY_ID,
+            event: checked_event(EventKind::FunctionCall, site.clone(), ordinal),
+            pending,
+            limit: incomplete.limit,
+            consumed: incomplete.consumed,
+            next: incomplete.next_charge,
+            paid: cursor.snapshot(),
+        },
+    ))
+}
+
 fn fault(invariant: &'static str) -> InternalFault {
     InternalFault::new("toy", invariant)
 }
@@ -888,7 +1256,7 @@ fn fault(invariant: &'static str) -> InternalFault {
 /// The loss record `LOSSY` completes with.
 pub fn loss() -> LocatedLoss {
     LocatedLoss {
-        location: site(),
+        location: root_site(&lossy()),
         loss: ValueLoss::IeeeFlags([IeeeFlag::Inexact].into_iter().collect()),
     }
 }
@@ -926,6 +1294,9 @@ pub struct Relay {
 }
 
 impl BodyFactory for Relay {
+    fn continuation_footprint(&self) -> Option<ContinuationFootprint> {
+        Some(footprint::<RelayBody>(1, 1, 0, true))
+    }
     fn first_pending(&self, _: &Location, origin: &CheckedOrigin, ordinal: u64) -> EventDescriptor {
         checked_event(EventKind::FunctionCall, origin.root.clone(), ordinal)
     }
@@ -992,6 +1363,9 @@ pub struct ChargingRelay {
 }
 
 impl BodyFactory for ChargingRelay {
+    fn continuation_footprint(&self) -> Option<ContinuationFootprint> {
+        Some(footprint::<ChargingBody>(1, 1, 0, true))
+    }
     fn first_pending(&self, _: &Location, origin: &CheckedOrigin, ordinal: u64) -> EventDescriptor {
         checked_event(EventKind::Span, origin.root.clone(), ordinal)
     }
@@ -1091,6 +1465,14 @@ pub struct BadRequest {
 }
 
 impl BodyFactory for BadRequest {
+    fn continuation_footprint(&self) -> Option<ContinuationFootprint> {
+        Some(footprint::<BadRequestBody>(
+            1,
+            self.arguments.len(),
+            self.arguments.len(),
+            true,
+        ))
+    }
     fn first_pending(&self, _: &Location, origin: &CheckedOrigin, ordinal: u64) -> EventDescriptor {
         checked_event(EventKind::FunctionCall, origin.root.clone(), ordinal)
     }
@@ -1098,7 +1480,7 @@ impl BodyFactory for BadRequest {
     fn begin(&self, origin: &CheckedOrigin) -> Box<dyn Body> {
         Box::new(BadRequestBody {
             callee: self.callee.clone(),
-            arguments: self.arguments.clone(),
+            arguments: self.arguments.clone().into_boxed_slice(),
             site: origin.root.clone(),
         })
     }
@@ -1106,7 +1488,7 @@ impl BodyFactory for BadRequest {
 
 struct BadRequestBody {
     callee: NodeKey,
-    arguments: Vec<Value>,
+    arguments: Box<[Value]>,
     site: Location,
 }
 
@@ -1120,7 +1502,7 @@ impl Body for BadRequestBody {
     ) -> Result<Transition, BodyFailure> {
         Ok(Transition::Call(ChildRequest {
             callee: self.callee.clone(),
-            arguments: self.arguments.clone(),
+            arguments: self.arguments.to_vec(),
             site: self.site.clone(),
         }))
     }
@@ -1133,6 +1515,9 @@ pub struct Yielding {
 }
 
 impl BodyFactory for Yielding {
+    fn continuation_footprint(&self) -> Option<ContinuationFootprint> {
+        Some(footprint::<YieldingBody>(1, 1, 1, true))
+    }
     fn first_pending(&self, _: &Location, origin: &CheckedOrigin, ordinal: u64) -> EventDescriptor {
         checked_event(EventKind::FunctionCall, origin.root.clone(), ordinal)
     }
@@ -1140,7 +1525,7 @@ impl BodyFactory for Yielding {
     fn begin(&self, origin: &CheckedOrigin) -> Box<dyn Body> {
         Box::new(YieldingBody {
             target: self.target.clone(),
-            arguments: Vec::new(),
+            arguments: Box::default(),
             site: origin.root.clone(),
         })
     }
@@ -1148,7 +1533,7 @@ impl BodyFactory for Yielding {
 
 struct YieldingBody {
     target: NodeKey,
-    arguments: Vec<Value>,
+    arguments: Box<[Value]>,
     site: Location,
 }
 
@@ -1162,12 +1547,12 @@ impl Body for YieldingBody {
     ) -> Result<Transition, BodyFailure> {
         match input {
             Resume::Start(arguments) => {
-                self.arguments = arguments;
+                self.arguments = arguments.into_boxed_slice();
                 Ok(Transition::Continue)
             }
             Resume::Again => Ok(Transition::Call(ChildRequest {
                 callee: self.target.clone(),
-                arguments: self.arguments.clone(),
+                arguments: self.arguments.to_vec(),
                 site: self.site.clone(),
             })),
             Resume::Child(child) => Ok(Transition::Done(*child)),
@@ -1179,6 +1564,9 @@ impl Body for YieldingBody {
 pub struct Echo;
 
 impl BodyFactory for Echo {
+    fn continuation_footprint(&self) -> Option<ContinuationFootprint> {
+        Some(footprint::<EchoBody>(1, 0, 0, false))
+    }
     fn first_pending(&self, _: &Location, origin: &CheckedOrigin, ordinal: u64) -> EventDescriptor {
         settlement_event(origin.root.clone(), ordinal)
     }
@@ -1215,6 +1603,14 @@ pub struct Sequence {
 }
 
 impl BodyFactory for Sequence {
+    fn continuation_footprint(&self) -> Option<ContinuationFootprint> {
+        Some(footprint::<SequenceBody>(
+            1,
+            usize::from(self.times != 0),
+            0,
+            true,
+        ))
+    }
     fn first_pending(&self, _: &Location, origin: &CheckedOrigin, ordinal: u64) -> EventDescriptor {
         if self.times == 0 {
             settlement_event(origin.root.clone(), ordinal)

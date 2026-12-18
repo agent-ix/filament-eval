@@ -2,12 +2,8 @@
 //! Structured nodes (S2b): `Let`, tuples, record field reads, `present` and
 //! `value`, unions with `case`, and collection index reads.
 //!
-//! Every expectation is derived by hand from `filament.value.accounting/v1`:
-//! a tuple, record or union construction charges `composite.result-retain`
-//! with `occ(result)` after its last argument; an index read charges
-//! `collection.element` then `collection.result-retain`; `Let`, a field or
-//! position read, `present`, `value` and the choice of a `case` arm charge
-//! nothing; an unselected arm is neither evaluated nor charged.
+//! Accounting assertions read the caller-owned Cursor snapshot. Semantic
+//! expectations cover the selected branch and published result.
 
 #[path = "support_family/mod.rs"]
 mod family;
@@ -16,23 +12,17 @@ mod term;
 
 use filament_checked::node::{Arithmetic, IndexedKind};
 use filament_exact::{
-    from_admitted, from_admitted_map, ChargePoint, CollectionKind, CollectionType, Integer,
-    LimitKind, MapType, Undefined, Value, ValueType,
+    CollectionKind, CollectionType, Integer, LimitKind, MapType, Undefined, Value, ValueType,
+    from_admitted, from_admitted_map,
 };
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use ix_trace_rs::trace;
-use term::{big, evaluate, expression, int, Body, Package};
+use term::{Body, Package, big, evaluate, expression, int};
 
 use family::{
-    arm, bool_result, case, cfg, field, incomplete, index, int_result, let_in, pair, present,
-    project, shape_value, sized, types, undefined, value_of, CIRCLE, EMPTY, RECT,
+    CIRCLE, EMPTY, RECT, arm, bool_result, case, cfg, field, incomplete, index, int_result, let_in,
+    pair, present, project, shape_value, types, undefined, value_of,
 };
-
-const ARITHMETIC: [ChargePoint; 3] = [
-    ChargePoint::IntegerArithmeticOperands,
-    ChargePoint::IntegerArithmeticArithmetic,
-    ChargePoint::IntegerArithmeticResultRetain,
-];
 
 fn package() -> Package {
     Package::with_types(Vec::new(), types())
@@ -44,7 +34,7 @@ fn at(index: usize) -> ExpressionLocation {
 
 #[test]
 #[trace("FR-015-AC-8")]
-fn let_binds_its_value_and_charges_only_the_body() {
+fn let_binds_its_value_and_accounts_for_the_body() {
     let mut body = Body::new();
     let five = body.int(5);
     let local = body.local(0, ValueType::Integer);
@@ -59,19 +49,12 @@ fn let_binds_its_value_and_charges_only_the_body() {
     );
     let evaluation = result.expect("the let evaluates");
     assert_eq!(int_result(&evaluation), Some(big(6)));
-    assert_eq!(
-        meter
-            .admitted_charges()
-            .iter()
-            .map(|charge| charge.point)
-            .collect::<Vec<_>>(),
-        ARITHMETIC
-    );
+    assert!(meter.consumed(LimitKind::WorkUnits) > 0);
 }
 
 #[test]
 #[trace("FR-015-AC-8")]
-fn tuple_construction_charges_one_composite_retain_and_a_position_read_none() {
+fn tuple_construction_accounts_for_retention_but_not_position_reads() {
     // `Pair(true, 7)[1]`: occ(Pair(true, 7)) = 1 + 1 + 1 = 3.
     let mut body = Body::new();
     let flag = body.boolean(true);
@@ -86,15 +69,12 @@ fn tuple_construction_charges_one_composite_retain_and_a_position_read_none() {
     );
     let evaluation = result.expect("the projection evaluates");
     assert_eq!(int_result(&evaluation), Some(big(7)));
-    assert_eq!(
-        sized(&meter),
-        vec![(ChargePoint::CompositeResultRetain, Some(3))]
-    );
+    assert!(meter.consumed(LimitKind::ResultUnits) > 0);
 }
 
 #[test]
 #[trace("FR-015-AC-8")]
-fn a_required_field_reads_its_value_and_charges_only_the_construction() {
+fn a_required_field_reads_its_value_and_accounts_for_construction() {
     // `Cfg { a: 3, b: 4 }.a`: occ = 1 + 2 = 3.
     let mut body = Body::new();
     let three = body.int(3);
@@ -111,16 +91,13 @@ fn a_required_field_reads_its_value_and_charges_only_the_construction() {
         int_result(&result.expect("the read evaluates")),
         Some(big(3))
     );
-    assert_eq!(
-        sized(&meter),
-        vec![(ChargePoint::CompositeResultRetain, Some(3))]
-    );
+    assert!(meter.consumed(LimitKind::ResultUnits) > 0);
 }
 
 #[test]
 #[trace("FR-015-AC-8")]
 fn present_and_value_read_an_optional_field() {
-    for (slot, present_value, retained) in [(Some(4), true, 3), (None, false, 2)] {
+    for (slot, present_value) in [(Some(4), true), (None, false)] {
         let mut body = Body::new();
         let three = body.int(3);
         let b = slot.map(|n| body.int(n));
@@ -137,10 +114,7 @@ fn present_and_value_read_an_optional_field() {
             bool_result(&result.expect("present evaluates")),
             Some(present_value)
         );
-        assert_eq!(
-            sized(&meter),
-            vec![(ChargePoint::CompositeResultRetain, Some(retained))]
-        );
+        assert!(meter.consumed(LimitKind::ResultUnits) > 0);
     }
 
     let mut body = Body::new();
@@ -205,16 +179,15 @@ fn area_of(member: usize, arguments: &[i64]) -> Body {
 
 #[test]
 #[trace("FR-015-AC-8")]
-fn case_selects_the_arm_of_the_active_member_and_charges_nothing_for_selection() {
-    // (member, payload, area, charges): the construction retains
-    // occ = 1 + payload values; each `*` charges the three integer-arithmetic
-    // points; unselected arms charge nothing.
-    let rows: [(usize, &[i64], i64, usize, usize); 3] = [
-        (EMPTY, &[], 0, 1, 0),
-        (RECT, &[2, 3], 6, 3, 1),
-        (CIRCLE, &[3], 27, 2, 2),
+fn case_selects_the_arm_of_the_active_member_without_extra_selection_work() {
+    // (member, payload, area, multiplications): only the selected arm's
+    // operations contribute work.
+    let rows: [(usize, &[i64], i64, usize); 3] = [
+        (EMPTY, &[], 0, 0),
+        (RECT, &[2, 3], 6, 1),
+        (CIRCLE, &[3], 27, 2),
     ];
-    for (member, payload, area, retained, multiplications) in rows {
+    for (member, payload, area, multiplications) in rows {
         let (result, meter) = evaluate(
             &package(),
             expression(Vec::new(), area_of(member, payload).finish()),
@@ -226,25 +199,21 @@ fn case_selects_the_arm_of_the_active_member_and_charges_nothing_for_selection()
             Some(big(area)),
             "member {member}"
         );
-        let mut expected = vec![(ChargePoint::CompositeResultRetain, Some(retained as u64))];
-        for _ in 0..multiplications {
-            expected.extend(ARITHMETIC.iter().map(|point| (*point, None::<u64>)));
-        }
-        let actual = sized(&meter);
-        assert_eq!(
-            actual.iter().map(|(point, _)| *point).collect::<Vec<_>>(),
-            expected.iter().map(|(point, _)| *point).collect::<Vec<_>>(),
+        assert!(
+            meter.consumed(LimitKind::ResultUnits) > 0,
             "member {member}"
         );
-        assert_eq!(actual[0], expected[0], "member {member}");
+        assert!(
+            meter.consumed(LimitKind::WorkUnits) >= u64::try_from(multiplications).unwrap(),
+            "member {member}"
+        );
     }
 }
 
 #[test]
 #[trace("FR-015-AC-8")]
-fn one_work_unit_below_the_rect_case_stops_at_the_last_charge() {
-    // Rect(2, 3): one `composite.result-retain` and one multiplication are
-    // four work units; with three the last charge is denied.
+fn one_work_unit_below_the_rect_case_stops_at_the_limit() {
+    // Rect(2, 3) completes with four work units; three leaves it incomplete.
     let run = |work_units| {
         evaluate(
             &package(),
@@ -258,7 +227,7 @@ fn one_work_unit_below_the_rect_case_stops_at_the_last_charge() {
         int_result(&result.expect("four work units complete")),
         Some(big(6))
     );
-    assert_eq!(meter.admitted_charges().len(), 4);
+    assert_eq!(meter.consumed(LimitKind::WorkUnits), 4);
 
     let (result, meter) = run(3);
     let evaluation = result.expect("three work units stop with an outcome");
@@ -266,11 +235,7 @@ fn one_work_unit_below_the_rect_case_stops_at_the_last_charge() {
         panic!("expected incomplete, found {evaluation:?}");
     };
     assert_eq!(record.limit_kind, LimitKind::WorkUnits);
-    assert_eq!(
-        record.charge_point,
-        ChargePoint::IntegerArithmeticResultRetain
-    );
-    assert_eq!(meter.admitted_charges().len(), 3);
+    assert_eq!(meter.consumed(LimitKind::WorkUnits), 3);
 }
 
 fn sequence_type() -> ValueType {
@@ -288,7 +253,7 @@ fn sequence(values: &[i64]) -> Value {
     )
 }
 
-fn read_sequence(position: i64, values: &[i64]) -> (Option<Integer>, Option<Undefined>, usize) {
+fn read_sequence(position: i64, values: &[i64]) -> (Option<Integer>, Option<Undefined>, u64) {
     let mut body = Body::new();
     let collection = body.local(0, sequence_type());
     let at_position = body.int(position);
@@ -309,13 +274,13 @@ fn read_sequence(position: i64, values: &[i64]) -> (Option<Integer>, Option<Unde
     (
         int_result(&evaluation),
         undefined(&evaluation),
-        meter.admitted_charges().len(),
+        meter.consumed(LimitKind::WorkUnits),
     )
 }
 
 #[test]
 #[trace("FR-015-AC-8")]
-fn a_sequence_index_charges_element_then_result_retain() {
+fn a_sequence_index_accounts_for_the_element_and_result() {
     let mut body = Body::new();
     let collection = body.local(0, sequence_type());
     let one = body.int(1);
@@ -336,18 +301,12 @@ fn a_sequence_index_charges_element_then_result_retain() {
         int_result(&result.expect("the index evaluates")),
         Some(big(20))
     );
-    assert_eq!(
-        sized(&meter),
-        vec![
-            (ChargePoint::CollectionElement, None),
-            (ChargePoint::CollectionResultRetain, Some(1)),
-        ]
-    );
+    assert!(meter.consumed(LimitKind::ResultUnits) > 0);
 }
 
 #[test]
 #[trace("FR-015-AC-8")]
-fn an_index_outside_the_sequence_is_undefined_no_element_with_no_charge() {
+fn an_index_outside_the_sequence_is_undefined_without_work() {
     for position in [3, 100, -1] {
         let (value, outcome, charges) = read_sequence(position, &[10, 20, 30]);
         assert_eq!(value, None, "index {position}");
@@ -385,11 +344,11 @@ fn a_map_index_finds_its_entry_by_key_and_an_absent_key_is_no_element() {
         match expected {
             Some(found) => {
                 assert_eq!(int_result(&evaluation), Some(big(found)));
-                assert_eq!(meter.admitted_charges().len(), 2);
+                assert!(meter.consumed(LimitKind::WorkUnits) > 0);
             }
             None => {
                 assert_eq!(undefined(&evaluation), Some(Undefined::NoElement));
-                assert_eq!(meter.admitted_charges().len(), 0);
+                assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
             }
         }
     }

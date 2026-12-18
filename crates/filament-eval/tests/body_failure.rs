@@ -15,17 +15,21 @@ use filament_semantic_value::declaration::{
     DeclarationCause, EnvironmentFailure, EnvironmentLimit, EnvironmentLimitKind,
     InvalidDeclaration, StorageRequest, StorageUnit,
 };
-use support::{host_a, int, int_signature, meter, spent, Toy};
+use std::sync::Arc;
+use support::{host_a, int, int_signature, spent, Toy};
 
 #[derive(Clone)]
-struct ReturnFailure(BodyFailure);
+struct ReturnFailure(Arc<BodyFailure>);
 
 struct FailureBody {
-    failure: BodyFailure,
+    failure: Arc<BodyFailure>,
     site: Location,
 }
 
 impl BodyFactory for ReturnFailure {
+    fn continuation_footprint(&self) -> Option<filament_eval::ContinuationFootprint> {
+        Some(support::footprint::<FailureBody>(1, 0, 0, true))
+    }
     fn first_pending(&self, _: &Location, origin: &CheckedOrigin, ordinal: u64) -> EventDescriptor {
         checked_event(EventKind::Span, origin.root.clone(), ordinal)
     }
@@ -62,7 +66,7 @@ impl Body for FailureBody {
             },
         )
         .expect("the test account admits the body's preceding work");
-        Err(self.failure.clone())
+        Err(self.failure.as_ref().clone())
     }
 }
 
@@ -72,6 +76,9 @@ struct ReturnFalse;
 struct FalseBody;
 
 impl BodyFactory for ReturnFalse {
+    fn continuation_footprint(&self) -> Option<filament_eval::ContinuationFootprint> {
+        Some(support::footprint::<FalseBody>(1, 0, 0, false))
+    }
     fn first_pending(&self, _: &Location, origin: &CheckedOrigin, ordinal: u64) -> EventDescriptor {
         settlement_event(origin.root.clone(), ordinal)
     }
@@ -154,7 +161,29 @@ fn environment_failures() -> Vec<(BodyFailure, Category)> {
 }
 
 fn register(factory: impl BodyFactory + 'static) -> Registry<Toy> {
-    let mut registry = Registry::new(Toy::default());
+    use filament_eval::QualifiedContinuation;
+    let verifier = support::ToyVerifier::with_host(|factory, callable, limits| {
+        if *callable != host_a() {
+            return None;
+        }
+        let value = factory as &dyn std::any::Any;
+        if value.is::<ReturnFailure>() {
+            Some(
+                QualifiedContinuation::host::<ReturnFailure, FailureBody, ()>(
+                    support::footprint::<FailureBody>(1, 0, 0, true),
+                    limits,
+                ),
+            )
+        } else if value.is::<ReturnFalse>() {
+            Some(QualifiedContinuation::host::<ReturnFalse, FalseBody, ()>(
+                support::footprint::<FalseBody>(1, 0, 0, false),
+                limits,
+            ))
+        } else {
+            None
+        }
+    });
+    let mut registry = Registry::qualified(Toy::default(), verifier);
     assert_eq!(
         registry.register(host_a(), &int_signature(), factory),
         Admission::Accepted
@@ -163,14 +192,16 @@ fn register(factory: impl BodyFactory + 'static) -> Registry<Toy> {
 }
 
 fn run_failure(failure: BodyFailure) -> (Result<Evaluation, CallFailure>, u64) {
-    let mut registry = register(ReturnFailure(failure));
-    let mut meter = meter(100);
+    let mut registry = register(ReturnFailure(Arc::new(failure)));
+    let mut meter_account = support::call_account(100, &host_a());
+    let mut meter = meter_account.cursor();
     let result = registry
         .begin_call(
             host_a(),
             vec![int(1)],
             SessionLimits::default(),
             &(),
+            support::origins(),
             &mut meter,
         )
         .expect("the callable arguments are admitted")
@@ -179,14 +210,16 @@ fn run_failure(failure: BodyFailure) -> (Result<Evaluation, CallFailure>, u64) {
 }
 
 fn step_failure(failure: BodyFailure) -> (Result<Evaluation, CallFailure>, u64) {
-    let mut registry = register(ReturnFailure(failure));
-    let mut meter = meter(100);
+    let mut registry = register(ReturnFailure(Arc::new(failure)));
+    let mut meter_account = support::call_account(100, &host_a());
+    let mut meter = meter_account.cursor();
     let session = registry
         .begin_call(
             host_a(),
             vec![int(1)],
             SessionLimits::default(),
             &(),
+            support::origins(),
             &mut meter,
         )
         .expect("the callable arguments are admitted");
@@ -225,13 +258,15 @@ fn body_failures_preserve_variants_categories_and_prior_charges_through_run_and_
 /// Trace: FR-401-AC-12, FR-485-AC-15.
 fn a_false_completed_value_is_not_a_body_failure_or_declaration_refusal() {
     let mut registry = register(ReturnFalse);
-    let mut meter = meter(100);
+    let mut meter_account = support::call_account(100, &host_a());
+    let mut meter = meter_account.cursor();
     let result = registry
         .begin_call(
             host_a(),
             vec![int(1)],
             SessionLimits::default(),
             &(),
+            support::origins(),
             &mut meter,
         )
         .expect("the callable arguments are admitted")

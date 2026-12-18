@@ -1,21 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Fixtures for the S3 numeric-node tests: numeric literals, node builders and
-//! readers for the sized charge log.
-//!
-//! Every expected value and charge list in the tests is derived by hand from
-//! the FSpec accounting definition (`filament.value.accounting/v1`); none is
-//! read from a product run.
+//! readers for numeric evaluation outcomes.
 #![allow(dead_code)] // Each test uses a different part of this module.
 
-use filament_checked::node::NodeId;
 use filament_checked::NodeKind;
+use filament_checked::node::NodeId;
 use filament_eval::{Evaluation, FamilyOutcome};
 use filament_exact::{
-    ArithmeticOperator, ChargePoint, Decimal, DecimalType, Incomplete, Integer, IntegerInterval,
-    Meter, Outcome, Rational, RationalDomain, RoundingMode, Undefined, Value, ValueType,
+    ArithmeticOperator, Decimal, DecimalType, Incomplete, Integer, IntegerInterval, Outcome,
+    Rational, RationalDomain, RoundingMode, Undefined, Value, ValueType,
 };
 
-use super::term::{interval, Body};
+use super::term::{Body, interval};
 
 /// The rational `n/d` in lowest terms.
 pub fn rat(n: i64, d: i64) -> Rational {
@@ -122,69 +118,6 @@ pub fn incomplete(evaluation: &Evaluation) -> Option<&Incomplete> {
         FamilyOutcome::Evaluated(Outcome::Incomplete(record)) => Some(record),
         _ => None,
     }
-}
-
-/// One charge: its point and the size amounts it carried, in the order
-/// `integer_bits`, `decimal_digits`, `scale_expansion`, `unit_edges`,
-/// `value_occurrences`.
-#[derive(Debug, Eq, PartialEq)]
-pub struct Row {
-    pub point: ChargePoint,
-    pub sizes: [Option<u64>; 5],
-}
-
-/// A charge of `point` carrying exactly the listed amounts.
-pub fn row(
-    point: ChargePoint,
-    integer_bits: Option<u64>,
-    decimal_digits: Option<u64>,
-    scale_expansion: Option<u64>,
-    unit_edges: Option<u64>,
-    value_occurrences: Option<u64>,
-) -> Row {
-    Row {
-        point,
-        sizes: [
-            integer_bits,
-            decimal_digits,
-            scale_expansion,
-            unit_edges,
-            value_occurrences,
-        ],
-    }
-}
-
-/// A charge carrying `integer_bits` and `value_occurrences` only.
-pub fn bits_occ(point: ChargePoint, bits: u64, occ: u64) -> Row {
-    row(point, Some(bits), None, None, None, Some(occ))
-}
-
-/// A charge carrying `integer_bits` only.
-pub fn bits(point: ChargePoint, bits: u64) -> Row {
-    row(point, Some(bits), None, None, None, None)
-}
-
-/// A charge carrying no size amount.
-pub fn bare(point: ChargePoint) -> Row {
-    row(point, None, None, None, None, None)
-}
-
-/// The admitted charges of `meter` as [`Row`]s.
-pub fn rows(meter: &Meter) -> Vec<Row> {
-    meter
-        .admitted_charges()
-        .iter()
-        .map(|charge| Row {
-            point: charge.point,
-            sizes: [
-                charge.integer_bits,
-                charge.decimal_digits,
-                charge.scale_expansion,
-                charge.unit_edges,
-                charge.value_occurrences,
-            ],
-        })
-        .collect()
 }
 
 /// An `IntegerInterval` over machine integers.

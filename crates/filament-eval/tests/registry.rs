@@ -5,18 +5,15 @@ mod support;
 
 use filament_eval::{
     accounting::{route_event, Account, AccountingStop},
-    Admission, CallFailure, CheckedOriginMaps, FamilyOutcome, Progress, Registry, SessionLimits,
-    Signature,
+    Admission, BodyFactory, CallFailure, CheckedOriginMaps, Progress, SessionLimits, Signature,
 };
-use filament_exact::accounting_v2::{EventDescriptor, EventKind};
-use filament_exact::{
-    Cancel, CancelCause, ChargePoint, LimitKind, Outcome, ScalarLimits, ValueType,
-};
+use filament_exact::accounting_v2::{Counter, EventDescriptor, EventKind, EventLocus};
+use filament_exact::{Cancel, CancelCause, LimitKind, ScalarLimits, ValueType};
 use filament_semantic_value::call::InputRefusal;
 use ix_trace_rs::trace;
 use support::{
-    absent, boom, completed_int, count, host_a, int, int_signature, meter, root_site, Counts,
-    Expression, Finish, Relay, Toy,
+    absent, boom, completed_int, count, host_a, int, int_signature, root_site, Counts, Expression,
+    Finish, Relay, Toy,
 };
 
 fn relay(counts: &Counts) -> Relay {
@@ -24,6 +21,23 @@ fn relay(counts: &Counts) -> Relay {
         target: count(),
         finish: Finish::Direct,
         counts: counts.clone(),
+    }
+}
+
+struct UnprovedRelay(Relay);
+
+impl filament_eval::BodyFactory for UnprovedRelay {
+    fn first_pending(
+        &self,
+        site: &filament_exact::Location,
+        origin: &filament_eval::CheckedOrigin,
+        ordinal: u64,
+    ) -> EventDescriptor {
+        self.0.first_pending(site, origin, ordinal)
+    }
+
+    fn begin(&self, origin: &filament_eval::CheckedOrigin) -> Box<dyn filament_eval::Body> {
+        self.0.begin(origin)
     }
 }
 
@@ -52,9 +66,9 @@ fn account(first: EventDescriptor) -> Account {
 #[test]
 fn preflight_refuses_a_host_factory_without_a_continuation_bound() {
     let counts = Counts::default();
-    let mut registry = Registry::new(Toy::default());
+    let mut registry = support::registry(Toy::default());
     assert_eq!(
-        registry.register(host_a(), &int_signature(), relay(&counts)),
+        registry.register(host_a(), &int_signature(), UnprovedRelay(relay(&counts))),
         Admission::Accepted
     );
     let first = route_event(EventKind::Span, 1, 0);
@@ -65,6 +79,7 @@ fn preflight_refuses_a_host_factory_without_a_continuation_bound() {
         vec![int(1)],
         SessionLimits::default(),
         &(),
+        support::origins(),
         &mut cursor,
     );
 
@@ -79,7 +94,7 @@ fn preflight_refuses_a_host_factory_without_a_continuation_bound() {
 /// Toy-closure test of the scheduler behaviour its name states.
 #[test]
 fn registration_decides_in_the_documented_order() {
-    let mut registry = Registry::new(Toy::default());
+    let mut registry = support::registry(Toy::default());
     let counts = Counts::default();
     let wrong = Signature::new(vec![ValueType::Boolean], ValueType::Integer);
 
@@ -112,11 +127,19 @@ fn registration_decides_in_the_documented_order() {
 /// Toy-closure test of the scheduler behaviour its name states.
 #[test]
 fn a_failed_begin_leaves_the_registry_open_and_a_successful_begin_seals_it() {
-    let mut registry = Registry::new(Toy::default());
-    let mut m = meter(1_000);
+    let mut registry = support::registry(Toy::default());
+    let mut m_account = support::call_account(1_000, &count());
+    let mut m = m_account.cursor();
 
     // Wrong arity: refused before any charge.
-    let refused = registry.begin_call(count(), vec![], SessionLimits::default(), &(), &mut m);
+    let refused = registry.begin_call(
+        count(),
+        vec![],
+        SessionLimits::default(),
+        &(),
+        support::origins(),
+        &mut m,
+    );
     assert!(matches!(
         refused,
         Err(CallFailure::Input(InputRefusal::Arity {
@@ -130,6 +153,7 @@ fn a_failed_begin_leaves_the_registry_open_and_a_successful_begin_seals_it() {
         vec![int(0)],
         SessionLimits::default(),
         &(),
+        support::origins(),
         &mut m,
     );
     assert!(matches!(
@@ -142,6 +166,7 @@ fn a_failed_begin_leaves_the_registry_open_and_a_successful_begin_seals_it() {
         vec![int(0)],
         SessionLimits::default(),
         &(),
+        support::origins(),
         &mut m,
     );
     assert!(matches!(expression, Err(CallFailure::Input(_))));
@@ -154,7 +179,14 @@ fn a_failed_begin_leaves_the_registry_open_and_a_successful_begin_seals_it() {
     );
 
     let session = registry
-        .begin_call(count(), vec![int(0)], SessionLimits::default(), &(), &mut m)
+        .begin_call(
+            count(),
+            vec![int(0)],
+            SessionLimits::default(),
+            &(),
+            support::origins(),
+            &mut m,
+        )
         .expect("admitted call");
     assert!(registry.is_sealed());
     drop(session);
@@ -164,20 +196,22 @@ fn a_failed_begin_leaves_the_registry_open_and_a_successful_begin_seals_it() {
 /// Toy-closure test of the scheduler behaviour its name states.
 #[test]
 fn a_sealed_registry_keeps_its_bindings_for_every_session() {
-    let mut registry = Registry::new(Toy::default());
+    let mut registry = support::registry(Toy::default());
     let first = Counts::default();
     let second = Counts::default();
     assert_eq!(
         registry.register(host_a(), &int_signature(), relay(&first)),
         Admission::Accepted
     );
-    let mut m = meter(1_000);
+    let mut m_account = support::call_account(1_000, &host_a());
+    let mut m = m_account.cursor();
     let ran = registry
         .begin_call(
             host_a(),
             vec![int(3)],
             SessionLimits::default(),
             &(),
+            support::origins(),
             &mut m,
         )
         .expect("admitted call")
@@ -200,13 +234,15 @@ fn a_sealed_registry_keeps_its_bindings_for_every_session() {
     );
 
     // A later session still runs the first factory's body, not the refused one.
-    let mut again = meter(1_000);
+    let mut again_account = support::call_account(1_000, &host_a());
+    let mut again = again_account.cursor();
     let later = registry
         .begin_call(
             host_a(),
             vec![int(2)],
             SessionLimits::default(),
             &(),
+            support::origins(),
             &mut again,
         )
         .expect("admitted call")
@@ -219,14 +255,16 @@ fn a_sealed_registry_keeps_its_bindings_for_every_session() {
 /// Toy-closure test of the scheduler behaviour its name states.
 #[test]
 fn a_literal_expression_charges_no_call_and_a_step_is_not_a_charge() {
-    let mut registry = Registry::new(Toy::default());
-    let mut m = meter(0);
+    let mut registry = support::registry(Toy::default());
+    let mut m_account = support::expression_account(0, &Expression::Literal(7));
+    let mut m = m_account.cursor();
     let mut session = registry
         .begin_expression(
             Expression::Literal(7),
             vec![],
             SessionLimits::default(),
             &(),
+            support::origins(),
             &mut m,
         )
         .expect("admitted expression");
@@ -248,15 +286,15 @@ fn a_literal_expression_charges_no_call_and_a_step_is_not_a_charge() {
     assert_eq!(spent(&m), 0);
 }
 
-fn spent(meter: &filament_exact::Meter) -> u64 {
-    support::spent(meter)
+fn spent(cursor: &filament_exact::accounting_v2::Cursor<'_>) -> u64 {
+    support::spent(cursor)
 }
 
 /// A cancelled handle on the account ends `Begin` at the fixed pending event
 /// before any grant and leaves registration open.
 #[test]
 fn begin_observes_the_accounts_cancelled_handle_before_any_grant() {
-    let mut registry = Registry::new(Toy::default());
+    let mut registry = support::registry(Toy::default());
     let cancel = filament_exact::Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Deadline);
     let first = route_event(EventKind::FunctionCall, 1, 0);
@@ -291,7 +329,7 @@ fn begin_observes_the_accounts_cancelled_handle_before_any_grant() {
 fn missing_checked_body_root_refuses_begin_without_sealing_or_charging() {
     let toy = Toy::without_root_site();
     let binds = toy.binds();
-    let mut registry = Registry::new(toy);
+    let mut registry = support::registry(toy);
     let first = route_event(EventKind::FunctionCall, 1, 0);
     let mut account = account(first.clone());
     let origins = CheckedOriginMaps {
@@ -331,21 +369,39 @@ fn missing_checked_body_root_refuses_begin_without_sealing_or_charging() {
 fn each_root_call_denial_uses_its_admitted_body_site() {
     let toy = Toy::default();
     let binds = toy.binds();
-    let mut registry = Registry::new(toy);
+    let mut registry = support::registry(toy);
+    assert_eq!(
+        registry.register(host_a(), &int_signature(), support::Echo),
+        Admission::Accepted
+    );
     for callable in [count(), host_a()] {
-        let mut m = meter(0);
+        let mut m_account = support::call_account(0, &callable.clone());
+        let mut m = m_account.cursor();
         let result = registry
             .begin_call(
                 callable.clone(),
                 vec![int(1)],
                 SessionLimits::default(),
                 &(),
+                support::origins(),
                 &mut m,
             )
             .expect("admitted root")
             .run()
-            .expect("a denied charge is an evaluation");
-        assert_eq!(result.location, Some(root_site(&callable)));
+            .expect_err("the root grant is denied");
+        let CallFailure::Accounting(stop) = result else {
+            panic!("expected an accounting stop");
+        };
+        let AccountingStop::Denied(denial) = stop.as_ref() else {
+            panic!("expected denial: {stop:?}");
+        };
+        assert_eq!(denial.event.kind, EventKind::FunctionCall);
+        assert_eq!(denial.denied.counter, Counter::Work);
+        assert_eq!(
+            denial.event.locus,
+            EventLocus::Checked(support::call_location(&callable))
+        );
+        assert_eq!(denial.event.stream_ordinal, 0);
         assert_eq!(spent(&m), 0);
         assert!(binds.lock().expect("bind log").is_empty());
     }
@@ -355,32 +411,47 @@ fn each_root_call_denial_uses_its_admitted_body_site() {
 /// Trace: FR-262-AC-13.
 #[test]
 fn cancellation_after_begin_locates_the_denied_root_call() {
-    let mut registry = Registry::new(Toy::default());
+    let mut registry = support::registry(Toy::default());
     let counts = Counts::default();
     assert_eq!(
         registry.register(host_a(), &int_signature(), relay(&counts)),
         Admission::Accepted
     );
     let cancel = Cancel::new();
-    let mut m = meter(1_000).with_cancel(cancel.clone());
+    let mut m_account = support::call_account(1_000, &host_a()).with_cancel(cancel.clone());
+    let mut m = m_account.cursor();
     let session = registry
         .begin_call(
             host_a(),
             vec![int(1)],
             SessionLimits::default(),
             &(),
+            support::origins(),
             &mut m,
         )
         .expect("admitted root");
     cancel.cancel(CancelCause::Requested);
-    let result = session.run().expect("a denied charge is an evaluation");
-    assert_eq!(result.location, Some(root_site(&host_a())));
-    let FamilyOutcome::Evaluated(Outcome::Incomplete(denied)) = result.outcome else {
-        panic!("expected incomplete at the root call charge");
+    let result = session.run().expect_err("cancelled before root grant");
+    let CallFailure::Accounting(stop) = result else {
+        panic!("expected an accounting stop");
     };
-    assert_eq!(denied.charge_point, ChargePoint::FunctionCall);
-    assert_eq!(denied.limit_kind, LimitKind::WorkUnits);
-    assert_eq!(cancel.tripped(), Some(CancelCause::Requested));
+    let AccountingStop::Cancelled {
+        cause,
+        pending,
+        paid,
+        ..
+    } = stop.as_ref()
+    else {
+        panic!("expected cancellation: {stop:?}");
+    };
+    assert_eq!(*cause, CancelCause::Requested);
+    assert_eq!(pending.kind, EventKind::FunctionCall);
+    assert_eq!(
+        pending.locus,
+        EventLocus::Checked(support::call_location(&host_a()))
+    );
+    assert_eq!(pending.stream_ordinal, 0);
+    assert_eq!(paid.consumed(LimitKind::WorkUnits), Some(0));
     assert_eq!(spent(&m), 0);
     assert_eq!(
         counts.begun(),

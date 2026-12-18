@@ -1,23 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Fixtures for the S4 collection-node tests: collection values and types,
-//! node builders over [`term::Body`], and readers for the meter.
-//!
-//! Every expected value and charge list in the tests is derived by hand from
-//! `filament.value.accounting/v1` and FR-144/FR-145. None is read from a
-//! product run.
+//! node builders over [`term::Body`], and readers for Cursor snapshots.
 #![allow(dead_code)] // Each integration test uses a different part of this module.
 
-use filament_checked::node::{NodeId, Visit};
 use filament_checked::NodeKind;
+use filament_checked::node::{NodeId, Visit};
 use filament_eval::{Evaluation, FamilyOutcome, FamilyResult};
 use filament_exact::{
-    from_admitted, from_admitted_map, CardinalityBound, ChargePoint, CollectionKind,
-    CollectionType, Integer, LimitKind, MapType, Meter, Outcome, Value, ValueType,
+    CardinalityBound, ChargePoint, CollectionKind, CollectionType, Integer, LimitKind, MapType,
+    Outcome, Value, ValueType, from_admitted, from_admitted_map,
 };
 
 use filament_semantic_value::catalog::CatalogCode;
 
-use super::term::{int, Body};
+use super::term::{AccountingEvidence, Body, int};
 
 pub const ELEMENT: ChargePoint = ChargePoint::CollectionElement;
 pub const VISIT: ChargePoint = ChargePoint::CollectionVisit;
@@ -245,23 +241,14 @@ pub fn unavailable_index(evaluation: &Evaluation) -> Option<usize> {
     .flatten()
 }
 
-/// The `work_units` the meter consumed.
-pub fn work(meter: &Meter) -> u64 {
-    meter.consumed(LimitKind::WorkUnits)
+/// The `work_units` the caller-owned account consumed.
+pub fn work(evidence: &AccountingEvidence) -> u64 {
+    evidence.consumed(LimitKind::WorkUnits)
 }
 
-/// The `result_units` the meter consumed.
-pub fn results(meter: &Meter) -> u64 {
-    meter.consumed(LimitKind::ResultUnits)
-}
-
-/// The admitted charges of `meter` as `(point, value_occurrences)` pairs.
-pub fn sized(meter: &Meter) -> Vec<(ChargePoint, Option<u64>)> {
-    meter
-        .admitted_charges()
-        .iter()
-        .map(|charge| (charge.point, charge.value_occurrences))
-        .collect()
+/// The `result_units` the caller-owned account consumed.
+pub fn results(evidence: &AccountingEvidence) -> u64 {
+    evidence.consumed(LimitKind::ResultUnits)
 }
 
 /// A literal sequence node holding unavailable occurrences. Argument admission

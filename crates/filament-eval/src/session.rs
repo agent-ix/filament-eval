@@ -586,8 +586,8 @@ mod layout_tests {
             _: &mut Cursor<'_>,
             _: &CheckedOrigin,
             _: &dyn CheckedOrigins,
-        ) -> Result<Transition, InternalFault> {
-            Err(InternalFault::new("filament-eval", "layout-probe"))
+        ) -> Result<Transition, crate::body::BodyFailure> {
+            Err(InternalFault::new("filament-eval", "layout-probe").into())
         }
     }
 

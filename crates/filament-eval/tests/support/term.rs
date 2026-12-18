@@ -4,6 +4,9 @@
 //! of functions, and drivers that run an application through the registry.
 #![allow(dead_code)] // Each integration test uses a different part of this module.
 
+#[path = "fixture.rs"]
+pub mod fixture;
+
 use std::collections::BTreeMap;
 
 use filament_checked::construct;
@@ -17,18 +20,24 @@ use filament_checked::node::{
     NodeId, OrderedKind,
 };
 use filament_checked::{CheckedBody, NodeKind};
+use filament_eval::accounting::{checked_event, route_event};
 use filament_eval::interp::env::ClosureEnvironment;
 use filament_eval::interp::view::UnitView;
 use filament_eval::interp::{FunctionClosure, FunctionContinuationVerifier};
-use filament_eval::{CallFailure, Evaluation, Registry, SessionLimits};
+use filament_eval::{
+    CallFailure, CheckedClosure, CheckedOriginMaps, Evaluation, Registry, SessionLimits,
+};
+use filament_exact::accounting_v2::EventKind;
 use filament_exact::{
-    ChargePoint, DivisionProfile, Integer, IntegerInterval, Meter, NodeKey, OrderingOperator,
-    PathSegment, ScalarLimits, Value, ValueType,
+    DivisionProfile, Integer, IntegerInterval, NodeKey, OrderingOperator, PathSegment, Value,
+    ValueType,
 };
 use filament_semantic_value::declaration::{EqualityOperand, EqualityOperator, TypeEnvironment};
 use filament_semantic_value::enumeration::EnumMemberIndex;
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use filament_semantic_value::object_closure::ObjectClosure;
+
+pub use fixture::AccountingEvidence;
 
 pub fn key(ordinal: u64) -> NodeKey {
     NodeKey::new("term", vec![PathSegment::Text("pkg".into())], ordinal)
@@ -253,6 +262,10 @@ impl Package {
         }
     }
 
+    pub fn graph(&self) -> filament_checked::CheckedGraph {
+        fixture::graph(&self.functions, &self.scope, &self.dispatch, [])
+    }
+
     pub fn registry(&self) -> Registry<FunctionClosure<'_, ClosureEnvironment>> {
         self.registry_for()
     }
@@ -267,35 +280,24 @@ impl Package {
     }
 }
 
-/// A meter with `work_units` fuel and every other limit generous.
-pub fn meter(work_units: u64) -> Meter {
-    let limit = u64::MAX / 2;
-    Meter::new(ScalarLimits {
-        integer_bits: limit,
-        decimal_digits: limit,
-        scale_expansion: limit,
-        text_input_bytes: limit,
-        text_scalars: limit,
-        normalized_scalars: limit,
-        unit_edges: limit,
-        value_occurrences: limit,
-        work_units,
-        result_units: limit,
-        projection_bytes: 0,
-    })
-}
-
 pub fn environment() -> ClosureEnvironment {
     ClosureEnvironment::new(ObjectClosure::default())
 }
 
-/// The points of the admitted charges of `meter`, in order.
-pub fn points(meter: &Meter) -> Vec<ChargePoint> {
-    meter
-        .admitted_charges()
-        .iter()
-        .map(|charge| charge.point)
-        .collect()
+pub fn call_account<C: CheckedClosure>(
+    registry: &Registry<C>,
+    origins: &dyn filament_eval::CheckedOrigins,
+    callable: &NodeKey,
+    work_units: u64,
+) -> filament_eval::accounting::Account {
+    let first = registry
+        .closure()
+        .root_call_site(callable, origins)
+        .map_or_else(
+            || route_event(EventKind::FunctionCall, 1, 0),
+            |origin| checked_event(EventKind::FunctionCall, origin.root, 0),
+        );
+    fixture::account(work_units, first)
 }
 
 /// Apply `callable` to `arguments` in `package` at `work_units`.
@@ -304,20 +306,28 @@ pub fn call(
     callable: &NodeKey,
     arguments: Vec<Value>,
     work_units: u64,
-) -> (Result<Evaluation, CallFailure>, Meter) {
+) -> (Result<Evaluation, CallFailure>, AccountingEvidence) {
     let mut registry = package.registry();
     let environment = environment();
-    let mut meter = meter(work_units);
+    let graph = package.graph();
+    let units = [&graph];
+    let origins = CheckedOriginMaps {
+        units: &units,
+        expression: None,
+    };
+    let mut account = call_account(&registry, &origins, callable, work_units);
+    let mut cursor = account.cursor();
     let result = registry
         .begin_call(
             callable.clone(),
             arguments,
             SessionLimits::default(),
             &environment,
-            &mut meter,
+            &origins,
+            &mut cursor,
         )
         .and_then(filament_eval::Session::run);
-    (result, meter)
+    (result, AccountingEvidence::at(&cursor))
 }
 
 /// The integer a completed evaluation holds.
@@ -366,20 +376,37 @@ pub fn evaluate(
     expression: CheckedExpression,
     parameters: Vec<Value>,
     work_units: u64,
-) -> (Result<Evaluation, CallFailure>, Meter) {
+) -> (Result<Evaluation, CallFailure>, AccountingEvidence) {
     let mut registry = package.registry();
     let environment = environment();
-    let mut meter = meter(work_units);
+    let graph = package.graph();
+    let units = [&graph];
+    let tables = fixture::Tables::new("expression", [expression.body()]);
+    let origins = CheckedOriginMaps {
+        units: &units,
+        expression: Some(tables.expression()),
+    };
+    let input = filament_eval::interp::input::InterpInput::Checked(std::sync::Arc::new(expression));
+    let first = registry
+        .closure()
+        .expression_root_site(&input, &origins)
+        .map_or_else(
+            || route_event(EventKind::Span, 1, 0),
+            |origin| checked_event(EventKind::Span, origin.root, 0),
+        );
+    let mut account = fixture::account(work_units, first);
+    let mut cursor = account.cursor();
     let result = registry
         .begin_expression(
-            filament_eval::interp::input::InterpInput::Checked(std::sync::Arc::new(expression)),
+            input,
             parameters,
             SessionLimits::default(),
             &environment,
-            &mut meter,
+            &origins,
+            &mut cursor,
         )
         .and_then(filament_eval::Session::run);
-    (result, meter)
+    (result, AccountingEvidence::at(&cursor))
 }
 
 /// Run `body` on a thread with a 512 KiB stack.

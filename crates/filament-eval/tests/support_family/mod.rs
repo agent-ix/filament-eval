@@ -1,18 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Fixtures for the S2b-S5 node-family tests: composite declarations, node
-//! builders over [`term::Body`], and readers for the charge log.
-//!
-//! Every expected value and charge list in the tests is derived by hand from
-//! the FSpec accounting definition (`filament.value.accounting/v1`) and the
-//! kernel's charge points. None is read from a product run.
+//! builders over [`term::Body`], and readers for caller-owned Cursor snapshots.
 #![allow(dead_code)] // Each integration test uses a different part of this module.
 
 use filament_checked::node::{CaseArm, IndexedKind, NodeId, RecordField, RecordSlot};
 use filament_checked::NodeKind;
 use filament_eval::{Evaluation, FamilyOutcome};
 use filament_exact::{
-    ChargePoint, FieldValue, Identifier, Incomplete, Integer, Meter, NodeKey, Outcome, Presence,
-    Undefined, UnionMember, Value, ValueType, VariantId,
+    FieldValue, Identifier, Incomplete, Integer, NodeKey, Outcome, Presence, Undefined,
+    UnionMember, Value, ValueType, VariantId,
 };
 use filament_semantic_value::declaration::{
     CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment, UnionMemberDeclaration,
@@ -256,15 +252,6 @@ pub fn incomplete(evaluation: &Evaluation) -> Option<&Incomplete> {
         FamilyOutcome::Evaluated(Outcome::Incomplete(record)) => Some(record),
         _ => None,
     }
-}
-
-/// The admitted charges of `meter` as `(point, value_occurrences)` pairs.
-pub fn sized(meter: &Meter) -> Vec<(ChargePoint, Option<u64>)> {
-    meter
-        .admitted_charges()
-        .iter()
-        .map(|charge| (charge.point, charge.value_occurrences))
-        .collect()
 }
 
 /// A present integer slot value.

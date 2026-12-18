@@ -2,8 +2,7 @@
 //! Fixtures for the S5 environment-node tests: a two-package closure for
 //! imported calls, and readers for family-owned results.
 //!
-//! Every expected value and charge list in the tests is derived by hand from
-//! `filament.value.accounting/v1` and FR-403. None is read from a product run.
+//! Route evidence comes from the caller-owned Cursor snapshot.
 #![allow(dead_code)] // Each integration test uses a different part of this module.
 
 use filament_checked::NodeKind;
@@ -13,12 +12,15 @@ use filament_checked::node::Arithmetic;
 use filament_eval::interp::env::ClosureEnvironment;
 use filament_eval::interp::{FunctionClosure, FunctionContinuationVerifier};
 use filament_eval::{
-    CallFailure, Evaluation, FamilyOutcome, FamilyResult, Registry, SessionLimits,
+    CallFailure, CheckedClosure, CheckedOriginMaps, Evaluation, FamilyOutcome, FamilyResult,
+    Registry, SessionLimits,
+    accounting::{checked_event, route_event},
 };
-use filament_exact::{Meter, NodeKey, Value, ValueType};
+use filament_exact::accounting_v2::EventKind;
+use filament_exact::{NodeKey, Value, ValueType};
 use filament_semantic_value::catalog::CatalogCode;
 
-use super::term::{Body, Package, environment, function, key, meter};
+use super::term::{AccountingEvidence, Body, Package, environment, fixture, function, key};
 
 /// The root package's function `top(n: Integer) = callee(n + 1)`, where `callee`
 /// is `imported` in the dependency package.
@@ -80,7 +82,7 @@ pub fn call_across_packages(
     callee_by_name: bool,
     argument: Value,
     work_units: u64,
-) -> (Result<Evaluation, CallFailure>, Meter) {
+) -> (Result<Evaluation, CallFailure>, AccountingEvidence) {
     let root = Package::new(vec![top_function()]);
     let dependency = Package::new(vec![callee_function(callee_by_name)]);
     let mut registry: Registry<FunctionClosure<'_, ClosureEnvironment>> = Registry::qualified(
@@ -88,17 +90,33 @@ pub fn call_across_packages(
         FunctionContinuationVerifier,
     );
     let environment = environment();
-    let mut meter = meter(work_units);
+    let root_graph = root.graph();
+    let dependency_graph = dependency.graph();
+    let units = [&root_graph, &dependency_graph];
+    let origins = CheckedOriginMaps {
+        units: &units,
+        expression: None,
+    };
+    let first = registry
+        .closure()
+        .root_call_site(&key(1), &origins)
+        .map_or_else(
+            || route_event(EventKind::FunctionCall, 1, 0),
+            |origin| checked_event(EventKind::FunctionCall, origin.root, 0),
+        );
+    let mut account = fixture::account(work_units, first);
+    let mut cursor = account.cursor();
     let result = registry
         .begin_call(
             key(1),
             vec![argument],
             SessionLimits::default(),
             &environment,
-            &mut meter,
+            &origins,
+            &mut cursor,
         )
         .and_then(filament_eval::Session::run);
-    (result, meter)
+    (result, AccountingEvidence::at(&cursor))
 }
 
 /// The catalog code and cause of a family-owned refusal, with its location.

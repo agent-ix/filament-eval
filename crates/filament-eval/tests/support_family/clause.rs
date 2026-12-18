@@ -2,9 +2,6 @@
 //! Fixtures for the clause-entry tests: a clause environment that answers from
 //! maps and records its reports, reference and population builders, and
 //! drivers that run a request through `Registry::begin_clause`.
-//!
-//! Every expected value and charge list in the tests is derived by hand or
-//! from a direct kernel call with a fresh meter, never from a product run.
 #![allow(dead_code)] // Each integration test uses a different part of this module.
 
 use std::collections::BTreeMap;
@@ -15,6 +12,7 @@ use filament_checked::model::expression::CheckedExpression;
 use filament_checked::model::observation::Observation;
 use filament_checked::node::NodeId;
 use filament_checked::CheckedBody;
+use filament_eval::accounting::{checked_event, route_event, Account};
 use filament_eval::interp::clause::{
     ClauseEnvironment, ClauseForm, ClauseRequest, PopulationRead, Regime, Side,
 };
@@ -22,18 +20,19 @@ use filament_eval::interp::env::{ClosureEnvironment, ObservedRead, QueryAnswer, 
 use filament_eval::interp::input::InterpInput;
 use filament_eval::interp::view::UnitView;
 use filament_eval::interp::{FunctionClosure, FunctionContinuationVerifier};
-use filament_eval::{CallFailure, Evaluation, Registry, SessionLimits};
-use filament_exact::accounting_v2::Cursor;
+use filament_eval::{
+    CallFailure, CheckedClosure, CheckedOriginMaps, Evaluation, Registry, SessionLimits,
+};
+use filament_exact::accounting_v2::{Cursor, EventKind};
 use filament_exact::{
-    AdmittedCharge, CollectionKind, CollectionType, EffectiveId, LimitKind, Meter, ObjectId,
-    ObjectReference, OriginalDeclarationKey, PopulationId, ScalarLimits, UniverseId, Value,
-    ValueType,
+    CollectionKind, CollectionType, EffectiveId, LimitKind, ObjectId, ObjectReference,
+    OriginalDeclarationKey, PopulationId, ScalarLimits, UniverseId, Value, ValueType,
 };
 use filament_semantic_value::absence::AbsenceMode;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 
-use super::term::{key, Package};
+use super::term::{fixture, key, AccountingEvidence, Package};
 
 /// The scalar limits every run of a comparison shares: `work_units` as given,
 /// every other counter generous.
@@ -199,27 +198,26 @@ impl ClauseEnvironment for StubEnvironment {
     }
 }
 
-/// What one run left behind: its result and everything the meter recorded.
+/// What one run left behind: its result and the Cursor's paid and pending state.
 #[derive(Debug)]
 pub struct Run {
     /// The terminal evaluation or the failure.
     pub result: Result<Evaluation, CallFailure>,
-    /// The admitted charges, in order.
-    pub charges: Vec<AdmittedCharge>,
-    /// The consumed value of each scalar counter, in `LimitKind::ALL` order.
-    pub consumed: Vec<u64>,
+    /// The actual caller-owned accounting snapshot.
+    pub evidence: AccountingEvidence,
 }
 
 impl Run {
-    fn of(result: Result<Evaluation, CallFailure>, meter: &Meter) -> Self {
-        Self {
-            result,
-            charges: meter.admitted_charges().to_vec(),
-            consumed: LimitKind::ALL
-                .iter()
-                .map(|kind| meter.consumed(*kind))
-                .collect(),
-        }
+    /// Read a counter from the actual Cursor snapshot.
+    pub fn consumed(&self, counter: LimitKind) -> u64 {
+        self.evidence.consumed(counter)
+    }
+
+    /// Whether no logical grant was committed during the run.
+    pub fn has_no_paid_counters(&self) -> bool {
+        LimitKind::ALL
+            .iter()
+            .all(|counter| self.evidence.consumed(*counter) == 0)
     }
 
     /// The evaluation, or a panic naming the failure.
@@ -249,17 +247,37 @@ pub fn run_value_entry(
 ) -> Run {
     let mut registry = package.registry();
     let environment = ClosureEnvironment::default();
-    let mut meter = Meter::new(scalar);
+    let graph = package.graph();
+    let units = [&graph];
+    let tables = fixture::Tables::new("expression", [expression.body()]);
+    let origins = CheckedOriginMaps {
+        units: &units,
+        expression: Some(tables.expression()),
+    };
+    let input = InterpInput::Checked(Arc::new(expression.clone()));
+    let first = registry
+        .closure()
+        .expression_root_site(&input, &origins)
+        .map_or_else(
+            || route_event(EventKind::Span, 1, 0),
+            |origin| checked_event(EventKind::Span, origin.root, 0),
+        );
+    let mut account = Account::new(scalar, first).expect("valid clause fixture account");
+    let mut cursor = account.cursor();
     let result = registry
         .begin_expression(
-            InterpInput::Checked(Arc::new(expression.clone())),
+            input,
             parameters,
             session,
             &environment,
-            &mut meter,
+            &origins,
+            &mut cursor,
         )
         .and_then(filament_eval::Session::run);
-    Run::of(result, &meter)
+    Run {
+        result,
+        evidence: AccountingEvidence::at(&cursor),
+    }
 }
 
 /// Run `request` through the clause entry over `package`.
@@ -271,23 +289,75 @@ pub fn run_clause_entry(
     session: SessionLimits,
 ) -> Run {
     let mut registry = package.registry();
-    run_clause_in(&mut registry, request, parameters, scalar, session)
+    run_clause_in(
+        &mut registry,
+        &[package],
+        request,
+        parameters,
+        scalar,
+        session,
+    )
 }
 
 /// Run `request` through the clause entry of `registry`.
 pub fn run_clause_in<E: ValueEnvironment + Default + 'static>(
     registry: &mut Registry<FunctionClosure<'_, E>>,
+    packages: &[&Package],
     request: ClauseRequest,
     parameters: Vec<Value>,
     scalar: ScalarLimits,
     session: SessionLimits,
 ) -> Run {
     let environment = E::default();
-    let mut meter = Meter::new(scalar);
+    let body = match request.form() {
+        ClauseForm::Body(body) => Some((body.unit, body.body.as_ref())),
+        ClauseForm::Expression(_) => None,
+    };
+    let graphs: Vec<_> = packages
+        .iter()
+        .enumerate()
+        .map(|(index, package)| {
+            let extra = body
+                .filter(|(unit, _)| *unit == index)
+                .map(|(_, body)| body);
+            fixture::graph(&package.functions, &package.scope, &package.dispatch, extra)
+        })
+        .collect();
+    let units: Vec<_> = graphs.iter().collect();
+    let tables = match request.form() {
+        ClauseForm::Expression(expression) => {
+            Some(fixture::Tables::new("expression", [expression.body()]))
+        }
+        ClauseForm::Body(_) => None,
+    };
+    let origins = CheckedOriginMaps {
+        units: &units,
+        expression: tables.as_ref().map(fixture::Tables::expression),
+    };
+    let input = InterpInput::Clause(Arc::new(request.clone()));
+    let first = registry
+        .closure()
+        .expression_root_site(&input, &origins)
+        .map_or_else(
+            || route_event(EventKind::Span, 1, 0),
+            |origin| checked_event(EventKind::Span, origin.root, 0),
+        );
+    let mut account = Account::new(scalar, first).expect("valid clause fixture account");
+    let mut cursor = account.cursor();
     let result = registry
-        .begin_clause(request, parameters, session, &environment, &mut meter)
+        .begin_clause(
+            request,
+            parameters,
+            session,
+            &environment,
+            &origins,
+            &mut cursor,
+        )
         .and_then(filament_eval::Session::run);
-    Run::of(result, &meter)
+    Run {
+        result,
+        evidence: AccountingEvidence::at(&cursor),
+    }
 }
 
 /// A registry over the closure `[root, imported]`: `imported` is an imported
@@ -331,7 +401,7 @@ pub fn body_request_at(
             body: Arc::new(body.clone()),
             root,
             slots,
-            frame,
+            frame: frame.into(),
         }),
         regime,
     )

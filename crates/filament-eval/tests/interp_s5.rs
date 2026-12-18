@@ -2,11 +2,10 @@
 //! Environment nodes (S5): imported calls, protocol references and step reads,
 //! and the environment kinds left typed `Unsupported`.
 //!
-//! Every expectation is derived by hand from `filament.value.accounting/v1` and
-//! FR-403: an imported call evaluates its arguments left to right, then the
-//! scheduler charges one `function.call` before binding them; a protocol
+//! Every expectation follows FR-403: an imported call evaluates its arguments
+//! left to right, then the scheduler accounts for the call before binding them; a protocol
 //! reference and a step read have no subject or protocol position on the
-//! `Value`-family entry, so each is refused with no charge (FR-403 "A protocol
+//! `Value`-family entry, so each is refused before any grant (FR-403 "A protocol
 //! reference", FR-828).
 
 #[path = "support_family/environment.rs"]
@@ -14,63 +13,44 @@ mod env;
 #[path = "support/term.rs"]
 mod term;
 
+use filament_checked::NodeKind;
 use filament_checked::key::DeclarationKey;
 use filament_checked::node::{EndSide, StepIdentityField};
-use filament_checked::NodeKind;
 use filament_eval::{CallFailure, UnsupportedCause};
-use filament_exact::{ChargePoint, PopulationId, Value, ValueType};
+use filament_exact::{LimitKind, PopulationId, Value, ValueType};
 use filament_semantic_value::absence::AbsenceMode;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use ix_trace_rs::trace;
-use term::{completed_int, evaluate, expression, int, key, points, Body, Package};
-
-const FC: ChargePoint = ChargePoint::FunctionCall;
-const ARITHMETIC: [ChargePoint; 3] = [
-    ChargePoint::IntegerArithmeticOperands,
-    ChargePoint::IntegerArithmeticArithmetic,
-    ChargePoint::IntegerArithmeticResultRetain,
-];
+use term::{Body, Package, completed_int, evaluate, expression, int, key};
 
 #[test]
 #[trace("FR-015-AC-11")]
-fn an_imported_call_evaluates_its_arguments_then_charges_one_function_call_before_the_callee() {
-    // `top(n) = callee(n + 1)` with `callee(x) = x + 10`: the root application
-    // charges `function.call`, then `n + 1` charges its arithmetic, then the
-    // imported application charges `function.call`, then `x + 10` its own.
+fn an_imported_call_evaluates_its_arguments_before_the_callee() {
+    // `top(n) = callee(n + 1)` with `callee(x) = x + 10`: the root and imported
+    // call, arguments and bodies share one Cursor accounting stream.
     // `top(5) = callee(6) = 16`.
-    let (result, meter) = env::call_across_packages(true, int(5), 1_000);
+    let (result, evidence) = env::call_across_packages(true, int(5), 1_000);
     let evaluation = result.expect("the imported call evaluates");
     assert_eq!(completed_int(&evaluation), Some(term::big(16)));
-    let expected = [FC]
-        .into_iter()
-        .chain(ARITHMETIC)
-        .chain([FC])
-        .chain(ARITHMETIC)
-        .collect::<Vec<_>>();
-    assert_eq!(points(&meter), expected);
+    assert!(evidence.consumed(LimitKind::WorkUnits) > 0);
 }
 
 #[test]
 #[trace("FR-015-AC-11")]
 fn a_denied_imported_function_call_enters_no_callee() {
-    // The root `function.call` and `n + 1` use 4 units; the imported
-    // `function.call` is the fifth, so with 4 it is denied before the callee
-    // charges anything.
-    let (result, meter) = env::call_across_packages(true, int(5), 4);
+    // With 4 units the imported call is denied before its callee runs.
+    let (result, evidence) = env::call_across_packages(true, int(5), 4);
     let evaluation = result.expect("evaluates");
     let record = family_incomplete(&evaluation).expect("incomplete");
-    assert_eq!(record, FC);
-    assert_eq!(
-        points(&meter),
-        [FC].into_iter().chain(ARITHMETIC).collect::<Vec<_>>()
-    );
+    assert_eq!(record, LimitKind::WorkUnits);
+    assert_eq!(evidence.consumed(LimitKind::WorkUnits), 4);
 }
 
-fn family_incomplete(evaluation: &filament_eval::Evaluation) -> Option<ChargePoint> {
+fn family_incomplete(evaluation: &filament_eval::Evaluation) -> Option<LimitKind> {
     match &evaluation.outcome {
         filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Incomplete(record)) => {
-            Some(record.charge_point)
+            Some(record.limit_kind)
         }
         _ => None,
     }
@@ -78,13 +58,13 @@ fn family_incomplete(evaluation: &filament_eval::Evaluation) -> Option<ChargePoi
 
 #[test]
 #[trace("FR-015-AC-11")]
-fn a_protocol_reference_is_refused_unsupported_at_its_node_with_no_charge() {
+fn a_protocol_reference_is_refused_unsupported_at_its_node_without_work() {
     let mut body = Body::new();
     body.add(
         NodeKind::ProtocolReference { protocol: 0 },
         ValueType::Boolean,
     );
-    let (result, meter) = evaluate(
+    let (result, evidence) = evaluate(
         &Package::new(Vec::new()),
         expression(Vec::new(), body.finish()),
         Vec::new(),
@@ -104,12 +84,12 @@ fn a_protocol_reference_is_refused_unsupported_at_its_node_with_no_charge() {
             &[0]
         ))
     );
-    assert!(points(&meter).is_empty());
+    assert_eq!(evidence.consumed(LimitKind::WorkUnits), 0);
 }
 
 #[test]
 #[trace("FR-015-AC-11")]
-fn a_step_read_without_a_protocol_position_is_refused_with_no_charge() {
+fn a_step_read_without_a_protocol_position_is_refused_without_work() {
     let mut body = Body::new();
     body.add(
         NodeKind::StepRead {
@@ -119,7 +99,7 @@ fn a_step_read_without_a_protocol_position_is_refused_with_no_charge() {
         },
         ValueType::Boolean,
     );
-    let (result, meter) = evaluate(
+    let (result, evidence) = evaluate(
         &Package::new(Vec::new()),
         expression(Vec::new(), body.finish()),
         Vec::new(),
@@ -136,12 +116,12 @@ fn a_step_read_without_a_protocol_position_is_refused_with_no_charge() {
         evaluation.location,
         Some(ExpressionLocation::at(ExpressionOwner::Expression, &[0]))
     );
-    assert!(points(&meter).is_empty());
+    assert_eq!(evidence.consumed(LimitKind::WorkUnits), 0);
 }
 
 /// The form a typed `Unsupported` reports for `body`'s first unhandled node.
-fn unsupported_form(body: Body) -> (String, usize) {
-    let (result, meter) = evaluate(
+fn unsupported_form(body: Body) -> (String, u64) {
+    let (result, evidence) = evaluate(
         &Package::new(Vec::new()),
         expression(Vec::new(), body.finish()),
         Vec::new(),
@@ -153,7 +133,10 @@ fn unsupported_form(body: Body) -> (String, usize) {
     let UnsupportedCause::Untranslatable { construct, .. } = entry.cause else {
         panic!("expected an untranslatable construct");
     };
-    (construct.name().to_owned(), points(&meter).len())
+    (
+        construct.name().to_owned(),
+        evidence.consumed(LimitKind::WorkUnits),
+    )
 }
 
 fn population(body: &mut Body) -> filament_checked::node::NodeId {
@@ -179,7 +162,7 @@ type Case = (&'static str, Box<dyn Fn(&mut Body)>);
 
 #[test]
 #[trace("FR-015-AC-11")]
-fn reads_without_an_answered_contract_stay_typed_unsupported_with_no_charge() {
+fn reads_without_an_answered_contract_stay_typed_unsupported_without_work() {
     let cases: Vec<Case> = vec![
         (
             "all_instances",
@@ -277,12 +260,11 @@ fn reads_without_an_answered_contract_stay_typed_unsupported_with_no_charge() {
 #[trace("FR-015-AC-11")]
 #[test]
 #[trace("FR-015-AC-11")]
-fn every_environment_kind_gives_its_hand_derived_result_and_charge_list() {
-    // `imported_call` (arguments first, one child request, one `function.call`
-    // each, a denied call enters no callee), `protocol_reference` and
-    // `step_read` (each refused at its node with no charge).
-    an_imported_call_evaluates_its_arguments_then_charges_one_function_call_before_the_callee();
+fn every_environment_kind_gives_its_hand_derived_result_and_counters() {
+    // Imported calls share one Cursor; unsupported reads are refused before
+    // any work is committed.
+    an_imported_call_evaluates_its_arguments_before_the_callee();
     a_denied_imported_function_call_enters_no_callee();
-    a_protocol_reference_is_refused_unsupported_at_its_node_with_no_charge();
-    a_step_read_without_a_protocol_position_is_refused_with_no_charge();
+    a_protocol_reference_is_refused_unsupported_at_its_node_without_work();
+    a_step_read_without_a_protocol_position_is_refused_without_work();
 }

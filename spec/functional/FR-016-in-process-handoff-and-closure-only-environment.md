@@ -50,13 +50,22 @@ and it admits a call's arguments and arity before any charge.
 7. **Continuation preflight.** `Begin` SHALL require a valid
    `ContinuationFootprint` for all reachable interpreter tasks and every
    registered host body. Expression entry and nested call entry SHALL also
-   require a valid declaration for the task they enter. Inline metadata
-   SHALL match the concrete shipped task layout, and fixed continuation
-   metadata including retained out-of-line backing SHALL fit within the
-   128-byte adapter portion of each live frame. Variable payloads SHALL be
-   attributed to existing admitted occurrences or span/bulk capacity.
-   Missing or invalid declarations refuse preflight before plan selection
-   or factory invocation.
+   require a valid declaration for the task they enter. The interpreted
+   task's inline size SHALL match its concrete target layout (160 bytes on
+   the declared 64-bit targets and 80 bytes on thumbv7em-none-eabi). Each
+   per-frame envelope SHALL include the concrete scheduler frame stride,
+   the host's boxed body allocation where applicable, every declared binding
+   slot at `size_of::<Option<Value>>()`, and the verified heap bound H.
+   H SHALL include work, value and loss stack backing not covered by
+   existing grants, spare capacity and growth overlap, boxed continuation
+   state, captured backing, and the pending child `Evaluation` box and its
+   owned backing. Its allocation bounds SHALL be derived from the checked
+   body, the reference cursor, fixed layout or explicitly named caller
+   limits. Variable payloads attributed to admitted occurrences or span/bulk
+   capacity SHALL be counted once. Missing, unproved, inconsistent or
+   unrepresentable declarations refuse preflight before plan selection or
+   factory invocation. The target layout assertions in FR-015 apply to the
+   actual shipped types.
 
 ## Acceptance Criteria
 
@@ -69,7 +78,7 @@ and it admits a call's arguments and arity before any charge.
 | FR-016-AC-5 | An evaluation over a counting environment performs exactly the environment reads the program's nodes require, in program order, and a program with no object node performs none. | Test (TC-006) |
 | FR-016-AC-6 | `cargo tree -p filament-eval -e normal,features -i filament-checked` lists no `construct` feature; `filament-checked` is a normal dependency with default features off. | Inspection |
 | FR-016-AC-7 | A session and its nested evaluations use the caller's exclusive cursor, with one paid prefix across suspensions and resumptions. | Test (TC-006) |
-| FR-016-AC-8 | A begin with a missing declaration, task inline-size mismatch or over-envelope continuation refuses before plan selection or factory invocation; expression and nested entry enforce the same declaration contract. | Test (TC-006) |
+| FR-016-AC-8 | A begin with a missing or unproved declaration, task inline-size mismatch, inconsistent capacity bound or unrepresentable frame envelope refuses before plan selection or factory invocation; expression and nested entry enforce the same declaration contract. | Test (TC-006) |
 
 ## Dependencies
 

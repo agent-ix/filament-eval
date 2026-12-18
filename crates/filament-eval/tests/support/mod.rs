@@ -490,6 +490,32 @@ fn reference(binding_slots: usize, pending_arity: usize) -> ReferenceCursorBound
     }
 }
 
+fn expression_parts(expression: &Expression) -> (usize, ReferenceCursorBounds) {
+    match expression {
+        Expression::Literal(_) => (0, reference(0, 0)),
+        Expression::Apply { .. } => (1, reference(0, 1)),
+        Expression::ApplyWith { parameters, .. } => (2, reference(*parameters, 1)),
+        Expression::Nested { .. } => (3, reference(0, 2)),
+    }
+}
+
+fn expression_reference(expression: &Expression) -> ReferenceCursorBounds {
+    expression_parts(expression).1
+}
+
+fn checked_origins_cover(
+    body: &CheckedBody,
+    scope: OriginScope,
+    origins: &dyn CheckedOrigins,
+) -> bool {
+    body.try_for_each_node_with_work(&mut |_| Ok::<(), ()>(()), &mut |node| {
+        CheckedOrigin::from_node(scope, node, origins)
+            .map(|_| ())
+            .ok_or(())
+    })
+    .is_ok()
+}
+
 /// The fixture state keeps the expression-role text and any separately saved
 /// argument slice. Its task arrays and other scalar state are inline.
 pub fn footprint<T>(
@@ -555,7 +581,7 @@ impl ToyVerifier {
 impl ContinuationVerifier<Toy> for ToyVerifier {
     fn callable(
         &self,
-        closure: &Toy,
+        _closure: &Toy,
         callable: &NodeKey,
         factory: Option<&dyn BodyFactory>,
         provided: Option<&ReferenceCursorBounds>,
@@ -565,7 +591,10 @@ impl ContinuationVerifier<Toy> for ToyVerifier {
         if read_map.is_some() {
             return None;
         }
-        let reference = closure.callable_reference_bounds(callable, limits)?;
+        let reference = reference(
+            Toy::arity(callable),
+            Toy::pending_arity(callable),
+        );
         if provided != Some(&reference) {
             return None;
         }
@@ -627,14 +656,14 @@ impl ContinuationVerifier<Toy> for ToyVerifier {
 
     fn expression(
         &self,
-        closure: &Toy,
+        _closure: &Toy,
         expression: &Expression,
         provided: &ReferenceCursorBounds,
         read_map: Option<&filament_eval::interp::clause::ReadMap>,
         limits: SessionLimits,
     ) -> Option<QualifiedContinuation> {
         if read_map.is_some()
-            || closure.expression_reference_bounds(expression, limits)? != *provided
+            || expression_reference(expression) != *provided
         {
             return None;
         }
@@ -713,6 +742,7 @@ impl CheckedClosure for Toy {
     fn callable_reference_bounds(
         &self,
         callable: &NodeKey,
+        origins: &dyn CheckedOrigins,
         _: SessionLimits,
     ) -> Option<ReferenceCursorBounds> {
         let function = self
@@ -721,6 +751,13 @@ impl CheckedClosure for Toy {
             .functions()
             .iter()
             .find(|f| f.identity() == callable)?;
+        if !checked_origins_cover(
+            function.body(),
+            OriginScope::Unit(0),
+            origins,
+        ) {
+            return None;
+        }
         Some(reference(
             function.parameters().len(),
             Self::pending_arity(callable),
@@ -730,19 +767,16 @@ impl CheckedClosure for Toy {
     fn expression_reference_bounds(
         &self,
         expression: &Expression,
+        origins: &dyn CheckedOrigins,
         _: SessionLimits,
     ) -> Option<ReferenceCursorBounds> {
-        let bounds = match expression {
-            Expression::Literal(_) => reference(0, 0),
-            Expression::Apply { .. } => reference(0, 1),
-            Expression::ApplyWith { parameters, .. } => reference(*parameters, 1),
-            Expression::Nested { .. } => reference(0, 2),
-        };
-        Some(bounds)
+        let (index, bounds) = expression_parts(expression);
+        checked_origins_cover(&self.expression_bodies[index], OriginScope::Expression, origins)
+            .then_some(bounds)
     }
 
     fn continuation_footprint(&self, callable: &NodeKey) -> Option<ContinuationFootprint> {
-        let bounds = self.callable_reference_bounds(callable, SessionLimits::default())?;
+        let bounds = reference(Self::arity(callable), Self::pending_arity(callable));
         Some(toy_footprint(bounds, Self::retained_arguments(callable)))
     }
 
@@ -750,7 +784,7 @@ impl CheckedClosure for Toy {
         &self,
         expression: &Expression,
     ) -> Option<ContinuationFootprint> {
-        let bounds = self.expression_reference_bounds(expression, SessionLimits::default())?;
+        let bounds = expression_parts(expression).1;
         Some(toy_footprint(bounds, 0))
     }
 

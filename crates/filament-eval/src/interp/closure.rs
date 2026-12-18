@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use core::marker::PhantomData;
 use core::mem::size_of;
 
-use filament_checked::node::{CheckedBody, NodeKind};
+use filament_checked::node::{CheckedBody, CheckedNode, NodeKind};
 use filament_exact::accounting_v2::Cursor;
 use filament_exact::{NodeKey, Value};
 use filament_semantic_value::call::InputRefusal;
@@ -58,8 +58,13 @@ impl<'g, E: ValueEnvironment + 'static> ContinuationVerifier<FunctionClosure<'g,
         // cursor. Still derive against this exact invocation's limits below;
         // a future limit-dependent component cannot be silently skipped.
         let declared = closure.continuation_footprint(callable)?;
-        let derived = closure.callable_reference_bounds(callable, limits)?;
+        let located = closure.callables.callable(callable)?;
+        let state = closure.state_of(located).ok()?;
+        let derived = reference_bounds(state.body().body(), state.slots(), 0)?;
         if reference != Some(&derived)
+            || declared.work_items < derived.work_items
+            || declared.pending_arity < derived.pending_arity
+            || declared.binding_slots < derived.binding_slots
             || derived.read_map_entries != read_map.map_or(0, clause::ReadMap::len)
         {
             return None;
@@ -78,8 +83,12 @@ impl<'g, E: ValueEnvironment + 'static> ContinuationVerifier<FunctionClosure<'g,
         limits: crate::SessionLimits,
     ) -> Option<QualifiedContinuation> {
         let declared = closure.expression_continuation_footprint(expression)?;
-        let derived = closure.expression_reference_bounds(expression, limits)?;
+        let (body, slots, read_map_entries, _) = expression_parts(expression)?;
+        let derived = reference_bounds(body, slots, read_map_entries)?;
         if reference != &derived
+            || declared.work_items < derived.work_items
+            || declared.pending_arity < derived.pending_arity
+            || declared.binding_slots < derived.binding_slots
             || derived.read_map_entries != read_map.map_or(0, clause::ReadMap::len)
         {
             return None;
@@ -257,17 +266,25 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
     fn callable_reference_bounds(
         &self,
         callable: &NodeKey,
+        origins: &dyn CheckedOrigins,
         _limits: crate::SessionLimits,
     ) -> Option<ReferenceCursorBounds> {
         let located = self.callables.callable(callable)?;
         let state = self.state_of(located).ok()?;
         let body = state.body().body();
-        reference_bounds(body, state.slots(), 0)
+        reference_bounds_checked(
+            body,
+            state.slots(),
+            0,
+            OriginScope::Unit(located.unit),
+            origins,
+        )
     }
 
     fn continuation_footprint(&self, callable: &NodeKey) -> Option<ContinuationFootprint> {
-        let reference =
-            self.callable_reference_bounds(callable, crate::SessionLimits::default())?;
+        let located = self.callables.callable(callable)?;
+        let state = self.state_of(located).ok()?;
+        let reference = reference_bounds(state.body().body(), state.slots(), 0)?;
         Some(interpreter_footprint(reference))
     }
 
@@ -278,36 +295,19 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
     fn expression_reference_bounds(
         &self,
         expression: &InterpInput,
+        origins: &dyn CheckedOrigins,
         _limits: crate::SessionLimits,
     ) -> Option<ReferenceCursorBounds> {
-        let (body, slots, read_map_entries) = match expression {
-            InterpInput::Checked(checked) => (checked.body(), checked.slots(), 0),
-            InterpInput::Clause(request) => match request.form() {
-                clause::ClauseForm::Expression(checked) => {
-                    (checked.body(), checked.slots(), request.read_map().len())
-                }
-                clause::ClauseForm::Body(form) => {
-                    let body = form.body.as_ref();
-                    if form.root.index() >= body.len() {
-                        return None;
-                    }
-                    (
-                        body,
-                        form.slots.max(form.frame.len()),
-                        request.read_map().len(),
-                    )
-                }
-            },
-        };
-        reference_bounds(body, slots, read_map_entries)
+        let (body, slots, read_map_entries, scope) = expression_parts(expression)?;
+        reference_bounds_checked(body, slots, read_map_entries, scope, origins)
     }
 
     fn expression_continuation_footprint(
         &self,
         expression: &InterpInput,
     ) -> Option<ContinuationFootprint> {
-        let reference =
-            self.expression_reference_bounds(expression, crate::SessionLimits::default())?;
+        let (body, slots, read_map_entries, _) = expression_parts(expression)?;
+        let reference = reference_bounds(body, slots, read_map_entries)?;
         Some(interpreter_footprint(reference))
     }
 
@@ -589,6 +589,30 @@ fn reference_bounds(
     binding_slots: usize,
     read_map_entries: usize,
 ) -> Option<ReferenceCursorBounds> {
+    reference_bounds_with_origin(body, binding_slots, read_map_entries, |_| true)
+}
+
+/// The origin-aware form used by preflight. Every actual arena node visited
+/// by the reference pass must resolve through the checker-minted provenance
+/// source in the body's scope.
+fn reference_bounds_checked(
+    body: &CheckedBody,
+    binding_slots: usize,
+    read_map_entries: usize,
+    scope: OriginScope,
+    origins: &dyn CheckedOrigins,
+) -> Option<ReferenceCursorBounds> {
+    reference_bounds_with_origin(body, binding_slots, read_map_entries, |node| {
+        CheckedOrigin::from_node(scope, node, origins).is_some()
+    })
+}
+
+fn reference_bounds_with_origin(
+    body: &CheckedBody,
+    binding_slots: usize,
+    read_map_entries: usize,
+    mut has_origin: impl FnMut(CheckedNode<'_>) -> bool,
+) -> Option<ReferenceCursorBounds> {
     let traversal_ceiling = u64::try_from(body.len()).ok()?.checked_add(2)?;
     let mut remaining = traversal_ceiling;
     let mut pending_arity = 0usize;
@@ -599,6 +623,9 @@ fn reference_bounds(
             Ok::<(), ()>(())
         },
         &mut |node| {
+            if !has_origin(node) {
+                return Err(());
+            }
             match node.kind() {
                 NodeKind::Call { arguments, .. } | NodeKind::ImportedCall { arguments, .. } => {
                     pending_arity = pending_arity.max(arguments.len());
@@ -627,6 +654,40 @@ fn reference_bounds(
         // The count is a conservative checked-plan upper bound.
         anchor_entries,
     })
+}
+
+/// Resolve the actual checked plan, its frame size, retained read-map size,
+/// and occurrence scope for one expression entry.
+fn expression_parts(
+    expression: &InterpInput,
+) -> Option<(&CheckedBody, usize, usize, OriginScope)> {
+    match expression {
+        InterpInput::Checked(checked) => Some((
+            checked.body(),
+            checked.slots(),
+            0,
+            OriginScope::Expression,
+        )),
+        InterpInput::Clause(request) => match request.form() {
+            clause::ClauseForm::Expression(checked) => Some((
+                checked.body(),
+                checked.slots(),
+                request.read_map().len(),
+                OriginScope::Expression,
+            )),
+            clause::ClauseForm::Body(form) => {
+                if form.root.index() >= form.body.len() {
+                    return None;
+                }
+                Some((
+                    &form.body,
+                    form.slots.max(form.frame.len()),
+                    request.read_map().len(),
+                    OriginScope::Unit(form.unit),
+                ))
+            }
+        },
+    }
 }
 
 /// The first frame of a body: `arguments` in the first slots, `root` entered.

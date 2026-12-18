@@ -8,12 +8,17 @@
 //! the evaluation result vocabulary ([`Evaluation`], [`CallFailure`],
 //! [`FamilyOutcome`]).
 //!
+//! Each application has one [`Session`] bound to the caller's exclusive
+//! `filament_exact::accounting_v2::Cursor`. Interpreted transitions and host
+//! body transitions receive that same cursor through [`CheckedClosure::advance`]
+//! and [`Body::resume`]. The evaluator exposes no accounting-policy selector.
+//!
 //! # One scheduler, two kinds of body
 //!
 //! Interpreted checked code and registered host bodies run on one explicit
 //! heap task stack, so no evaluation step recurses on the native stack in
 //! proportion to call depth, and there is no depth ceiling: the bounds are the
-//! logical work grants in the one selected accounting stream and the
+//! logical work grants in the caller-provided accounting stream and the
 //! application's live-occurrence limit ([`SessionLimits`], FR-011 and
 //! [`LiveContext`], FR-013). A
 //! body that applies a callee never calls an evaluator. It returns a

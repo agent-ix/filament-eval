@@ -12,7 +12,7 @@ use filament_checked::model::occurrence::OccurrenceMap;
 use filament_checked::model::scope::CheckedScopeView;
 use filament_checked::{CheckedBody, CheckedGraph};
 use filament_eval::accounting::Account;
-use filament_eval::CheckedExpressionOrigins;
+use filament_eval::{CheckedExpressionOrigins, CheckedOriginMaps, CheckedOrigins, OriginScope};
 use filament_exact::accounting_v2::{Cursor, EventDescriptor, PaidSnapshot};
 use filament_exact::{LimitKind, NodeKey, Origin, PathSegment, ScalarLimits};
 use filament_semantic_value::checking::CheckingLimits;
@@ -69,6 +69,73 @@ impl AccountingEvidence {
 pub struct Tables {
     pub keys: NodeKeyTable,
     pub occurrences: OccurrenceMap<ExpressionLocation>,
+}
+
+/// One provenance bundle for a synthetic fixture run. The unit graphs and
+/// optional standalone bodies are the only sources; callers cannot supply a
+/// separately assembled key or occurrence map.
+pub struct OriginSource<'a> {
+    units: Vec<&'a CheckedGraph>,
+    expression: Option<Tables>,
+}
+
+impl<'a> OriginSource<'a> {
+    /// Build provenance from checked unit graphs, with no standalone input.
+    pub fn units(units: impl IntoIterator<Item = &'a CheckedGraph>) -> Self {
+        Self {
+            units: units.into_iter().collect(),
+            expression: None,
+        }
+    }
+
+    /// Add the checked expression bodies for a standalone value or clause
+    /// expression entry. Keys and occurrences are minted from those bodies.
+    pub fn with_expressions(
+        mut self,
+        scope: &str,
+        bodies: impl IntoIterator<Item = &'a CheckedBody>,
+    ) -> Self {
+        self.expression = Some(Tables::new(scope, bodies));
+        self
+    }
+
+    /// Borrow the complete origin source consumed by production preflight.
+    pub fn checked(&self) -> CheckedOriginMaps<'_> {
+        CheckedOriginMaps {
+            units: &self.units,
+            expression: self.expression.as_ref().map(Tables::expression),
+        }
+    }
+}
+
+impl CheckedOrigins for OriginSource<'_> {
+    fn at(
+        &self,
+        scope: OriginScope,
+        path: &ExpressionLocation,
+    ) -> &[(NodeKey, Origin)] {
+        match scope {
+            OriginScope::Unit(unit) => self
+                .units
+                .get(unit)
+                .map_or(&[], |graph| graph.occurrences().at(path)),
+            OriginScope::Expression => self
+                .expression
+                .as_ref()
+                .map_or(&[], |tables| tables.occurrences.at(path)),
+        }
+    }
+
+    fn node_key(
+        &self,
+        scope: OriginScope,
+        node: filament_checked::node::CheckedNode<'_>,
+    ) -> Option<&NodeKey> {
+        match scope {
+            OriginScope::Unit(unit) => self.units.get(unit)?.node_key(node),
+            OriginScope::Expression => self.expression.as_ref()?.keys.node_key(node),
+        }
+    }
 }
 
 impl Tables {

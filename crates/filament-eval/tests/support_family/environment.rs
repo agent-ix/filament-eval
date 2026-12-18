@@ -12,7 +12,7 @@ use filament_checked::node::Arithmetic;
 use filament_eval::interp::env::ClosureEnvironment;
 use filament_eval::interp::{FunctionClosure, FunctionContinuationVerifier};
 use filament_eval::{
-    CallFailure, CheckedClosure, CheckedOriginMaps, Evaluation, FamilyOutcome, FamilyResult,
+    CallFailure, CheckedClosure, Evaluation, FamilyOutcome, FamilyResult,
     Registry, SessionLimits,
     accounting::{checked_event, route_event},
 };
@@ -92,11 +92,8 @@ pub fn call_across_packages(
     let environment = environment();
     let root_graph = root.graph();
     let dependency_graph = dependency.graph();
-    let units = [&root_graph, &dependency_graph];
-    let origins = CheckedOriginMaps {
-        units: &units,
-        expression: None,
-    };
+    let origin_source = fixture::OriginSource::units([&root_graph, &dependency_graph]);
+    let origins = origin_source.checked();
     let first = registry
         .closure()
         .root_call_site(&key(1), &origins)

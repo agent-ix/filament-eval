@@ -297,11 +297,8 @@ fn population_parameter_runs() {
             maximum,
         };
         let graph = package.graph();
-        let units = [&graph];
-        let origins = filament_eval::CheckedOriginMaps {
-            units: &units,
-            expression: None,
-        };
+        let origin_source = term::fixture::OriginSource::units([&graph]);
+        let origins = origin_source.checked();
         let mut account = term::call_account(&registry, &origins, &key(3), 1_000);
         let mut meter = account.cursor();
         let result = registry
@@ -342,11 +339,8 @@ fn cancelled_handle_before_charge() {
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Deadline);
     let graph = package.graph();
-    let units = [&graph];
-    let origins = filament_eval::CheckedOriginMaps {
-        units: &units,
-        expression: None,
-    };
+    let origin_source = term::fixture::OriginSource::units([&graph]);
+    let origins = origin_source.checked();
     let mut account =
         term::call_account(&registry, &origins, &key(1), 10_000).with_cancel(cancel.clone());
     let mut meter = account.cursor();
@@ -643,11 +637,8 @@ fn counting_environment_sees_no_reads_for_a_program_with_no_object_node() {
         reads: RefCell::new(Vec::new()),
     };
     let graph = package.graph();
-    let units = [&graph];
-    let origins = filament_eval::CheckedOriginMaps {
-        units: &units,
-        expression: None,
-    };
+    let origin_source = term::fixture::OriginSource::units([&graph]);
+    let origins = origin_source.checked();
     let mut account = term::call_account(&registry, &origins, &key(1), 10_000);
     let mut meter = account.cursor();
     let evaluation = registry
@@ -685,11 +676,8 @@ fn counting_environment_sees_no_reads_for_a_program_with_no_object_node() {
         reads: RefCell::new(Vec::new()),
     };
     let graph = package.graph();
-    let units = [&graph];
-    let origins = filament_eval::CheckedOriginMaps {
-        units: &units,
-        expression: None,
-    };
+    let origin_source = term::fixture::OriginSource::units([&graph]);
+    let origins = origin_source.checked();
     let mut account = term::call_account(&registry, &origins, &key(4), 10_000);
     let mut meter = account.cursor();
     let refused = registry.begin_call(
@@ -733,11 +721,8 @@ fn counting_environment_sees_no_reads_for_a_program_with_no_object_node() {
         reads: RefCell::new(Vec::new()),
     };
     let graph = package.graph();
-    let units = [&graph];
-    let origins = filament_eval::CheckedOriginMaps {
-        units: &units,
-        expression: None,
-    };
+    let origin_source = term::fixture::OriginSource::units([&graph]);
+    let origins = origin_source.checked();
     let mut account = term::call_account(&registry, &origins, &key(5), 10_000);
     let mut meter = account.cursor();
     let evaluation = registry

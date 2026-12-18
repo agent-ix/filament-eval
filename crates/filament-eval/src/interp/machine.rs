@@ -25,7 +25,7 @@ use filament_semantic_value::loss::LocatedLoss;
 
 use crate::accounting::{self, AccountingStop, PaidSpan};
 use crate::body::{BodyFailure, ChildRequest, Transition};
-use crate::origins::{self, CheckedOrigin, CheckedOrigins, OriginScope};
+use crate::origins::{self, CheckedOrigins, OriginScope};
 use crate::result::{Evaluation, FamilyOutcome};
 
 use super::clause::{ClauseState, ClauseTask};
@@ -151,8 +151,6 @@ pub(crate) struct Machine<'m, 'account> {
     pub(crate) root: &'m Location,
     /// The session's exclusive caller-owned accounting cursor.
     pub(crate) cursor: &'m mut Cursor<'account>,
-    /// The checker-minted root origin for this frame.
-    pub(crate) origin: &'m CheckedOrigin,
     /// The paid ordinary span in this finite frame transition. A body-root
     /// entry and a resumption after a child both start empty.
     pub(crate) span: PaidSpan,
@@ -164,12 +162,6 @@ pub(crate) struct Machine<'m, 'account> {
 }
 
 impl Machine<'_, '_> {
-    /// Resolve a checked expression path to its checker-minted Exact
-    /// expression location in this frame's scope.
-    pub(crate) fn location_at(&self, path: &ExpressionLocation) -> Option<Location> {
-        self.origin.location_at(self.origins, path)
-    }
-
     /// Whether the next reached scalar action needs its span grant. The
     /// reference owner fixes the actual next descriptor before such a grant.
     pub(crate) const fn needs_span(&self) -> bool {

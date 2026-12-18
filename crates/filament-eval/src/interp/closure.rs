@@ -483,7 +483,7 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
         _context: &mut LiveContext,
         _environment: &E,
         cursor: &mut Cursor<'_>,
-        origin: &crate::origins::CheckedOrigin,
+        _origin: &crate::origins::CheckedOrigin,
         origins: &dyn CheckedOrigins,
     ) -> Result<Transition, BodyFailure> {
         let Task {
@@ -532,7 +532,6 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
             state,
             root,
             cursor,
-            origin,
             span: crate::accounting::PaidSpan::default(),
             origins,
             origin_scope,

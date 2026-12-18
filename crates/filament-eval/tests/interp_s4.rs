@@ -16,7 +16,7 @@ mod term;
 use filament_checked::node::{Arithmetic, Visit};
 use filament_checked::NodeKind;
 use filament_eval::{
-    CallFailure, CheckedOrigin, CheckedOriginMaps, Evaluation, OriginScope, UnsupportedCause,
+    CallFailure, CheckedOrigin, Evaluation, OriginScope, UnsupportedCause,
 };
 use filament_exact::{
     CollectionKind, Integer, LimitKind, Location, OrderingOperator, Outcome, Refusal, Undefined,
@@ -46,11 +46,9 @@ fn package() -> Package {
 }
 
 fn checked_root(body: &filament_checked::CheckedBody) -> Location {
-    let tables = term::fixture::Tables::new("expression", [body]);
-    let origins = CheckedOriginMaps {
-        units: &[],
-        expression: Some(tables.expression()),
-    };
+    let origin_source = term::fixture::OriginSource::units([])
+        .with_expressions("expression", [body]);
+    let origins = origin_source.checked();
     CheckedOrigin::from_node(OriginScope::Expression, body.root(), &origins)
         .expect("the fixture root has checker-owned provenance")
         .root

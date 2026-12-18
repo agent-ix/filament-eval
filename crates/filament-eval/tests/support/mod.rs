@@ -31,7 +31,7 @@ use filament_eval::accounting::{
 };
 use filament_eval::{
     BackingBound, Body, BodyFactory, BodyFailure, BoundBasis, CallFailure, CheckedClosure,
-    CheckedOrigin, CheckedOriginMaps, CheckedOrigins, ChildRequest, ContinuationFootprint,
+    CheckedOrigin, CheckedOrigins, ChildRequest, ContinuationFootprint,
     ContinuationVerifier, Evaluation, FamilyOutcome, HeapBound, LiveContext, OriginScope,
     QualifiedContinuation, ReferenceCursorBounds, RequestRefusal, Resume, SessionLimits, Signature,
     Transition,
@@ -310,8 +310,8 @@ fn checked_root(location: ExpressionLocation) -> CheckedBody {
     .expect("fixture body root")
 }
 
-fn checked_toy() -> &'static (CheckedGraph, [CheckedBody; 4], fixture::Tables) {
-    static CHECKED: OnceLock<(CheckedGraph, [CheckedBody; 4], fixture::Tables)> = OnceLock::new();
+fn checked_toy() -> &'static (CheckedGraph, [CheckedBody; 4]) {
+    static CHECKED: OnceLock<(CheckedGraph, [CheckedBody; 4])> = OnceLock::new();
     CHECKED.get_or_init(|| {
         let functions = construct::checked_functions(
             Toy::admitted_keys()
@@ -337,24 +337,22 @@ fn checked_toy() -> &'static (CheckedGraph, [CheckedBody; 4], fixture::Tables) {
         );
         let graph = fixture::graph(&functions, &Default::default(), &[], []);
         let expression_bodies = std::array::from_fn(|_| checked_root(site()));
-        let expression_tables = fixture::Tables::new("toy_expression", &expression_bodies);
-        (graph, expression_bodies, expression_tables)
+        (graph, expression_bodies)
     })
 }
 
-pub fn origins() -> &'static CheckedOriginMaps<'static> {
-    static UNITS: OnceLock<[&'static CheckedGraph; 1]> = OnceLock::new();
-    static ORIGINS: OnceLock<CheckedOriginMaps<'static>> = OnceLock::new();
-    let (graph, _, tables) = checked_toy();
-    ORIGINS.get_or_init(|| CheckedOriginMaps {
-        units: UNITS.get_or_init(|| [graph]),
-        expression: Some(tables.expression()),
-    })
+pub fn origins() -> &'static fixture::OriginSource<'static> {
+    static ORIGINS: OnceLock<fixture::OriginSource<'static>> = OnceLock::new();
+    let (graph, bodies) = checked_toy();
+    ORIGINS
+        .get_or_init(|| {
+            fixture::OriginSource::units([graph]).with_expressions("toy_expression", bodies)
+        })
 }
 
 impl Default for Toy {
     fn default() -> Self {
-        let (graph, expression_bodies, _) = checked_toy();
+        let (graph, expression_bodies) = checked_toy();
         Self {
             binds: Binds::default(),
             live_contexts: Arc::default(),

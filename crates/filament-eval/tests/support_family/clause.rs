@@ -21,7 +21,7 @@ use filament_eval::interp::input::InterpInput;
 use filament_eval::interp::view::UnitView;
 use filament_eval::interp::{FunctionClosure, FunctionContinuationVerifier};
 use filament_eval::{
-    CallFailure, CheckedClosure, CheckedOriginMaps, Evaluation, Registry, SessionLimits,
+    CallFailure, CheckedClosure, Evaluation, Registry, SessionLimits,
 };
 use filament_exact::accounting_v2::{Cursor, EventKind};
 use filament_exact::{
@@ -248,12 +248,9 @@ pub fn run_value_entry(
     let mut registry = package.registry();
     let environment = ClosureEnvironment::default();
     let graph = package.graph();
-    let units = [&graph];
-    let tables = fixture::Tables::new("expression", [expression.body()]);
-    let origins = CheckedOriginMaps {
-        units: &units,
-        expression: Some(tables.expression()),
-    };
+    let origin_source = fixture::OriginSource::units([&graph])
+        .with_expressions("expression", [expression.body()]);
+    let origins = origin_source.checked();
     let input = InterpInput::Checked(Arc::new(expression.clone()));
     let first = registry
         .closure()
@@ -324,16 +321,14 @@ pub fn run_clause_in<E: ValueEnvironment + Default + 'static>(
         })
         .collect();
     let units: Vec<_> = graphs.iter().collect();
-    let tables = match request.form() {
+    let origin_source = match request.form() {
         ClauseForm::Expression(expression) => {
-            Some(fixture::Tables::new("expression", [expression.body()]))
+            fixture::OriginSource::units(units.iter().copied())
+                .with_expressions("expression", [expression.body()])
         }
-        ClauseForm::Body(_) => None,
+        ClauseForm::Body(_) => fixture::OriginSource::units(units.iter().copied()),
     };
-    let origins = CheckedOriginMaps {
-        units: &units,
-        expression: tables.as_ref().map(fixture::Tables::expression),
-    };
+    let origins = origin_source.checked();
     let input = InterpInput::Clause(Arc::new(request.clone()));
     let first = registry
         .closure()
@@ -346,7 +341,7 @@ pub fn run_clause_in<E: ValueEnvironment + Default + 'static>(
     let mut cursor = account.cursor();
     let result = registry
         .begin_clause(
-            request,
+            request.clone(),
             parameters,
             session,
             &environment,

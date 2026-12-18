@@ -24,9 +24,7 @@ use filament_eval::accounting::{checked_event, route_event};
 use filament_eval::interp::env::ClosureEnvironment;
 use filament_eval::interp::view::UnitView;
 use filament_eval::interp::{FunctionClosure, FunctionContinuationVerifier};
-use filament_eval::{
-    CallFailure, CheckedClosure, CheckedOriginMaps, Evaluation, Registry, SessionLimits,
-};
+use filament_eval::{CallFailure, CheckedClosure, Evaluation, Registry, SessionLimits};
 use filament_exact::accounting_v2::EventKind;
 use filament_exact::{
     DivisionProfile, Integer, IntegerInterval, NodeKey, OrderingOperator, PathSegment, Value,
@@ -310,11 +308,8 @@ pub fn call(
     let mut registry = package.registry();
     let environment = environment();
     let graph = package.graph();
-    let units = [&graph];
-    let origins = CheckedOriginMaps {
-        units: &units,
-        expression: None,
-    };
+    let origin_source = fixture::OriginSource::units([&graph]);
+    let origins = origin_source.checked();
     let mut account = call_account(&registry, &origins, callable, work_units);
     let mut cursor = account.cursor();
     let result = registry
@@ -380,13 +375,11 @@ pub fn evaluate(
     let mut registry = package.registry();
     let environment = environment();
     let graph = package.graph();
-    let units = [&graph];
-    let tables = fixture::Tables::new("expression", [expression.body()]);
-    let origins = CheckedOriginMaps {
-        units: &units,
-        expression: Some(tables.expression()),
-    };
-    let input = filament_eval::interp::input::InterpInput::Checked(std::sync::Arc::new(expression));
+    let expression = std::sync::Arc::new(expression);
+    let origin_source = fixture::OriginSource::units([&graph])
+        .with_expressions("expression", [expression.body()]);
+    let origins = origin_source.checked();
+    let input = filament_eval::interp::input::InterpInput::Checked(expression.clone());
     let first = registry
         .closure()
         .expression_root_site(&input, &origins)

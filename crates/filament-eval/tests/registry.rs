@@ -5,7 +5,7 @@ mod support;
 
 use filament_eval::{
     accounting::{route_event, Account, AccountingStop},
-    Admission, BodyFactory, CallFailure, CheckedOriginMaps, Progress, SessionLimits, Signature,
+    Admission, CallFailure, CheckedOriginMaps, Progress, SessionLimits, Signature,
 };
 use filament_exact::accounting_v2::{Counter, EventDescriptor, EventKind, EventLocus};
 use filament_exact::{Cancel, CancelCause, LimitKind, ScalarLimits, ValueType};

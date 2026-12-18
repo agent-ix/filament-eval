@@ -22,7 +22,7 @@ use filament_exact::{
     compare_ieee_v2, evaluate_decimal_v2, evaluate_ieee_v2, evaluate_quantity_arithmetic_v2,
     evaluate_rational_arithmetic_v2, ArithmeticOperator, Decimal, DecimalOperation, DecimalResult,
     DecimalType, DecimalV2Error, IeeeComparison, IeeeOperation, IeeeResult, IeeeV2Error, IeeeValue,
-    Integer, IntegerReserveError, Outcome, Quantity, QuantityArithmetic, Rational,
+    Integer, IntegerReserveError, Outcome, QuantityArithmetic, Rational,
     RationalArithmetic, RationalArithmeticV2Error, RationalReserveError, RationalV2Error,
     Reservation, ReservationDenied, RoundingMode, Value, ValueType,
 };
@@ -30,7 +30,7 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::loss::{LocatedLoss, ValueLoss};
 use filament_semantic_value::quantity::{QuantityOperation, UnitQuantity, UnitTable};
 
-use super::machine::{fault, map_outcome, stop, Flow, Machine};
+use super::machine::{fault, map_outcome, Flow, Machine};
 
 struct Permit;
 

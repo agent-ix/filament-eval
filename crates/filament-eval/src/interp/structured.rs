@@ -24,7 +24,7 @@ use filament_exact::accounting_v2::{
     Cursor, EventDescriptor, EventKind, EventLocus, GrantRequest, SizeIncrement,
 };
 use filament_exact::{
-    FieldValue, LimitKind, Location, OptionValue, Outcome, PathSegment, Undefined, Value,
+    FieldValue, LimitKind, OptionValue, Outcome, PathSegment, Undefined, Value,
     compare_keys,
 };
 use filament_semantic_value::catalog::InternalFault;
@@ -536,16 +536,21 @@ pub(crate) fn step(
             let Some(element) = element else {
                 return Ok(stop(node, Outcome::Undefined(Undefined::NoElement)));
             };
-            if let Some(flow) = index_grant(
-                machine,
-                node,
-                EventKind::CollectionVisit,
-                1,
-                0,
-                Vec::new(),
-                EventKind::ResultRetention,
-            )? {
-                return Ok(flow);
+            let location = machine.checked_location(node)?;
+            let next_ordinal = machine
+                .cursor
+                .pending()
+                .stream_ordinal
+                .checked_add(1)
+                .ok_or_else(|| fault("accounting-stream-ordinal-overflow"))?;
+            let next_pending = EventDescriptor {
+                kind: EventKind::ResultRetention,
+                stream_ordinal: next_ordinal,
+                phase_block: None,
+                locus: EventLocus::Checked(location.clone()),
+            };
+            if let Err(stop) = machine.collection_visit_checkpoint(location, next_pending) {
+                return Ok(Flow::AccountingStop(Box::new(stop)));
             }
             let occ = element.occ();
             let Some(occurrences) = occ.to_u64() else {

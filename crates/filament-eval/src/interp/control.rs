@@ -9,9 +9,7 @@
 
 use filament_checked::NodeKind;
 use filament_checked::node::{CheckedNode, Connective};
-use filament_exact::{
-    BooleanConnective, IntegerV2Error, Outcome, Refusal, Value, evaluate_boolean_v2,
-};
+use filament_exact::{BooleanConnective, Outcome, Refusal, Value, evaluate_boolean_v2};
 use filament_semantic_value::catalog::InternalFault;
 
 use crate::body::ChildRequest;
@@ -93,6 +91,7 @@ pub(crate) fn step(
                 Ok(Flow::Continue)
             }
             _ => {
+                machine.end_span();
                 let branch = if pop_bool(machine)? {
                     *then
                 } else {
@@ -108,6 +107,7 @@ pub(crate) fn step(
                 Ok(Flow::Continue)
             }
             1 => {
+                machine.end_span();
                 let left_value = pop_bool(machine)?;
                 match short_circuit(*connective, left_value) {
                     Some(decided) => retained(machine, node, decided),
@@ -119,6 +119,7 @@ pub(crate) fn step(
                 }
             }
             _ => {
+                machine.end_span();
                 let right_value = pop_bool(machine)?;
                 let left_value = pop_bool(machine)?;
                 let decided = match connective {
@@ -159,6 +160,7 @@ pub(crate) fn step(
                     .cloned()
                     .ok_or_else(|| fault("call-function-outside-unit"))?;
                 let arguments = machine.pop_many(arguments.len())?;
+                machine.end_span();
                 Ok(Flow::Call(ChildRequest {
                     callee,
                     arguments,
@@ -194,12 +196,8 @@ fn boolean(
     node: CheckedNode<'_>,
     connective: BooleanConnective,
 ) -> Result<Flow, InternalFault> {
-    if machine.needs_span() {
-        let site = machine.checked_location(node)?;
-        let pending = next_pending(machine)?;
-        if let Err(stop) = machine.scalar_checkpoint(site, |_| pending) {
-            return Ok(Flow::AccountingStop(alloc::boxed::Box::new(stop)));
-        }
+    if let Some(flow) = machine.scalar_action(node)? {
+        return Ok(flow);
     }
     let pending = next_pending(machine)?;
     match evaluate_boolean_v2(connective, machine.cursor, pending) {

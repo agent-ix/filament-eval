@@ -247,6 +247,11 @@ pub(crate) fn step(
     node: CheckedNode<'_>,
     phase: u32,
 ) -> Result<Flow, InternalFault> {
+    if scalar_action(node.kind(), phase) {
+        if let Some(flow) = machine.scalar_action(node)? {
+            return Ok(flow);
+        }
+    }
     match family(node.kind()) {
         Family::Control => control::step(machine, node, phase),
         Family::Integer => integer::step(machine, node, phase),
@@ -256,5 +261,88 @@ pub(crate) fn step(
         Family::Collections => collections::step(machine, node, phase),
         Family::Environment => environment_nodes::step(machine, node, phase),
         Family::Clause => clause::step(machine, node, phase),
+    }
+}
+
+/// Whether this reached phase performs one ordinary checked scalar action.
+/// Calls, branch decisions, collection traversals and composite construction
+/// own their distinct boundaries in their respective families.
+fn scalar_action(kind: &NodeKind, phase: u32) -> bool {
+    match kind {
+        NodeKind::Literal(_) | NodeKind::Local(_) => phase == 0,
+        NodeKind::Coerce(..)
+        | NodeKind::Arithmetic(..)
+        | NodeKind::IntegerDivision { .. }
+        | NodeKind::Negate(_)
+        | NodeKind::Order(..)
+        | NodeKind::Equality(..)
+        | NodeKind::OptionSome(_)
+        | NodeKind::Field { .. }
+        | NodeKind::Tuple { .. }
+        | NodeKind::TupleProject { .. }
+        | NodeKind::Value(_)
+        | NodeKind::Present(_)
+        | NodeKind::ReferenceLiteral { .. }
+        | NodeKind::UnionValue { .. }
+        | NodeKind::Divide { .. }
+        | NodeKind::Rational { .. }
+        | NodeKind::RationalNegate(..)
+        | NodeKind::Decimal { .. }
+        | NodeKind::DecimalNegate(..)
+        | NodeKind::ConvertDecimal(..)
+        | NodeKind::Ieee(..)
+        | NodeKind::IeeeSquareRoot(..)
+        | NodeKind::IeeeFloat32Fma(..)
+        | NodeKind::IeeeFloat64Fma(..)
+        | NodeKind::IeeeNumericEquality(..)
+        | NodeKind::IeeeTotalOrder(..)
+        | NodeKind::IeeeBitIdentical(..)
+        | NodeKind::IeeeToRational(..)
+        | NodeKind::Quantity(..)
+        | NodeKind::QuantityScale { .. }
+        | NodeKind::QuantityScaleDiv { .. }
+        | NodeKind::QuantityNegate(_)
+        | NodeKind::QuantityPower(..)
+        | NodeKind::ConvertScalar(..)
+        | NodeKind::Size(_)
+        | NodeKind::BytesLength(_)
+        | NodeKind::BytesConcat(..) => phase != 0,
+        NodeKind::If { .. }
+        | NodeKind::Connective(..)
+        | NodeKind::Not(_)
+        | NodeKind::Call { .. }
+        | NodeKind::Record { .. }
+        | NodeKind::Let { .. }
+        | NodeKind::Index { .. }
+        | NodeKind::Case { .. }
+        | NodeKind::Seq { .. }
+        | NodeKind::Collection { .. }
+        | NodeKind::Map { .. }
+        | NodeKind::ConvertCollection { .. }
+        | NodeKind::Query { .. }
+        | NodeKind::Flatten(_)
+        | NodeKind::Fold { .. }
+        | NodeKind::Contains(..)
+        | NodeKind::DropFirst(_)
+        | NodeKind::RemoveOne(..)
+        | NodeKind::Attribute { .. }
+        | NodeKind::Navigate { .. }
+        | NodeKind::PlaceReference { .. }
+        | NodeKind::PlacePresence { .. }
+        | NodeKind::SlotPresence { .. }
+        | NodeKind::AllInstances { .. }
+        | NodeKind::Lookup { .. }
+        | NodeKind::Reaches { .. }
+        | NodeKind::ReachesEnd { .. }
+        | NodeKind::StepRead { .. }
+        | NodeKind::StepIdentityProject { .. }
+        | NodeKind::Dispatch { .. }
+        | NodeKind::ImportedCall { .. }
+        | NodeKind::ProtocolReference { .. }
+        | NodeKind::Pre(_)
+        | NodeKind::NamedPopulation { .. }
+        | NodeKind::PopulationObjects { .. }
+        | NodeKind::History { .. }
+        | NodeKind::ConvertText(..) => false,
     }
 }

@@ -18,7 +18,7 @@ use filament_checked::node::{CheckedNode, NodeId};
 use filament_exact::accounting_v2::{
     AdmissionResult, Cursor, EventDescriptor, EventKind, EventLocus, PreflightStop, SizeIncrement,
 };
-use filament_exact::{LimitKind, Location, NodeKey, Origin, Outcome, Value};
+use filament_exact::{LimitKind, Location, Outcome, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::loss::LocatedLoss;
@@ -187,6 +187,28 @@ impl Machine<'_, '_> {
         self.span.reach(self.cursor, site, continuation)
     }
 
+    /// Record one reached scalar action, charging a span only when this frame
+    /// has exhausted its 64-action quantum.
+    pub(crate) fn scalar_action(
+        &mut self,
+        node: CheckedNode<'_>,
+    ) -> Result<Option<Flow>, InternalFault> {
+        let site = self.checked_location(node)?;
+        let next = if self.needs_span() {
+            let ordinal = match accounting::next_ordinal(self.cursor) {
+                Ok(ordinal) => ordinal,
+                Err(stop) => return Ok(Some(Flow::AccountingStop(Box::new(stop)))),
+            };
+            self.next_pending(ordinal)?
+        } else {
+            self.cursor.pending().clone()
+        };
+        match self.scalar_checkpoint(site, |_| next) {
+            Ok(()) => Ok(None),
+            Err(stop) => Ok(Some(Flow::AccountingStop(Box::new(stop)))),
+        }
+    }
+
     /// End a paid span before a reached branch or short-circuit decision,
     /// or before crossing another canonical checkpoint. This adds no event.
     pub(crate) fn end_span(&mut self) {
@@ -249,13 +271,6 @@ impl Machine<'_, '_> {
             phase_block: None,
             locus,
         })
-    }
-
-    /// The actual checked occurrences of a node's expression path. A path
-    /// with multiple records requires the owning operation to select its
-    /// checked role; evaluation never manufactures an origin.
-    pub(crate) fn checked_occurrences(&self, node: CheckedNode<'_>) -> &[(NodeKey, Origin)] {
-        self.origins.at(self.origin_scope, node.location())
     }
 
     /// The checked Exact location of the actual arena node and its selected

@@ -26,9 +26,7 @@ use core::cmp::Ordering;
 
 use filament_checked::NodeKind;
 use filament_checked::node::{CheckedNode, Visit};
-use filament_exact::accounting_v2::{
-    AdmissionResult, EventDescriptor, EventKind, EventLocus, GrantRequest, SizeIncrement,
-};
+use filament_exact::accounting_v2::{EventDescriptor, EventKind, EventLocus, GrantRequest, SizeIncrement};
 use filament_exact::{
     CardinalityBound, CollectionKind, CollectionType, CollectionV2Error, CollectionValue,
     IdentityCopyError, Integer, IntegerArithmetic, IntegerInterval, IntegerV2Error, LimitKind,
@@ -327,7 +325,15 @@ pub(crate) fn step(
             let result_type = collection_type_of(node)?;
             let mut occurrences = Vec::new();
             for (position, member) in outer.elements().iter().enumerate() {
-                if let Some(flow) = visit(machine, node)? {
+                let next_pending = flatten_next_pending(
+                    machine,
+                    node,
+                    &outer,
+                    position,
+                    None,
+                    matches!(member, Value::UnavailableSequenceOccurrence),
+                )?;
+                if let Some(flow) = visit(machine, node, next_pending)? {
                     return Ok(flow);
                 }
                 let inner = match member {
@@ -338,7 +344,15 @@ pub(crate) fn step(
                     _ => return Err(fault("flatten-member-not-collection")),
                 };
                 for (inner_position, element) in inner.elements().iter().enumerate() {
-                    if let Some(flow) = visit(machine, node)? {
+                    let next_pending = flatten_next_pending(
+                        machine,
+                        node,
+                        &outer,
+                        position,
+                        Some(inner_position),
+                        matches!(element, Value::UnavailableSequenceOccurrence),
+                    )?;
+                    if let Some(flow) = visit(machine, node, next_pending)? {
                         return Ok(flow);
                     }
                     if matches!(element, Value::UnavailableSequenceOccurrence) {
@@ -392,7 +406,8 @@ fn collection(
     let done = usize::try_from(phase).map_err(|_| fault("phase-outside-usize"))?;
     match elements.get(done) {
         Some(element) => {
-            if let Some(flow) = charge_work(machine, node, 1)? {
+            let next_pending = pending_at(machine, node.at(*element), EventKind::Span)?;
+            if let Some(flow) = visit(machine, node, next_pending)? {
                 return Ok(flow);
             }
             machine.schedule_operands(node.id(), next(phase)?, &[node.at(*element)]);
@@ -517,7 +532,8 @@ fn query(
     let Some(element) = source.elements().get(visited) else {
         return finish_query(machine, node, *visit, &source);
     };
-    if let Some(flow) = visit_occurrence(machine, node, visited, element)? {
+    let next_pending = pending_at(machine, node.at(*body), EventKind::Span)?;
+    if let Some(flow) = visit_occurrence(machine, node, visited, element, next_pending)? {
         return Ok(flow);
     }
     machine.bind_slot(*slot, Some(element.clone()))?;
@@ -548,8 +564,19 @@ fn visit_occurrence(
     node: CheckedNode<'_>,
     index: usize,
     element: &Value,
+    next_pending: EventDescriptor,
 ) -> Result<Option<Flow>, InternalFault> {
-    if let Some(flow) = visit(machine, node)? {
+    let next_pending = if matches!(element, Value::UnavailableSequenceOccurrence) {
+        EventDescriptor {
+            kind: EventKind::Span,
+            stream_ordinal: next_pending.stream_ordinal,
+            phase_block: None,
+            locus: EventLocus::Settlement(machine.root.clone()),
+        }
+    } else {
+        next_pending
+    };
+    if let Some(flow) = visit(machine, node, next_pending)? {
         return Ok(Some(flow));
     }
     Ok(matches!(element, Value::UnavailableSequenceOccurrence)
@@ -560,8 +587,78 @@ fn visit_occurrence(
 fn visit(
     machine: &mut Machine<'_, '_>,
     node: CheckedNode<'_>,
+    next_pending: EventDescriptor,
 ) -> Result<Option<Flow>, InternalFault> {
-    charge_work(machine, node, 1)
+    let site = machine.checked_location(node)?;
+    Ok(machine
+        .collection_visit_checkpoint(site, next_pending)
+        .err()
+        .map(|stop| Flow::AccountingStop(Box::new(stop))))
+}
+
+fn pending_at(
+    machine: &Machine<'_, '_>,
+    node: CheckedNode<'_>,
+    kind: EventKind,
+) -> Result<EventDescriptor, InternalFault> {
+    let ordinal = machine
+        .cursor
+        .pending()
+        .stream_ordinal
+        .checked_add(1)
+        .ok_or_else(|| fault("accounting-stream-ordinal-overflow"))?;
+    Ok(EventDescriptor {
+        kind,
+        stream_ordinal: ordinal,
+        phase_block: None,
+        locus: EventLocus::Checked(machine.checked_location(node)?),
+    })
+}
+
+fn settlement_pending(machine: &Machine<'_, '_>) -> Result<EventDescriptor, InternalFault> {
+    let ordinal = machine
+        .cursor
+        .pending()
+        .stream_ordinal
+        .checked_add(1)
+        .ok_or_else(|| fault("accounting-stream-ordinal-overflow"))?;
+    Ok(EventDescriptor {
+        kind: EventKind::Span,
+        stream_ordinal: ordinal,
+        phase_block: None,
+        locus: EventLocus::Settlement(machine.root.clone()),
+    })
+}
+
+fn flatten_next_pending(
+    machine: &Machine<'_, '_>,
+    node: CheckedNode<'_>,
+    outer: &CollectionValue,
+    outer_index: usize,
+    inner_index: Option<usize>,
+    terminal: bool,
+) -> Result<EventDescriptor, InternalFault> {
+    if terminal {
+        return settlement_pending(machine);
+    }
+    let more_inner = match (inner_index, outer.elements().get(outer_index)) {
+        (Some(index), Some(Value::Collection(inner))) => index + 1 < inner.elements().len(),
+        (None, Some(Value::Collection(inner))) => !inner.elements().is_empty(),
+        _ => false,
+    };
+    let more_outer = outer.elements()[outer_index + 1..]
+        .iter()
+        .any(|value| matches!(value, Value::Collection(_)
+            | Value::UnavailableSequenceOccurrence));
+    pending_at(
+        machine,
+        node,
+        if more_inner || more_outer {
+            EventKind::CollectionVisit
+        } else {
+            EventKind::ResultRetention
+        },
+    )
 }
 
 /// Record the body result of occurrence `index`; a decisive result ends the
@@ -812,7 +909,14 @@ fn fold_visits(
         let Some(element) = source.elements().get(visited) else {
             return finish_fold(machine, node, *accumulator, identity.is_some(), visited);
         };
-        if let Some(flow) = visit_occurrence(machine, node, visited, element)? {
+        let next_pending = if identity.is_some() || visited != 0 {
+            pending_at(machine, node.at(*step), EventKind::Span)?
+        } else if visited + 1 < source.elements().len() {
+            pending_at(machine, node, EventKind::CollectionVisit)?
+        } else {
+            pending_at(machine, node, EventKind::ResultRetention)?
+        };
+        if let Some(flow) = visit_occurrence(machine, node, visited, element, next_pending)? {
             return Ok(flow);
         }
         if identity.is_none() && visited == 0 {
@@ -995,14 +1099,6 @@ fn grant_custom(
         Ok(()) => Ok(None),
         Err(stop) => Ok(Some(Flow::AccountingStop(alloc::boxed::Box::new(stop)))),
     }
-}
-
-fn charge_work(
-    machine: &mut Machine<'_, '_>,
-    node: CheckedNode<'_>,
-    work: u64,
-) -> Result<Option<Flow>, InternalFault> {
-    grant_custom(machine, node, EventKind::Span, work, 0, Vec::new())
 }
 
 /// The scalar retain of a query result: one occurrence and one result unit.

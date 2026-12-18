@@ -11,9 +11,12 @@ use alloc::vec::Vec;
 
 use filament_checked::node::{CheckedNode, RecordSlot};
 use filament_checked::NodeKind;
-use filament_exact::{Meter, OptionValue, Outcome, ValueType};
+use filament_exact::accounting_v2::{Cursor, EventDescriptor, EventKind, EventLocus};
+use filament_exact::{OptionValue, Outcome, ValueType};
 use filament_semantic_value::catalog::InternalFault;
-use filament_semantic_value::declaration::{CompositeShape, FieldExpression};
+use filament_semantic_value::declaration::{
+    CompositeCheckpoint, CompositeEvaluationError, CompositeShape, FieldExpression,
+};
 
 use super::dispatch::{control_kinds, integer_kinds, later_family_kinds, record_kinds};
 use super::machine::{fault, Flow, Machine};
@@ -43,7 +46,7 @@ pub(crate) fn form_name(kind: &NodeKind) -> &'static str {
 ///
 /// A broken invariant.
 pub(crate) fn step(
-    machine: &mut Machine<'_>,
+    machine: &mut Machine<'_, '_>,
     node: CheckedNode<'_>,
     phase: u32,
 ) -> Result<Flow, InternalFault> {
@@ -81,8 +84,8 @@ pub(crate) fn step(
                         let value = values.next().ok_or_else(|| fault("value-stack-empty"))?;
                         fields.push((
                             field.name(),
-                            FieldExpression::Evaluate(Box::new(move |_: &mut Meter| {
-                                Outcome::Completed(value)
+                            FieldExpression::Evaluate(Box::new(move |_: &mut Cursor<'_>| {
+                                Ok(Outcome::Completed(value))
                             })),
                         ));
                     }

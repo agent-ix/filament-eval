@@ -9,12 +9,15 @@
 //! checked node or one metered charge, so no yield bound is needed.
 
 use alloc::sync::Arc;
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use filament_checked::model::expression::CheckedExpression;
 use filament_checked::node::{CheckedNode, NodeId};
 use filament_checked::CheckedBody;
-use filament_exact::accounting_v2::{Cursor, EventDescriptor, EventKind, SizeIncrement};
+use filament_exact::accounting_v2::{
+    AdmissionResult, Cursor, EventDescriptor, EventKind, EventLocus, PreflightStop, SizeIncrement,
+};
 use filament_exact::{LimitKind, Location, NodeKey, Origin, Outcome, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
@@ -62,6 +65,8 @@ pub(crate) struct State {
 pub struct Task {
     pub(crate) source: Source,
     pub(crate) state: State,
+    /// The admitted checked root, used as the terminal continuation anchor.
+    pub(crate) root: Location,
 }
 
 /// A non-completed end of a frame, at the node it came from.
@@ -79,8 +84,42 @@ pub(crate) enum Flow {
     /// A source application: the scheduler enters the callee, and the value
     /// it delivers is pushed on this frame's value stack.
     Call(ChildRequest),
+    /// The shared accounting cursor stopped at the exact reached event.
+    AccountingStop(Box<AccountingStop>),
     /// The frame ends without a value.
     Stop(Stop),
+}
+
+/// Preserve a Cursor preflight stop as the session's typed accounting result.
+pub(super) fn stop_from_preflight(stop: PreflightStop, cursor: &Cursor<'_>) -> AccountingStop {
+    match stop {
+        PreflightStop::Cancelled(status) => AccountingStop::Cancelled {
+            policy: status.policy,
+            cause: status.cause,
+            pending: cursor.pending().clone(),
+            paid: status.paid,
+        },
+        PreflightStop::Denied(denial) => AccountingStop::Denied(denial),
+        PreflightStop::Invalid(invalid) => AccountingStop::Invalid(invalid),
+    }
+}
+
+/// Preserve a Cursor admission result as the session's typed accounting result.
+pub(super) fn stop_from_admission(
+    result: AdmissionResult,
+    cursor: &Cursor<'_>,
+) -> Result<(), AccountingStop> {
+    match result {
+        AdmissionResult::Granted(_) => Ok(()),
+        AdmissionResult::Denied(denial) => Err(AccountingStop::Denied(denial)),
+        AdmissionResult::Cancelled(status) => Err(AccountingStop::Cancelled {
+            policy: status.policy,
+            cause: status.cause,
+            pending: cursor.pending().clone(),
+            paid: status.paid,
+        }),
+        AdmissionResult::Invalid(invalid) => Err(AccountingStop::Invalid(invalid)),
+    }
 }
 
 /// The borrowed view of one frame that a node step reads and writes.
@@ -90,6 +129,8 @@ pub(crate) struct Machine<'m, 'account> {
     /// The checked views of the package that declares this body.
     pub(crate) unit: UnitView<'m>,
     pub(crate) state: &'m mut State,
+    /// The admitted root occurrence for terminal continuation descriptors.
+    pub(crate) root: &'m Location,
     /// The session's exclusive caller-owned accounting cursor.
     pub(crate) cursor: &'m mut Cursor<'account>,
     /// The checker-minted root origin for this frame.
@@ -174,6 +215,22 @@ impl Machine<'_, '_> {
             Vec::new(),
         )?;
         Ok(())
+    }
+
+    /// The fixed continuation after the current operation: the next checked
+    /// work item, or the admitted root's settlement boundary when the frame
+    /// has no more work.
+    pub(crate) fn next_pending(&self, ordinal: u64) -> Result<EventDescriptor, InternalFault> {
+        let locus = match self.state.work.last() {
+            Some(work) => EventLocus::Checked(self.checked_location(self.body.node(work.node))?),
+            None => EventLocus::Settlement(self.root.clone()),
+        };
+        Ok(EventDescriptor {
+            kind: EventKind::Span,
+            stream_ordinal: ordinal,
+            phase_block: None,
+            locus,
+        })
     }
 
     /// The actual checked occurrences of a node's expression path. A path
@@ -355,6 +412,7 @@ pub(crate) fn run(
         match dispatch::step(machine, node, work.phase)? {
             Flow::Continue => {}
             Flow::Call(request) => return Ok(Transition::Call(request)),
+            Flow::AccountingStop(stop) => return Ok(Transition::Stopped(stop)),
             Flow::Stop(Stop { outcome, location }) => {
                 return Ok(Transition::Done(Evaluation {
                     outcome,

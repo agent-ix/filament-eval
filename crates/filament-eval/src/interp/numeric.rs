@@ -16,9 +16,11 @@ use alloc::vec::Vec;
 use filament_checked::node::CheckedNode;
 use filament_checked::NodeKind;
 use filament_exact::{
-    compare_ieee, evaluate_decimal, evaluate_ieee, evaluate_rational_arithmetic, ieee_to_exact,
+    compare_ieee, compare_ieee_v2, evaluate_decimal, evaluate_decimal_v2, evaluate_ieee,
+    evaluate_ieee_v2, evaluate_rational_arithmetic, ieee_to_exact,
     power_of_ten_bits, rational_arithmetic_bits, sbits, sdigits, ArithmeticOperator, Charge,
-    ChargePoint, Decimal, DecimalOperation, DecimalResult, DecimalType, IeeeComparison,
+    ChargePoint, Decimal, DecimalOperation, DecimalResult, DecimalType, DecimalV2Error,
+    IeeeComparison, IeeeV2Error,
     IeeeOperation, IeeeResult, IeeeValue, Integer, LimitKind, Outcome, Quantity, Rational,
     RationalArithmetic, Refusal, RoundingMode, Undefined, Value, ValueType,
 };
@@ -239,7 +241,7 @@ fn decimal(value: &Value) -> Result<&Decimal, InternalFault> {
 /// Finish `node` with a decimal kernel outcome: a completed value is pushed
 /// and its loss, when the operation rounded, is recorded at `node`.
 fn finish_decimal(
-    machine: &mut Machine<'_>,
+    machine: &mut Machine<'_, '_>,
     node: CheckedNode<'_>,
     outcome: Outcome<DecimalResult>,
 ) -> Flow {
@@ -260,13 +262,42 @@ fn finish_decimal(
     machine.finish(node, outcome)
 }
 
+fn decimal_v2(
+    machine: &mut Machine<'_, '_>,
+    node: CheckedNode<'_>,
+    operation: DecimalOperation<'_>,
+    target: &DecimalType,
+) -> Result<Flow, InternalFault> {
+    let ordinal = machine
+        .cursor
+        .pending()
+        .stream_ordinal
+        .checked_add(1)
+        .ok_or_else(|| fault("accounting-stream-ordinal-overflow"))?;
+    let next = machine.next_pending(ordinal)?;
+    match evaluate_decimal_v2(operation, target, machine.cursor, next) {
+        Ok(outcome) => Ok(finish_decimal(machine, node, outcome)),
+        Err(DecimalV2Error::Preflight(stop)) => Ok(Flow::AccountingStop(Box::new(
+            super::machine::stop_from_preflight(stop, machine.cursor),
+        ))),
+        Err(DecimalV2Error::Admission(result)) => {
+            match super::machine::stop_from_admission(result, machine.cursor) {
+                Ok(()) => Err(fault("decimal-admission-unexpectedly-granted")),
+                Err(stop) => Ok(Flow::AccountingStop(Box::new(stop))),
+            }
+        }
+        Err(DecimalV2Error::ScheduleOpen) => Err(fault("decimal-v2-schedule-open")),
+        Err(DecimalV2Error::SizeOverflow) => Err(fault("decimal-v2-size-overflow")),
+    }
+}
+
 /// An integer `n` converted into `target` at its minimum scale `s1`, retained
 /// as `(n x 10^s1, s1)`: `decimal.operands` on `n`, then
 /// `decimal.scale-expansion` and `decimal.arithmetic` both at `sbits(n, s1)`
 /// and `sdigits(n, s1)`, target membership, and `decimal.result-retain` at
 /// the same sizes. There is no rounding step.
 fn integer_to_decimal(
-    machine: &mut Machine<'_>,
+    machine: &mut Machine<'_, '_>,
     node: CheckedNode<'_>,
     n: &Integer,
     target: &DecimalType,
@@ -335,7 +366,7 @@ fn ieee_operation(
 /// Finish `node` with an IEEE operation outcome: the bit pattern is pushed
 /// and a non-empty flag set is recorded as a loss at `node`.
 fn finish_ieee(
-    machine: &mut Machine<'_>,
+    machine: &mut Machine<'_, '_>,
     node: CheckedNode<'_>,
     outcome: Outcome<IeeeResult>,
 ) -> Flow {
@@ -358,27 +389,68 @@ fn finish_ieee(
 
 /// One IEEE arithmetic node over already-popped float operands.
 fn ieee_arithmetic(
-    machine: &mut Machine<'_>,
+    machine: &mut Machine<'_, '_>,
     node: CheckedNode<'_>,
     operation: IeeeOperation,
     rounding: RoundingMode,
 ) -> Result<Flow, InternalFault> {
-    let outcome = evaluate_ieee(operation, rounding, machine.meter)
-        .map_err(|_| fault("ieee-operands-ill-typed"))?;
-    Ok(finish_ieee(machine, node, outcome))
+    let ordinal = machine
+        .cursor
+        .pending()
+        .stream_ordinal
+        .checked_add(1)
+        .ok_or_else(|| fault("accounting-stream-ordinal-overflow"))?;
+    let next = machine.next_pending(ordinal)?;
+    match evaluate_ieee_v2(operation, rounding, machine.cursor, next) {
+        Err(error) => ieee_stop(machine, error),
+        Ok(Err(_)) => Err(fault("ieee-operands-ill-typed")),
+        Ok(Ok(outcome)) => Ok(finish_ieee(machine, node, outcome)),
+    }
 }
 
 /// One IEEE comparison node over two popped float operands.
 fn ieee_comparison(
-    machine: &mut Machine<'_>,
+    machine: &mut Machine<'_, '_>,
     node: CheckedNode<'_>,
     comparison: IeeeComparison,
 ) -> Result<Flow, InternalFault> {
     let operands = machine.pop_many(2)?;
     let (left, right) = (float(&operands[0])?, float(&operands[1])?);
-    let outcome = compare_ieee(comparison, left, right, machine.meter)
-        .map_err(|_| fault("ieee-operands-ill-typed"))?;
-    Ok(machine.finish(node, map_outcome(outcome, Value::Boolean)))
+    let ordinal = machine
+        .cursor
+        .pending()
+        .stream_ordinal
+        .checked_add(1)
+        .ok_or_else(|| fault("accounting-stream-ordinal-overflow"))?;
+    let next = machine.next_pending(ordinal)?;
+    match compare_ieee_v2(comparison, left, right, machine.cursor, next) {
+        Err(error) => ieee_stop(machine, error),
+        Ok(Err(_)) => Err(fault("ieee-operands-ill-typed")),
+        Ok(Ok(outcome)) => Ok(machine.finish(node, map_outcome(outcome, Value::Boolean))),
+    }
+}
+
+fn ieee_stop(machine: &mut Machine<'_, '_>, error: IeeeV2Error) -> Result<Flow, InternalFault> {
+    let stop = match error {
+        IeeeV2Error::Preflight(stopped) => {
+            super::machine::stop_from_preflight(stopped, machine.cursor)
+        }
+        IeeeV2Error::Admission(result) => match super::machine::stop_from_admission(
+            result,
+            machine.cursor,
+        ) {
+            Ok(()) => return Err(fault("ieee-admission-unexpectedly-granted")),
+            Err(stop) => stop,
+        },
+        IeeeV2Error::CancellationObserved => {
+            let Some(cancelled) = machine.cursor.observe_cancellation() else {
+                return Err(fault("ieee-cancellation-without-cursor-record"));
+            };
+            crate::accounting::AccountingStop::cancelled(cancelled)
+        }
+        IeeeV2Error::Kernel(_) => return Err(fault("ieee-kernel-failure")),
+    };
+    Ok(Flow::AccountingStop(Box::new(stop)))
 }
 
 fn quantity(value: &Value) -> Result<&Quantity, InternalFault> {
@@ -434,7 +506,7 @@ where
 /// value and the factor, and `unit.result-retain`; no edge and no
 /// `unit.target-domain` (FR-142 "Quantity scaling").
 fn scale_quantity(
-    machine: &mut Machine<'_>,
+    machine: &mut Machine<'_, '_>,
     node: CheckedNode<'_>,
     operands: &[Value],
     divide: bool,
@@ -486,7 +558,11 @@ fn scale_quantity(
 /// `bits(10^s)`, `decimal.arithmetic` at `max(bits(c), bits(10^s))` and
 /// `max(digits(c), s + 1)`, and `decimal.result-retain` at `maxparts` of the
 /// reduced rational. There is no rounding step.
-fn decimal_to_rational(machine: &mut Machine<'_>, node: CheckedNode<'_>, source: &Decimal) -> Flow {
+fn decimal_to_rational(
+    machine: &mut Machine<'_, '_>,
+    node: CheckedNode<'_>,
+    source: &Decimal,
+) -> Flow {
     let representation = source.representation();
     let coefficient = representation.coefficient();
     let scale = u64::from(representation.scale());
@@ -525,7 +601,7 @@ fn decimal_to_rational(machine: &mut Machine<'_>, node: CheckedNode<'_>, source:
 /// the value converts only along the admitted relations, and the converted
 /// value must be a member of the target.
 fn convert_scalar(
-    machine: &mut Machine<'_>,
+    machine: &mut Machine<'_, '_>,
     node: CheckedNode<'_>,
     source_type: &ValueType,
     target: Option<&ValueType>,
@@ -618,7 +694,7 @@ fn convert_scalar(
 ///
 /// A broken invariant.
 pub(crate) fn step(
-    machine: &mut Machine<'_>,
+    machine: &mut Machine<'_, '_>,
     node: CheckedNode<'_>,
     phase: u32,
 ) -> Result<Flow, InternalFault> {
@@ -668,29 +744,22 @@ pub(crate) fn step(
         } => {
             let operands = machine.pop_many(2)?;
             let (left, right) = (decimal(&operands[0])?, decimal(&operands[1])?);
-            let outcome = evaluate_decimal(
-                decimal_operation(*operator, left, right),
-                target,
-                machine.meter,
-            );
-            Ok(finish_decimal(machine, node, outcome))
+            decimal_v2(machine, node, decimal_operation(*operator, left, right), target)
         }
         NodeKind::DecimalNegate(_, target) => {
             let operands = machine.pop_many(1)?;
-            let outcome = evaluate_decimal(
+            decimal_v2(
+                machine,
+                node,
                 DecimalOperation::Negate(decimal(&operands[0])?),
                 target,
-                machine.meter,
-            );
-            Ok(finish_decimal(machine, node, outcome))
+            )
         }
         NodeKind::ConvertDecimal(operand, target) => {
             let operands = machine.pop_many(1)?;
             match &operands[0] {
                 Value::Decimal(source) => {
-                    let outcome =
-                        evaluate_decimal(DecimalOperation::Round(source), target, machine.meter);
-                    Ok(finish_decimal(machine, node, outcome))
+                    decimal_v2(machine, node, DecimalOperation::Round(source), target)
                 }
                 Value::Integer(n) => Ok(integer_to_decimal(machine, node, n, target)),
                 Value::Rational(source) => {

@@ -13,12 +13,15 @@ use alloc::boxed::Box;
 
 use filament_checked::node::CheckedNode;
 use filament_checked::NodeKind;
-use filament_exact::{form, Value, ValueType};
+use filament_exact::accounting_v2::EventDescriptor;
+use filament_exact::{form_v2, CollectionV2Error, Outcome, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use ix_trace_rs::implements;
 
 use crate::interp::env::ObservedRead;
-use crate::interp::machine::{fault, Flow, Machine, Stop};
+use crate::interp::machine::{
+    fault, stop_from_admission, stop_from_preflight, Flow, Machine, Stop,
+};
 use crate::result::{FamilyOutcome, FamilyResult};
 
 use super::causes::HistoryUnresolved;
@@ -131,7 +134,7 @@ fn context<'a>(
 /// A broken invariant.
 #[implements("FR-017-AC-3")]
 pub(super) fn step(
-    machine: &mut Machine<'_>,
+    machine: &mut Machine<'_, '_>,
     node: CheckedNode<'_>,
     phase: u32,
 ) -> Result<Flow, InternalFault> {
@@ -170,8 +173,22 @@ pub(super) fn step(
                 return Err(fault("population-objects-not-a-collection"));
             };
             let occurrences = members.into_iter().map(Value::Reference).collect();
-            let outcome = form(collection_type, occurrences, machine.meter);
-            Ok(machine.finish(node, outcome))
+            let location = machine.checked_location(node)?;
+            let continuation = next_pending(machine, node)?;
+            let pending_for = |ordinal| EventDescriptor {
+                stream_ordinal: ordinal,
+                ..continuation.clone()
+            };
+            match form_v2(
+                collection_type,
+                occurrences,
+                machine.cursor,
+                &location,
+                pending_for,
+            ) {
+                Ok(outcome) => Ok(machine.finish(node, outcome)),
+                Err(error) => collection_error(machine, node, error),
+            }
         }
         NodeKind::History {
             reference,
@@ -216,5 +233,48 @@ pub(super) fn step(
             }
         },
         _ => Err(fault("unreachable-family")),
+    }
+}
+
+fn next_pending(
+    machine: &Machine<'_, '_>,
+    node: CheckedNode<'_>,
+) -> Result<EventDescriptor, InternalFault> {
+    let ordinal = machine
+        .cursor
+        .pending()
+        .stream_ordinal
+        .checked_add(1)
+        .ok_or_else(|| fault("accounting-stream-ordinal-overflow"))?;
+    let _ = node;
+    machine.next_pending(ordinal)
+}
+
+fn collection_error(
+    machine: &mut Machine<'_, '_>,
+    node: CheckedNode<'_>,
+    error: CollectionV2Error,
+) -> Result<Flow, InternalFault> {
+    match error {
+        CollectionV2Error::Preflight(stopped) => Ok(Flow::AccountingStop(alloc::boxed::Box::new(
+            stop_from_preflight(stopped, machine.cursor),
+        ))),
+        CollectionV2Error::Admission(stopped) => match stop_from_admission(stopped, machine.cursor)
+        {
+            Ok(()) => Err(fault("accounting-admission-result-was-granted")),
+            Err(stopped) => Ok(Flow::AccountingStop(alloc::boxed::Box::new(stopped))),
+        },
+        CollectionV2Error::Refused(reason) => Ok(machine.finish(node, Outcome::Refused(reason))),
+        CollectionV2Error::Undefined(reason) => {
+            Ok(machine.finish(node, Outcome::Undefined(reason)))
+        }
+        CollectionV2Error::Incomplete(record) => {
+            Ok(machine.finish(node, Outcome::Incomplete(record)))
+        }
+        CollectionV2Error::Construction(_) => {
+            Err(fault("collection-construction-refused-after-checking"))
+        }
+        CollectionV2Error::Physical(_) => Err(fault("collection-physical-allocation-failed")),
+        CollectionV2Error::SizeOverflow => Err(fault("collection-accounting-size-overflow")),
     }
 }

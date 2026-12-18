@@ -15,15 +15,15 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use filament_checked::node::CheckedNode;
 use filament_checked::NodeKind;
+use filament_checked::node::CheckedNode;
 use filament_semantic_value::catalog::InternalFault;
 
 use crate::body::ChildRequest;
 use crate::cause::{ProtocolReferenceUnsupported, StepReadNoProtocolPosition};
 use crate::result::{FamilyOutcome, FamilyResult};
 
-use super::machine::{fault, Flow, Machine, Stop};
+use super::machine::{Flow, Machine, Stop, fault};
 
 /// Whether this family evaluates `kind`. Every kind is named, so a new
 /// checked node kind does not compile until it is placed here.
@@ -203,7 +203,7 @@ pub(crate) fn form_name(kind: &NodeKind) -> &'static str {
 ///
 /// A broken invariant.
 pub(crate) fn step(
-    machine: &mut Machine<'_>,
+    machine: &mut Machine<'_, '_>,
     node: CheckedNode<'_>,
     phase: u32,
 ) -> Result<Flow, InternalFault> {
@@ -224,7 +224,7 @@ pub(crate) fn step(
                 Ok(Flow::Call(ChildRequest {
                     callee: callee.clone(),
                     arguments,
-                    site: node.location().clone(),
+                    site: machine.checked_location(node)?,
                 }))
             }
         },

@@ -8,7 +8,8 @@ use alloc::vec::Vec;
 
 use filament_checked::node::CheckedNode;
 use filament_checked::NodeKind;
-use filament_exact::{Meter, NodeKey, Value};
+use filament_exact::accounting_v2::Cursor;
+use filament_exact::{NodeKey, Value};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
 
@@ -39,7 +40,7 @@ pub(crate) fn admit(
     request: &ClauseRequest,
     parameters: &[Value],
     environment: &dyn ValueEnvironment,
-    _meter: &Meter,
+    _cursor: &mut Cursor<'_>,
 ) -> Result<(), CallFailure> {
     let unit = units
         .first()
@@ -186,20 +187,20 @@ impl<'g, E: ValueEnvironment + 'static> Registry<FunctionClosure<'g, E>> {
     ///
     /// The failure of admission, before any charge. A body-form request rooted
     /// outside the closure's own package faults `clause-root-outside-closure`.
-    pub fn begin_clause<'a>(
+    pub fn begin_clause<'a, 'account>(
         &mut self,
         request: ClauseRequest,
         parameters: Vec<Value>,
         limits: SessionLimits,
         environment: &'a E,
-        meter: &'a mut Meter,
-    ) -> Result<Session<'a, FunctionClosure<'g, E>>, CallFailure> {
+        cursor: &'a mut Cursor<'account>,
+    ) -> Result<Session<'a, 'account, FunctionClosure<'g, E>>, CallFailure> {
         self.begin_expression(
             InterpInput::Clause(Arc::new(request)),
             parameters,
             limits,
             environment,
-            meter,
+            cursor,
         )
     }
 }

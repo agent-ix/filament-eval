@@ -7,16 +7,39 @@
 //! `integer-division.*` and `integer-modulus.*`, `ordering.*`, and the
 //! `equality.*` schedule. The node's static type supplies the result domain.
 
-use filament_checked::node::{Arithmetic, CheckedNode, IntegerDivisionOperator, OrderedKind};
 use filament_checked::NodeKind;
+use filament_checked::node::{Arithmetic, CheckedNode, IntegerDivisionOperator, OrderedKind};
+use filament_exact::accounting_v2::{
+    AdmissionResult, EventDescriptor, EventKind, EventLocus, GrantRequest, PreflightStop,
+    SizeIncrement,
+};
 use filament_exact::{
-    divide, evaluate_integer_arithmetic, order_numbers, DivisionMember, Integer, IntegerArithmetic,
-    IntegerDomain, IntegerInterval, OrderedOperands, Value, ValueType,
+    DivisionMember, DivisionV2Error, Integer, IntegerDomain, IntegerInterval, IntegerV2Error,
+    Outcome, Refusal, Value, ValueType, evaluate_integer_add_subtract_v2,
+    evaluate_integer_division_v2, evaluate_integer_modulo_v2, evaluate_integer_multiply_v2,
+    evaluate_integer_ordering_v2,
 };
 use filament_semantic_value::catalog::InternalFault;
 
 use super::dispatch::{control_kinds, integer_kinds, later_family_kinds, record_kinds};
-use super::machine::{fault, map_outcome, Flow, Machine};
+use super::machine::{Flow, Machine, fault, stop_from_admission, stop_from_preflight};
+
+enum KernelError {
+    Integer(IntegerV2Error),
+    Division(DivisionV2Error),
+}
+
+impl From<IntegerV2Error> for KernelError {
+    fn from(error: IntegerV2Error) -> Self {
+        Self::Integer(error)
+    }
+}
+
+impl From<DivisionV2Error> for KernelError {
+    fn from(error: DivisionV2Error) -> Self {
+        Self::Division(error)
+    }
+}
 
 /// Whether this family evaluates `kind`.
 pub(crate) fn handles(kind: &NodeKind) -> bool {
@@ -69,7 +92,7 @@ fn integer(value: &Value) -> Result<&Integer, InternalFault> {
 ///
 /// A broken invariant.
 pub(crate) fn step(
-    machine: &mut Machine<'_>,
+    machine: &mut Machine<'_, '_>,
     node: CheckedNode<'_>,
     phase: u32,
 ) -> Result<Flow, InternalFault> {
@@ -82,24 +105,55 @@ pub(crate) fn step(
         NodeKind::Arithmetic(operator, ..) => {
             let operands = machine.pop_many(2)?;
             let (left, right) = (integer(&operands[0])?, integer(&operands[1])?);
-            let operation = match operator {
-                Arithmetic::Add => IntegerArithmetic::Add(left, right),
-                Arithmetic::Subtract => IntegerArithmetic::Subtract(left, right),
-                Arithmetic::Multiply => IntegerArithmetic::Multiply(left, right),
+            let pending = next_pending(machine, node)?;
+            let result = match operator {
+                Arithmetic::Add => evaluate_integer_add_subtract_v2(
+                    left,
+                    right,
+                    false,
+                    bound(node.value_type()),
+                    machine.cursor,
+                    pending,
+                )
+                .map_err(KernelError::from),
+                Arithmetic::Subtract => evaluate_integer_add_subtract_v2(
+                    left,
+                    right,
+                    true,
+                    bound(node.value_type()),
+                    machine.cursor,
+                    pending,
+                )
+                .map_err(KernelError::from),
+                Arithmetic::Multiply => {
+                    let location = machine.checked_location(node)?;
+                    evaluate_integer_multiply_v2(left, right, machine.cursor, &location)
+                        .map_err(KernelError::from)
+                }
             };
-            let outcome =
-                evaluate_integer_arithmetic(operation, bound(node.value_type()), machine.meter);
-            Ok(machine.finish(node, map_outcome(outcome, Value::Integer)))
+            match result {
+                Ok(value) => {
+                    machine.push(Value::Integer(value));
+                    Ok(Flow::Continue)
+                }
+                Err(error) => integer_error(machine, node, error),
+            }
         }
         NodeKind::Negate(_) => {
             let operands = machine.pop_many(1)?;
             let operand = integer(&operands[0])?;
-            let outcome = evaluate_integer_arithmetic(
-                IntegerArithmetic::Negate(operand),
-                bound(node.value_type()),
-                machine.meter,
-            );
-            Ok(machine.finish(node, map_outcome(outcome, Value::Integer)))
+            let result = operand.neg();
+            if let Some(interval) = bound(node.value_type()) {
+                if !interval.contains(&result) {
+                    return Ok(machine.finish(
+                        node,
+                        Outcome::Refused(Refusal::IntegerOutOfDomain {
+                            target: alloc::boxed::Box::new(interval.clone()),
+                        }),
+                    ));
+                }
+            }
+            retain_integer(machine, node, result)
         }
         NodeKind::IntegerDivision {
             operator,
@@ -109,70 +163,223 @@ pub(crate) fn step(
             let operands = machine.pop_many(2)?;
             let (dividend, divisor) = (integer(&operands[0])?, integer(&operands[1])?);
             let domain = domain(node.value_type());
+            let continuation = next_pending(machine, node)?;
+            let pending_for = |ordinal| EventDescriptor {
+                stream_ordinal: ordinal,
+                ..continuation.clone()
+            };
             let outcome = match (operator, selection) {
-                (IntegerDivisionOperator::Mod, _) => {
-                    crate::integer::modulo(dividend, divisor, &domain, machine.meter)
-                }
-                (IntegerDivisionOperator::Div, Some(law)) => divide(
+                (IntegerDivisionOperator::Mod, _) => evaluate_integer_modulo_v2(
+                    dividend,
+                    divisor,
+                    &domain,
+                    machine.cursor,
+                    pending_for,
+                )
+                .map_err(KernelError::from),
+                (IntegerDivisionOperator::Div, Some(law)) => evaluate_integer_division_v2(
                     law.profile(),
                     DivisionMember::Quotient,
                     dividend,
                     divisor,
                     &domain,
-                    machine.meter,
-                ),
-                (IntegerDivisionOperator::Rem, Some(law)) => divide(
+                    machine.cursor,
+                    pending_for,
+                )
+                .map_err(KernelError::from),
+                (IntegerDivisionOperator::Rem, Some(law)) => evaluate_integer_division_v2(
                     law.profile(),
                     DivisionMember::Remainder,
                     dividend,
                     divisor,
                     &domain,
-                    machine.meter,
-                ),
+                    machine.cursor,
+                    pending_for,
+                )
+                .map_err(KernelError::from),
                 (IntegerDivisionOperator::Div | IntegerDivisionOperator::Rem, None) => {
                     return Err(fault("division-without-admitted-law"));
                 }
             };
-            Ok(machine.finish(node, map_outcome(outcome, Value::Integer)))
+            match outcome {
+                Ok(value) => {
+                    machine.push(Value::Integer(value));
+                    Ok(Flow::Continue)
+                }
+                Err(error) => integer_error(machine, node, error),
+            }
         }
         NodeKind::Order(operator, ordered, ..) => {
             let operands = machine.pop_many(2)?;
-            let outcome = match (ordered, &operands[0], &operands[1]) {
+            match (ordered, &operands[0], &operands[1]) {
                 (OrderedKind::Integers, Value::Integer(left), Value::Integer(right)) => {
-                    order_numbers(
+                    let continuation = next_pending(machine, node)?;
+                    let result = evaluate_integer_ordering_v2(
                         *operator,
-                        OrderedOperands::Integers(left, right),
-                        machine.meter,
-                    )
+                        left,
+                        right,
+                        machine.cursor,
+                        continuation,
+                    );
+                    match result {
+                        Ok(value) => {
+                            machine.push(Value::Boolean(value));
+                            Ok(Flow::Continue)
+                        }
+                        Err(error) => integer_error(machine, node, error.into()),
+                    }
                 }
-                (OrderedKind::Rationals, Value::Rational(left), Value::Rational(right)) => {
-                    order_numbers(
-                        *operator,
-                        OrderedOperands::Rationals(left, right),
-                        machine.meter,
-                    )
+                // Exact's pinned numeric API exposes no Cursor counterpart to
+                // `order_numbers` for Rational operands.
+                (OrderedKind::Rationals, Value::Rational(_), Value::Rational(_)) => {
+                    Err(fault("exact-rational-order-cursor-api-unavailable"))
                 }
-                (OrderedKind::Decimals, Value::Decimal(left), Value::Decimal(right)) => {
-                    order_numbers(
-                        *operator,
-                        OrderedOperands::Decimals(left, right),
-                        machine.meter,
-                    )
+                // Exact's pinned numeric API exposes no Cursor counterpart to
+                // `order_numbers` for Decimal operands.
+                (OrderedKind::Decimals, Value::Decimal(_), Value::Decimal(_)) => {
+                    Err(fault("exact-decimal-order-cursor-api-unavailable"))
                 }
-                _ => return Err(fault("order-operands-do-not-match-kind")),
-            };
-            Ok(machine.finish(node, map_outcome(outcome, Value::Boolean)))
+                _ => Err(fault("order-operands-do-not-match-kind")),
+            }
         }
-        NodeKind::Equality(_, checked, ..) => {
-            let operands = machine.pop_many(2)?;
-            let outcome = checked.evaluate(
-                machine.unit.scope.types(),
-                &operands[0],
-                &operands[1],
-                machine.meter,
-            );
-            Ok(machine.finish(node, map_outcome(outcome, Value::Boolean)))
-        }
+        // FSV's CheckedEquality only exposes `evaluate(..., &mut Meter)`.
+        // There is no caller-owned Cursor entrypoint to invoke here.
+        NodeKind::Equality(..) => Err(fault("checked-equality-cursor-api-unavailable")),
         _ => Err(fault("unreachable-family")),
+    }
+}
+
+fn next_pending(
+    machine: &Machine<'_, '_>,
+    node: CheckedNode<'_>,
+) -> Result<filament_exact::accounting_v2::EventDescriptor, InternalFault> {
+    let ordinal = machine
+        .cursor
+        .pending()
+        .stream_ordinal
+        .checked_add(1)
+        .ok_or_else(|| fault("accounting-stream-ordinal-overflow"))?;
+    let _ = node;
+    machine.next_pending(ordinal)
+}
+
+fn retain_integer(
+    machine: &mut Machine<'_, '_>,
+    node: CheckedNode<'_>,
+    value: Integer,
+) -> Result<Flow, InternalFault> {
+    let pending = machine.cursor.pending().clone();
+    let ordinal = pending
+        .stream_ordinal
+        .checked_add(1)
+        .ok_or_else(|| fault("accounting-stream-ordinal-overflow"))?;
+    let event = EventDescriptor {
+        kind: EventKind::ResultRetention,
+        stream_ordinal: pending.stream_ordinal,
+        phase_block: None,
+        locus: EventLocus::Checked(machine.checked_location(node)?),
+    };
+    let next_pending = machine.next_pending(ordinal)?;
+    let request = GrantRequest {
+        event,
+        next_pending,
+        work: 0,
+        results: 1,
+        projection: 0,
+        sizes: alloc::vec![SizeIncrement {
+            kind: filament_exact::LimitKind::IntegerBits,
+            amount: value.magnitude_bits(),
+        }],
+    };
+    match crate::accounting::grant(machine.cursor, request) {
+        Ok(()) => {
+            machine.push(Value::Integer(value));
+            Ok(Flow::Continue)
+        }
+        Err(stop) => Ok(Flow::AccountingStop(alloc::boxed::Box::new(stop))),
+    }
+}
+
+pub(super) fn handle_integer_v2_error(
+    machine: &mut Machine<'_, '_>,
+    node: CheckedNode<'_>,
+    error: IntegerV2Error,
+) -> Result<Flow, InternalFault> {
+    integer_error(machine, node, KernelError::Integer(error))
+}
+
+fn integer_error(
+    machine: &mut Machine<'_, '_>,
+    node: CheckedNode<'_>,
+    error: KernelError,
+) -> Result<Flow, InternalFault> {
+    match error {
+        KernelError::Integer(IntegerV2Error::Preflight(stopped)) => Ok(Flow::AccountingStop(
+            alloc::boxed::Box::new(stop_from_preflight(stopped, machine.cursor)),
+        )),
+        KernelError::Integer(IntegerV2Error::Admission(stopped)) => {
+            match stop_from_admission(stopped, machine.cursor) {
+                Ok(()) => Err(fault("accounting-admission-result-was-granted")),
+                Err(stopped) => Ok(Flow::AccountingStop(alloc::boxed::Box::new(stopped))),
+            }
+        }
+        KernelError::Integer(IntegerV2Error::DomainRefused) => {
+            let Some(interval) = bound(node.value_type()) else {
+                return Err(fault("integer-domain-refusal-without-result-bound"));
+            };
+            Ok(machine.finish(
+                node,
+                Outcome::Refused(Refusal::IntegerOutOfDomain {
+                    target: alloc::boxed::Box::new(interval.clone()),
+                }),
+            ))
+        }
+        KernelError::Integer(IntegerV2Error::CancellationObserved)
+        | KernelError::Division(DivisionV2Error::CancellationObserved) => {
+            let Some(cancelled) = machine.cursor.observe_cancellation() else {
+                return Err(fault("exact-cancellation-stop-without-cancellation-record"));
+            };
+            Ok(Flow::AccountingStop(alloc::boxed::Box::new(
+                crate::accounting::AccountingStop::cancelled(cancelled),
+            )))
+        }
+        KernelError::Division(DivisionV2Error::Preflight(stopped)) => Ok(Flow::AccountingStop(
+            alloc::boxed::Box::new(stop_from_preflight(stopped, machine.cursor)),
+        )),
+        KernelError::Division(DivisionV2Error::Admission(stopped)) => {
+            match stop_from_admission(stopped, machine.cursor) {
+                Ok(()) => Err(fault("accounting-admission-result-was-granted")),
+                Err(stopped) => Ok(Flow::AccountingStop(alloc::boxed::Box::new(stopped))),
+            }
+        }
+        KernelError::Division(DivisionV2Error::Undefined(reason)) => {
+            Ok(machine.finish(node, Outcome::Undefined(reason)))
+        }
+        KernelError::Division(DivisionV2Error::Refused(reason)) => {
+            Ok(machine.finish(node, Outcome::Refused(reason)))
+        }
+        KernelError::Integer(error) => Err(fault(match error {
+            IntegerV2Error::CursorMismatch { .. } => "integer-cursor-mismatch",
+            IntegerV2Error::Kernel(_) => "integer-kernel-failure",
+            IntegerV2Error::SizeOverflow => "integer-size-overflow",
+            IntegerV2Error::InvalidPhysicalChunkWidth => "integer-invalid-chunk-width",
+            IntegerV2Error::NativeFallbackRequired => "integer-native-fallback-required",
+            IntegerV2Error::DomainRefused
+            | IntegerV2Error::Preflight(_)
+            | IntegerV2Error::Admission(_)
+            | IntegerV2Error::CancellationObserved => unreachable!(),
+        })),
+        KernelError::Division(error) => Err(fault(match error {
+            DivisionV2Error::CursorMismatch { .. } => "division-cursor-mismatch",
+            DivisionV2Error::PhysicalInteger(_) | DivisionV2Error::PhysicalValue(_) => {
+                "division-kernel-failure"
+            }
+            DivisionV2Error::SizeOverflow => "division-size-overflow",
+            DivisionV2Error::Preflight(_)
+            | DivisionV2Error::Admission(_)
+            | DivisionV2Error::Undefined(_)
+            | DivisionV2Error::Refused(_)
+            | DivisionV2Error::CancellationObserved => unreachable!(),
+        })),
     }
 }

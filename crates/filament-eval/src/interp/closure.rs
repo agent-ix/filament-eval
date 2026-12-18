@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use core::marker::PhantomData;
 
 use filament_exact::accounting_v2::Cursor;
-use filament_exact::{Meter, NodeKey, Value};
+use filament_exact::{NodeKey, Value};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
 
@@ -24,7 +24,7 @@ use super::clause;
 use super::coverage::{self, Entry, Unhandled};
 use super::env::ValueEnvironment;
 use super::input::InterpInput;
-use super::machine::{self, fault, Machine, Source, State, Task, Work};
+use super::machine::{self, Machine, Source, State, Task, Work, fault};
 use super::view::UnitView;
 
 /// Where a function of the closure lives.
@@ -174,10 +174,6 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
         CheckedOrigin::from_node(scope, root, origins)
     }
 
-    fn callable_identities(&self) -> impl Iterator<Item = &NodeKey> {
-        self.callables.by_identity.keys()
-    }
-
     fn expression_read_map<'a>(
         &'a self,
         expression: &'a InterpInput,
@@ -188,12 +184,19 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
         }
     }
 
+    fn callable_identities(&self) -> impl Iterator<Item = &NodeKey> {
+        self.callables
+            .by_identity
+            .iter()
+            .filter_map(|(identity, located)| located.callable.then_some(identity))
+    }
+
     fn admit_call(
         &self,
         callable: &NodeKey,
         arguments: &[Value],
         environment: &E,
-        _meter: &Meter,
+        _cursor: &mut Cursor<'_>,
     ) -> Result<(), CallFailure> {
         let located = self.located(callable)?;
         if let Some(first) = self.unhandled.get(callable) {
@@ -234,7 +237,7 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
         expression: &InterpInput,
         parameters: &[Value],
         environment: &E,
-        meter: &Meter,
+        cursor: &mut Cursor<'_>,
     ) -> Result<(), CallFailure> {
         match expression {
             InterpInput::Checked(checked) => {
@@ -261,7 +264,7 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
                 )
             }
             InterpInput::Clause(request) => {
-                clause::admit(&self.units, request, parameters, environment, meter)
+                clause::admit(&self.units, request, parameters, environment, cursor)
             }
         }
     }
@@ -289,6 +292,7 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
                 function: located.function,
             },
             state: frame(state.slots(), arguments, state.body().id()),
+            root: origin.root.clone(),
         })
     }
 
@@ -309,6 +313,7 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
                 Ok(Task {
                     source: Source::Expression(Arc::clone(checked)),
                     state: frame(checked.slots(), parameters, checked.body().root().id()),
+                    root: origin.root.clone(),
                 })
             }
             InterpInput::Clause(request) => {
@@ -327,6 +332,7 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
                 Ok(Task {
                     source: Source::Clause(task),
                     state,
+                    root: origin.root.clone(),
                 })
             }
         }
@@ -342,7 +348,11 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
         origin: &crate::origins::CheckedOrigin,
         origins: &dyn CheckedOrigins,
     ) -> Result<Transition, InternalFault> {
-        let Task { source, state } = task;
+        let Task {
+            source,
+            state,
+            root,
+        } = task;
         let expression;
         let (body, unit, clause, origin_scope) = match source {
             Source::Function { unit, function } => {
@@ -382,6 +392,7 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
             body,
             unit,
             state,
+            root,
             cursor,
             origin,
             span: crate::accounting::PaidSpan::default(),

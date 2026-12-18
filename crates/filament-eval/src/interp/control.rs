@@ -7,17 +7,17 @@
 //! operations the other families make, the Boolean retention of a connective
 //! and the `function.call` the scheduler makes for each application.
 
-use filament_checked::node::{CheckedNode, Connective};
 use filament_checked::NodeKind;
+use filament_checked::node::{CheckedNode, Connective};
 use filament_exact::{
-    evaluate_boolean, retain_boolean, BooleanConnective, Outcome, Refusal, Value,
+    BooleanConnective, IntegerV2Error, Outcome, Refusal, Value, evaluate_boolean_v2,
 };
 use filament_semantic_value::catalog::InternalFault;
 
 use crate::body::ChildRequest;
 
 use super::dispatch::{control_kinds, integer_kinds, later_family_kinds, record_kinds};
-use super::machine::{fault, map_outcome, stop, Flow, Machine};
+use super::machine::{Flow, Machine, fault};
 
 /// Whether this family evaluates `kind`.
 pub(crate) fn handles(kind: &NodeKind) -> bool {
@@ -110,7 +110,7 @@ pub(crate) fn step(
             1 => {
                 let left_value = pop_bool(machine)?;
                 match short_circuit(*connective, left_value) {
-                    Some(decided) => Ok(retained(machine, node, decided)),
+                    Some(decided) => retained(machine, node, decided),
                     None => {
                         machine.push(Value::Boolean(left_value));
                         machine.schedule_operands(node.id(), 2, &[node.at(*right)]);
@@ -126,8 +126,7 @@ pub(crate) fn step(
                     Connective::Or => BooleanConnective::Or(left_value, right_value),
                     Connective::Implies => BooleanConnective::Implies(left_value, right_value),
                 };
-                let outcome = evaluate_boolean(decided, machine.meter);
-                Ok(machine.finish(node, map_outcome(outcome, Value::Boolean)))
+                boolean(machine, node, decided)
             }
         },
         NodeKind::Not(operand) => match phase {
@@ -137,8 +136,7 @@ pub(crate) fn step(
             }
             _ => {
                 let operand = pop_bool(machine)?;
-                let outcome = evaluate_boolean(BooleanConnective::Not(operand), machine.meter);
-                Ok(machine.finish(node, map_outcome(outcome, Value::Boolean)))
+                boolean(machine, node, BooleanConnective::Not(operand))
             }
         },
         NodeKind::Call {
@@ -164,7 +162,7 @@ pub(crate) fn step(
                 Ok(Flow::Call(ChildRequest {
                     callee,
                     arguments,
-                    site: node.location().clone(),
+                    site: machine.checked_location(node)?,
                 }))
             }
         },
@@ -183,14 +181,46 @@ const fn short_circuit(connective: Connective, left: bool) -> Option<bool> {
 
 /// Retain an already-decided short-circuit result, which charges
 /// `boolean.result-retain` once, and push it.
-fn retained(machine: &mut Machine<'_>, node: CheckedNode<'_>, decided: bool) -> Flow {
-    match retain_boolean(decided, machine.meter) {
+fn retained(
+    machine: &mut Machine<'_, '_>,
+    node: CheckedNode<'_>,
+    decided: bool,
+) -> Result<Flow, InternalFault> {
+    boolean(machine, node, BooleanConnective::Not(!decided))
+}
+
+fn boolean(
+    machine: &mut Machine<'_, '_>,
+    node: CheckedNode<'_>,
+    connective: BooleanConnective,
+) -> Result<Flow, InternalFault> {
+    if machine.needs_span() {
+        let site = machine.checked_location(node)?;
+        let pending = next_pending(machine)?;
+        if let Err(stop) = machine.scalar_checkpoint(site, |_| pending) {
+            return Ok(Flow::AccountingStop(alloc::boxed::Box::new(stop)));
+        }
+    }
+    let pending = next_pending(machine)?;
+    match evaluate_boolean_v2(connective, machine.cursor, pending) {
         Ok(value) => {
             machine.push(Value::Boolean(value));
-            Flow::Continue
+            Ok(Flow::Continue)
         }
-        Err(denied) => stop(node, Outcome::Incomplete(denied)),
+        Err(error) => super::integer::handle_integer_v2_error(machine, node, error),
     }
+}
+
+fn next_pending(
+    machine: &Machine<'_, '_>,
+) -> Result<filament_exact::accounting_v2::EventDescriptor, InternalFault> {
+    let ordinal = machine
+        .cursor
+        .pending()
+        .stream_ordinal
+        .checked_add(1)
+        .ok_or_else(|| fault("accounting-stream-ordinal-overflow"))?;
+    machine.next_pending(ordinal)
 }
 
 fn pop_bool(machine: &mut Machine<'_>) -> Result<bool, InternalFault> {

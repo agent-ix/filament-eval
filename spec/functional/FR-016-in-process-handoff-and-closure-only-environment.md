@@ -61,7 +61,12 @@ and it admits a call's arguments and arity before any charge.
    state, captured backing, and the pending child `Evaluation` box and its
    owned backing. Its allocation bounds SHALL be derived from the checked
    body, the reference cursor, fixed layout or explicitly named caller
-   limits. Variable payloads attributed to admitted occurrences or span/bulk
+   limits. The registry SHALL independently verify every declaration against
+   the actual admitted plan, measured adapter layout and bound session limits.
+   An adapter's declaration alone SHALL NOT establish qualification. A
+   registered host proof SHALL identify the concrete invocation body type
+   and its verified bound. Only a matching, verified declaration may enter.
+   Variable payloads attributed to admitted occurrences or span/bulk
    capacity SHALL be counted once. Missing, unproved, inconsistent or
    unrepresentable declarations refuse preflight before plan selection or
    factory invocation. The target layout assertions in FR-015 apply to the

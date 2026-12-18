@@ -31,9 +31,9 @@ use filament_exact::accounting_v2::{
 };
 use filament_exact::{
     CardinalityBound, CollectionKind, CollectionType, CollectionV2Error, CollectionValue,
-    IdentityCopyError, Integer, IntegerInterval, IntegerV2Error, LimitKind, Outcome, Refusal,
-    Undefined, Value, ValueArc, ValueType, compare_keys, evaluate_integer_add_subtract_v2,
-    form_grouped_v2, form_v2, member_equal_v2,
+    IdentityCopyError, Integer, IntegerArithmetic, IntegerInterval, IntegerV2Error, LimitKind,
+    Outcome, Refusal, Undefined, Value, ValueArc, ValueType, compare_keys,
+    evaluate_integer_arithmetic_v2, form_grouped_v2, form_v2, member_equal_v2,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::incomplete::UnavailableObservation;
@@ -637,10 +637,8 @@ fn sum_occurrence(
         return Err(fault("sum-total-not-integer"));
     };
     let continuation = next_pending(machine, node)?;
-    let outcome = evaluate_integer_add_subtract_v2(
-        &total,
-        &summand,
-        false,
+    let outcome = evaluate_integer_arithmetic_v2(
+        IntegerArithmetic::Add(&total, &summand),
         domain,
         machine.cursor,
         continuation,

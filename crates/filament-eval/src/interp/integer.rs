@@ -7,23 +7,21 @@
 //! `integer-division.*` and `integer-modulus.*`, `ordering.*`, and the
 //! `equality.*` schedule. The node's static type supplies the result domain.
 
-use filament_checked::node::{Arithmetic, CheckedNode, IntegerDivisionOperator, OrderedKind};
 use filament_checked::NodeKind;
-use filament_exact::accounting_v2::{
-    AdmissionResult, EventDescriptor, EventKind, EventLocus, GrantRequest, PreflightStop,
-    SizeIncrement,
-};
+use filament_checked::node::{Arithmetic, CheckedNode, IntegerDivisionOperator, OrderedKind};
+use filament_exact::accounting_v2::EventDescriptor;
 use filament_exact::{
-    evaluate_integer_add_subtract_v2, evaluate_integer_division_v2, evaluate_integer_modulo_v2,
-    evaluate_integer_multiply_v2, evaluate_integer_ordering_v2, planned_equality_v2,
-    DivisionMember, DivisionV2Error, EqualityV2Error, IdentityCopyError, Integer, IntegerDomain,
-    IntegerInterval, IntegerReserveError, IntegerV2Error, Outcome, Rational, RationalReserveError,
-    RationalV2Error, Refusal, Reservation, ReservationDenied, Value, ValueType,
+    DivisionMember, DivisionV2Error, EqualityV2Error, IdentityCopyError, Integer,
+    IntegerArithmetic, IntegerDomain, IntegerInterval, IntegerReserveError, IntegerV2Error,
+    Outcome, RationalReserveError, RationalV2Error, Refusal, Reservation, ReservationDenied, Value,
+    ValueType, evaluate_integer_arithmetic_v2, evaluate_integer_division_v2,
+    evaluate_integer_modulo_v2, evaluate_integer_negate_v2, evaluate_integer_ordering_v2,
+    planned_equality_v2,
 };
 use filament_semantic_value::catalog::InternalFault;
 
 use super::dispatch::{control_kinds, integer_kinds, later_family_kinds, record_kinds};
-use super::machine::{fault, stop, stop_from_admission, stop_from_preflight, Flow, Machine};
+use super::machine::{Flow, Machine, fault, stop, stop_from_admission, stop_from_preflight};
 
 struct Permit;
 
@@ -115,31 +113,18 @@ pub(crate) fn step(
             let operands = machine.pop_many(2)?;
             let (left, right) = (integer(&operands[0])?, integer(&operands[1])?);
             let pending = next_pending(machine, node)?;
-            let result = match operator {
-                Arithmetic::Add => evaluate_integer_add_subtract_v2(
-                    left,
-                    right,
-                    false,
-                    bound(node.value_type()),
-                    machine.cursor,
-                    pending,
-                )
-                .map_err(KernelError::from),
-                Arithmetic::Subtract => evaluate_integer_add_subtract_v2(
-                    left,
-                    right,
-                    true,
-                    bound(node.value_type()),
-                    machine.cursor,
-                    pending,
-                )
-                .map_err(KernelError::from),
-                Arithmetic::Multiply => {
-                    let location = machine.checked_location(node)?;
-                    evaluate_integer_multiply_v2(left, right, machine.cursor, &location)
-                        .map_err(KernelError::from)
-                }
+            let operation = match operator {
+                Arithmetic::Add => IntegerArithmetic::Add(left, right),
+                Arithmetic::Subtract => IntegerArithmetic::Subtract(left, right),
+                Arithmetic::Multiply => IntegerArithmetic::Multiply(left, right),
             };
+            let result = evaluate_integer_arithmetic_v2(
+                operation,
+                bound(node.value_type()),
+                machine.cursor,
+                pending,
+            )
+            .map_err(KernelError::from);
             match result {
                 Ok(value) => {
                     machine.push(Value::Integer(value));
@@ -151,18 +136,19 @@ pub(crate) fn step(
         NodeKind::Negate(_) => {
             let operands = machine.pop_many(1)?;
             let operand = integer(&operands[0])?;
-            let result = operand.neg();
-            if let Some(interval) = bound(node.value_type()) {
-                if !interval.contains(&result) {
-                    return Ok(machine.finish(
-                        node,
-                        Outcome::Refused(Refusal::IntegerOutOfDomain {
-                            target: alloc::boxed::Box::new(interval.clone()),
-                        }),
-                    ));
+            let pending = next_pending(machine, node)?;
+            match evaluate_integer_negate_v2(
+                operand,
+                bound(node.value_type()),
+                machine.cursor,
+                pending,
+            ) {
+                Ok(result) => {
+                    machine.push(Value::Integer(result));
+                    Ok(Flow::Continue)
                 }
+                Err(error) => integer_error(machine, node, error.into()),
             }
-            retain_integer(machine, node, result)
         }
         NodeKind::IntegerDivision {
             operator,
@@ -354,43 +340,6 @@ fn next_pending(
         .ok_or_else(|| fault("accounting-stream-ordinal-overflow"))?;
     let _ = node;
     machine.next_pending(ordinal)
-}
-
-fn retain_integer(
-    machine: &mut Machine<'_, '_>,
-    node: CheckedNode<'_>,
-    value: Integer,
-) -> Result<Flow, InternalFault> {
-    let pending = machine.cursor.pending().clone();
-    let ordinal = pending
-        .stream_ordinal
-        .checked_add(1)
-        .ok_or_else(|| fault("accounting-stream-ordinal-overflow"))?;
-    let event = EventDescriptor {
-        kind: EventKind::ResultRetention,
-        stream_ordinal: pending.stream_ordinal,
-        phase_block: None,
-        locus: EventLocus::Checked(machine.checked_location(node)?),
-    };
-    let next_pending = machine.next_pending(ordinal)?;
-    let request = GrantRequest {
-        event,
-        next_pending,
-        work: 0,
-        results: 1,
-        projection: 0,
-        sizes: alloc::vec![SizeIncrement {
-            kind: filament_exact::LimitKind::IntegerBits,
-            amount: value.magnitude_bits(),
-        }],
-    };
-    match crate::accounting::grant(machine.cursor, request) {
-        Ok(()) => {
-            machine.push(Value::Integer(value));
-            Ok(Flow::Continue)
-        }
-        Err(stop) => Ok(Flow::AccountingStop(alloc::boxed::Box::new(stop))),
-    }
 }
 
 pub(super) fn handle_integer_v2_error(

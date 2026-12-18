@@ -96,7 +96,7 @@ dependencies = [
 name = "filament-checked"
 version = "0.1.7"
 dependencies = [
- "filament-exact",
+ "filament-exact 0.3.1 (git+https://github.com/agent-ix/filament-exact?rev=d39ba87d2755c2b4d0bc73479a3a775914a2679e)",
  "filament-semantic-value",
  "filament-walk",
  "ix-trace-rs",
@@ -110,7 +110,7 @@ version = "0.1.7"
 dependencies = [
  "filament-canonical",
  "filament-checked",
- "filament-exact",
+ "filament-exact 0.3.1 (git+https://github.com/agent-ix/filament-exact?rev=d39ba87d2755c2b4d0bc73479a3a775914a2679e)",
  "filament-semantic-value",
  "ix-trace-rs",
  "thiserror",
@@ -122,7 +122,7 @@ version = "0.1.7"
 dependencies = [
  "filament-eval",
  "filament-eval-corpus",
- "filament-exact",
+ "filament-exact 0.3.1 (git+https://github.com/agent-ix/filament-exact?rev=d39ba87d2755c2b4d0bc73479a3a775914a2679e)",
  "filament-semantic-value",
  "ix-trace-rs",
  "quire-canonical",
@@ -132,7 +132,26 @@ dependencies = [
 [[package]]
 name = "filament-exact"
 version = "0.3.1"
-source = "git+https://github.com/agent-ix/filament-exact?rev=5067579903228da5a0c89967f194a2e0ddfa151b#5067579903228da5a0c89967f194a2e0ddfa151b"
+source = "git+https://github.com/agent-ix/filament-exact?rev=5067579903228da5a0c89967f194a2e0ddfa151b#d39ba87d2755c2b4d0bc73479a3a775914a2679e"
+dependencies = [
+ "allocator-api2",
+ "arrayvec",
+ "ix-trace-rs",
+ "num-bigint",
+ "num-integer",
+ "num-traits",
+ "once_cell",
+ "spin",
+ "thiserror",
+ "triomphe",
+ "trybox",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "filament-exact"
+version = "0.3.1"
+source = "git+https://github.com/agent-ix/filament-exact?rev=d39ba87d2755c2b4d0bc73479a3a775914a2679e#d39ba87d2755c2b4d0bc73479a3a775914a2679e"
 dependencies = [
  "allocator-api2",
  "arrayvec",
@@ -154,7 +173,7 @@ version = "0.1.6"
 source = "git+https://github.com/agent-ix/filament-semantic-value?rev=6400843ca4b25a6fe975ce073b770252ddefc733#6400843ca4b25a6fe975ce073b770252ddefc733"
 dependencies = [
  "filament-canonical",
- "filament-exact",
+ "filament-exact 0.3.1 (git+https://github.com/agent-ix/filament-exact?rev=5067579903228da5a0c89967f194a2e0ddfa151b)",
  "ix-trace-rs",
  "thiserror",
  "triomphe",

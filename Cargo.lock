@@ -151,7 +151,7 @@ dependencies = [
 [[package]]
 name = "filament-semantic-value"
 version = "0.1.6"
-source = "git+https://github.com/agent-ix/filament-semantic-value?rev=3e77cede3fdbe8b3d1acccbe3103ce1ab93ca103#3e77cede3fdbe8b3d1acccbe3103ce1ab93ca103"
+source = "git+https://github.com/agent-ix/filament-semantic-value?rev=bcf29b8c68f42e1db42c02d1ebf1c4a72122682d#bcf29b8c68f42e1db42c02d1ebf1c4a72122682d"
 dependencies = [
  "filament-canonical",
  "filament-exact",

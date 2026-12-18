@@ -117,6 +117,20 @@ pub struct ClauseRequest {
     pub(super) environment: Option<Arc<dyn ClauseEnvironment>>,
 }
 
+/// Input-side bounds retained by a clause request. The frame and read map are
+/// admitted shared inputs, so their backing is not charged to the body's heap
+/// footprint; exposing their exact sizes lets the independent qualifier prove
+/// that ownership boundary.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ClauseRequestFootprint {
+    /// Mutable binding-slot cap declared by a body clause, if this is one.
+    pub frame_slots: Option<usize>,
+    /// Entries in the caller-owned initial frame backing.
+    pub frame_entries: usize,
+    /// Checked read-map records retained by the request.
+    pub read_map_entries: usize,
+}
+
 impl ClauseRequest {
     /// A request for `form` in `regime`, with an empty read map and no
     /// environment.
@@ -160,5 +174,29 @@ impl ClauseRequest {
     #[must_use]
     pub fn read_map(&self) -> &ReadMap {
         &self.read_map
+    }
+
+    /// The mutable binding-slot cap for a body request, if applicable.
+    #[must_use]
+    pub fn frame_cap(&self) -> Option<usize> {
+        match &self.form {
+            ClauseForm::Body(body) => Some(body.slots),
+            ClauseForm::Expression(_) => None,
+        }
+    }
+
+    /// Exact input-side sizes retained by this request for continuation
+    /// qualification. Shared frame and map backing are excluded from H.
+    #[must_use]
+    pub fn footprint(&self) -> ClauseRequestFootprint {
+        let frame_entries = match &self.form {
+            ClauseForm::Body(body) => body.frame.len(),
+            ClauseForm::Expression(_) => 0,
+        };
+        ClauseRequestFootprint {
+            frame_slots: self.frame_cap(),
+            frame_entries,
+            read_map_entries: self.read_map.len(),
+        }
     }
 }

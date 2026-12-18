@@ -15,7 +15,7 @@ use ix_trace_rs::implements;
 
 use crate::accounting::{self, AccountingStop};
 use crate::body::{Body, ChildRequest, ContinuationFootprint, Resume, Transition};
-use crate::closure::{CheckedClosure, RequestRefusal};
+use crate::closure::{CheckedClosure, ReferenceCursorBounds, RequestRefusal};
 use crate::live_context::LiveContext;
 use crate::origins::{CheckedOrigin, CheckedOrigins};
 use crate::registry::{Bindings, Qualifications};
@@ -75,6 +75,8 @@ enum Engine<C: CheckedClosure> {
 struct Frame<C: CheckedClosure> {
     engine: Engine<C>,
     input: Resume,
+    origin: CheckedOrigin,
+    reference: ReferenceCursorBounds,
     /// This frame's live occurrences, counted while it is on the stack.
     occurrences: u64,
     /// Occurrences opened by this frame inside its transitions and still live.
@@ -272,10 +274,21 @@ impl<'a, 'account, C: CheckedClosure> Session<'a, 'account, C> {
                     &mut context,
                     self.environment,
                     self.cursor,
+                    &frame.origin,
+                    &frame.reference,
+                    self.limits,
                     self.origins,
                 )?
             }
-            Engine::Host(body) => body.resume(input, &mut context, self.cursor, self.origins)?,
+            Engine::Host(body) => body.resume(
+                input,
+                &mut context,
+                self.cursor,
+                &frame.origin,
+                self.origins,
+                &frame.reference,
+                self.limits,
+            )?,
         };
         self.live = context.live();
         self.peak = self.peak.max(context.peak());
@@ -363,9 +376,15 @@ impl<'a, 'account, C: CheckedClosure> Session<'a, 'account, C> {
                     self.environment,
                     &origin,
                 )?;
+                let reference = self
+                    .closure
+                    .expression_reference_bounds(&expression, self.limits)
+                    .ok_or(CallFailure::ExpressionContinuationFootprint)?;
                 self.push(Frame {
                     engine: Engine::Interpreted(task),
                     input: Resume::Again,
+                    origin,
+                    reference,
                     occurrences,
                     carried_occurrences: 0,
                     carried_frames: 0,
@@ -423,6 +442,10 @@ impl<'a, 'account, C: CheckedClosure> Session<'a, 'account, C> {
             };
             return Err(stop.into());
         };
+        let reference = self
+            .closure
+            .callable_reference_bounds(&callable, self.limits)
+            .ok_or_else(unbounded)?;
         let frame = match host {
             Some(factory) => {
                 let body = factory.begin(&origin);
@@ -432,6 +455,8 @@ impl<'a, 'account, C: CheckedClosure> Session<'a, 'account, C> {
                 Frame {
                     engine: Engine::Host(body),
                     input: Resume::Start(arguments),
+                    origin,
+                    reference,
                     occurrences,
                     carried_occurrences: 0,
                     carried_frames: 0,
@@ -445,6 +470,8 @@ impl<'a, 'account, C: CheckedClosure> Session<'a, 'account, C> {
                     &origin,
                 )?),
                 input: Resume::Again,
+                origin,
+                reference,
                 occurrences,
                 carried_occurrences: 0,
                 carried_frames: 0,
@@ -573,6 +600,9 @@ mod layout_tests {
             _: &mut LiveContext,
             _: &(),
             _: &mut Cursor<'_>,
+            _: &CheckedOrigin,
+            _: &ReferenceCursorBounds,
+            _: SessionLimits,
             _: &dyn CheckedOrigins,
         ) -> Result<Transition, InternalFault> {
             Err(InternalFault::new("filament-eval", "layout-probe"))

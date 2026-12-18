@@ -171,15 +171,24 @@ pub trait CheckedClosure {
 
     /// The proved maximum saved footprint for the shipped task created for
     /// `callable`, with capacity derived from the checked body and its
-    /// reference cursor. Missing or unproved declarations refuse preflight.
-    fn continuation_footprint(&self, _callable: &NodeKey) -> Option<ContinuationFootprint> {
+    /// reference cursor and the actual session limits. Missing or unproved
+    /// declarations refuse preflight.
+    fn continuation_footprint(
+        &self,
+        _callable: &NodeKey,
+        _reference: &ReferenceCursorBounds,
+        _limits: SessionLimits,
+    ) -> Option<ContinuationFootprint> {
         None
     }
 
-    /// The declared maximum saved footprint for an expression-root task.
+    /// The declared maximum saved footprint for an expression-root task,
+    /// derived from its reference cursor and actual session limits.
     fn expression_continuation_footprint(
         &self,
         _expression: &Self::Expression,
+        _reference: &ReferenceCursorBounds,
+        _limits: SessionLimits,
     ) -> Option<ContinuationFootprint> {
         None
     }
@@ -292,6 +301,9 @@ pub trait CheckedClosure {
         context: &mut LiveContext,
         environment: &Self::Environment,
         cursor: &mut Cursor<'_>,
+        origin: &CheckedOrigin,
+        reference: &ReferenceCursorBounds,
+        limits: SessionLimits,
         origins: &dyn CheckedOrigins,
     ) -> Result<Transition, InternalFault>;
 }

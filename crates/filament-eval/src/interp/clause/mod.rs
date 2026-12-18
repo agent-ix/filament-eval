@@ -19,10 +19,8 @@ mod state;
 pub use causes::{
     HistoryUnresolved, NamedPopulationIncomplete, ProtocolClauseSnapshot, ProtocolClauseUnsupported,
 };
-pub use contract::{
-    ClauseEnvironment, PopulationRead, Side,
-};
-pub use request::{ClauseBody, ClauseForm, ClauseRequest, ReadMap, Regime};
+pub use contract::{ClauseEnvironment, PopulationRead, Side};
+pub use request::{ClauseBody, ClauseForm, ClauseRequest, ClauseRequestFootprint, ReadMap, Regime};
 
 pub(crate) use entry::{admit, bind};
 pub(crate) use state::{ClauseState, ClauseTask};

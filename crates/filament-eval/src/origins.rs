@@ -68,6 +68,29 @@ impl CheckedOrigin {
     ) -> Option<Location> {
         checked_location(origins, self.scope, node)
     }
+
+    /// Resolve an expression path to its unique checker-minted expression
+    /// occurrence in this origin's scope. Ambiguous paths are refused; a body
+    /// never constructs or guesses an Exact `Origin`.
+    #[must_use]
+    pub fn location_at(
+        &self,
+        origins: &dyn CheckedOrigins,
+        path: &ExpressionLocation,
+    ) -> Option<Location> {
+        if path.origin != self.root_path.origin {
+            return None;
+        }
+        let mut matching = origins
+            .at(self.scope, path)
+            .iter()
+            .filter(|(_, origin)| origin.role().as_str() == EXPRESSION_ROLE);
+        let (node, occurrence) = matching.next()?;
+        matching
+            .next()
+            .is_none()
+            .then(|| Location::new(node.clone(), occurrence.clone()))
+    }
 }
 
 /// Read admitted occurrence records. The caller supplies the records

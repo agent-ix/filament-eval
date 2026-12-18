@@ -339,6 +339,9 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
         _context: &mut LiveContext,
         _environment: &E,
         cursor: &mut Cursor<'_>,
+        origin: &crate::origins::CheckedOrigin,
+        reference: &crate::closure::ReferenceCursorBounds,
+        limits: crate::SessionLimits,
         origins: &dyn CheckedOrigins,
     ) -> Result<Transition, InternalFault> {
         let Task { source, state } = task;
@@ -382,6 +385,9 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
             unit,
             state,
             cursor,
+            origin,
+            reference,
+            limits,
             span: crate::accounting::PaidSpan::default(),
             origins,
             origin_scope,

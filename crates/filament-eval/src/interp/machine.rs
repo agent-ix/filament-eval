@@ -22,8 +22,10 @@ use filament_semantic_value::loss::LocatedLoss;
 
 use crate::accounting::{self, AccountingStop, PaidSpan};
 use crate::body::{ChildRequest, Transition};
-use crate::origins::{self, CheckedOrigins, OriginScope};
+use crate::closure::ReferenceCursorBounds;
+use crate::origins::{self, CheckedOrigin, CheckedOrigins, OriginScope};
 use crate::result::{Evaluation, FamilyOutcome};
+use crate::SessionLimits;
 
 use super::clause::{ClauseState, ClauseTask};
 use super::dispatch;
@@ -92,6 +94,12 @@ pub(crate) struct Machine<'m, 'account> {
     pub(crate) state: &'m mut State,
     /// The session's exclusive caller-owned accounting cursor.
     pub(crate) cursor: &'m mut Cursor<'account>,
+    /// The checker-minted root origin for this frame.
+    pub(crate) origin: &'m CheckedOrigin,
+    /// The checked reference-cursor bounds proved for this frame.
+    pub(crate) reference: &'m ReferenceCursorBounds,
+    /// The session limits used to derive the frame's continuation proof.
+    pub(crate) limits: SessionLimits,
     /// The paid ordinary span in this finite frame transition. A body-root
     /// entry and a resumption after a child both start empty.
     pub(crate) span: PaidSpan,
@@ -103,6 +111,22 @@ pub(crate) struct Machine<'m, 'account> {
 }
 
 impl Machine<'_, '_> {
+    /// Resolve a checked expression path to its checker-minted Exact
+    /// expression location in this frame's scope.
+    pub(crate) fn location_at(&self, path: &ExpressionLocation) -> Option<Location> {
+        self.origin.location_at(self.origins, path)
+    }
+
+    /// The reference-cursor bounds proved for this frame.
+    pub(crate) const fn reference_bounds(&self) -> &ReferenceCursorBounds {
+        self.reference
+    }
+
+    /// The limits used to qualify this frame's continuation.
+    pub(crate) const fn limits(&self) -> SessionLimits {
+        self.limits
+    }
+
     /// Whether the next reached scalar action needs its span grant. The
     /// reference owner fixes the actual next descriptor before such a grant.
     pub(crate) const fn needs_span(&self) -> bool {

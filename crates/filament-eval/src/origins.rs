@@ -8,6 +8,8 @@ use filament_checked::CheckedGraph;
 use filament_exact::{Location, NodeKey, Origin};
 use filament_semantic_value::location::ExpressionLocation;
 
+const EXPRESSION_ROLE: &str = "expression";
+
 /// The checked unit or standalone expression to which an expression path
 /// belongs. Unit indices follow the closure's canonical unit order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -46,14 +48,15 @@ impl CheckedOrigin {
         })
     }
 
-    /// Confirm that the root is an actual occurrence in the supplied checked
-    /// source, including when the root path contains several records.
+    /// Confirm that the root is an actual expression occurrence in the
+    /// supplied checked source, even when the path contains other records.
     #[must_use]
     pub fn is_checked(&self, origins: &dyn CheckedOrigins) -> bool {
-        origins
-            .at(self.scope, &self.root_path)
-            .iter()
-            .any(|(node, origin)| node == self.root.node() && origin == self.root.occurrence())
+        self.root.occurrence().role().as_str() == EXPRESSION_ROLE
+            && origins
+                .at(self.scope, &self.root_path)
+                .iter()
+                .any(|(node, origin)| node == self.root.node() && origin == self.root.occurrence())
     }
 
     /// Resolve an actual checked node in this body's occurrence-map scope.
@@ -84,14 +87,16 @@ pub trait CheckedOrigins: Sync {
     /// node or role records are irrelevant. If that pair has more than one
     /// occurrence at the path, an origin source with the checker's exact
     /// selection can override this method. It must return the actual
-    /// checker-minted origin.
+    /// checker-minted expression origin; the final resolver checks its role
+    /// and membership independently of the override.
     fn selected_origin(&self, scope: OriginScope, node: CheckedNode<'_>) -> Option<&Origin> {
         let key = self.node_key(scope, node)?;
         let mut matching =
             self.at(scope, node.location())
                 .iter()
                 .filter_map(|(candidate, origin)| {
-                    (candidate == key && origin.role().as_str() == "expression").then_some(origin)
+                    (candidate == key && origin.role().as_str() == EXPRESSION_ROLE)
+                        .then_some(origin)
                 });
         let selected = matching.next()?;
         matching.next().is_none().then_some(selected)
@@ -99,7 +104,8 @@ pub trait CheckedOrigins: Sync {
 }
 
 /// Resolve the selected occurrence, confirming both the actual checked node
-/// identity and that the supplied origin belongs to that node at this path.
+/// identity and that the supplied expression-role origin belongs to that
+/// node at this path, including for an explicit selection override.
 pub(crate) fn checked_location(
     origins: &dyn CheckedOrigins,
     scope: OriginScope,
@@ -107,6 +113,9 @@ pub(crate) fn checked_location(
 ) -> Option<Location> {
     let key = origins.node_key(scope, node)?;
     let selected = origins.selected_origin(scope, node)?;
+    if selected.role().as_str() != EXPRESSION_ROLE {
+        return None;
+    }
     origins
         .at(scope, node.location())
         .iter()

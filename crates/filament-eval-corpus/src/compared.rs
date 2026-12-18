@@ -256,6 +256,13 @@ fn failure(failure: &CallFailure) -> Value {
             ],
         ),
         CallFailure::Admission(_) => ("admission", Vec::new()),
+        CallFailure::Accounting(_) => ("accounting", Vec::new()),
+        CallFailure::ContinuationFootprint { .. } => {
+            ("continuation_footprint", Vec::new())
+        }
+        CallFailure::ExpressionContinuationFootprint => {
+            ("expression_continuation_footprint", Vec::new())
+        }
         CallFailure::Fault(fault) => (
             "fault",
             vec![
@@ -525,8 +532,15 @@ fn result_ok(value: Option<&Value>) -> bool {
                     keys_are(map, &["kind", "arm", "backend", "cause"])
                         && texts(map, &["backend", "cause"])
                 }
-                "cancelled" | "supplied" | "unsupported_helper" | "admission" | "body"
-                | "limit" => keys_are(map, &["kind", "arm"]),
+                "cancelled"
+                | "supplied"
+                | "unsupported_helper"
+                | "admission"
+                | "body"
+                | "limit"
+                | "accounting"
+                | "continuation_footprint"
+                | "expression_continuation_footprint" => keys_are(map, &["kind", "arm"]),
                 _ => false,
             }
         }

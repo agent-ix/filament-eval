@@ -441,12 +441,11 @@ fn validate_qualification<C: CheckedClosure>(
     let host = factory.is_some();
     (proof.matches(declared, factory, TypeId::of::<C::Task>(), limits)
         && (host || declared.continuation_bytes == mem::size_of::<C::Task>())
-        && (host
-            || reference.is_some_and(|bounds| {
-                declared.work_items >= bounds.work_items
-                    && declared.pending_arity >= bounds.pending_arity
-                    && declared.binding_slots >= bounds.binding_slots
-            }))
+        && reference.is_some_and(|bounds| {
+            declared.work_items >= bounds.work_items
+                && declared.pending_arity >= bounds.pending_arity
+                && declared.binding_slots >= bounds.binding_slots
+        })
         && proof.admits_slots(required_slots)
         && frame_bytes::<C>(declared, host).is_some())
     .then_some(VerifiedContinuation(proof))

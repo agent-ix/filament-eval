@@ -473,7 +473,7 @@ fn exact_factor(value: &Value) -> Result<Rational, InternalFault> {
 /// One quantity operation over popped operands, through the unit table the
 /// package's type environment holds.
 fn quantity_operation<'m, 'o>(
-    machine: &mut Machine<'m>,
+    machine: &mut Machine<'m, '_>,
     node: CheckedNode<'_>,
     operands: &'o [Value],
     build: impl FnOnce(&[UnitQuantity<'o>]) -> QuantityOperation<'o>,

@@ -524,7 +524,7 @@ pub(crate) fn step(
 
 /// The resolved members of the union `declaration`, in declaration order.
 fn union_members<'m>(
-    machine: &Machine<'m>,
+    machine: &Machine<'m, '_>,
     declaration: &filament_exact::NodeKey,
 ) -> Result<&'m [filament_semantic_value::declaration::UnionMemberDeclaration], InternalFault> {
     let types = machine.unit.scope.types();

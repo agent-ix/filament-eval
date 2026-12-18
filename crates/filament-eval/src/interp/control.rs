@@ -17,7 +17,7 @@ use filament_semantic_value::catalog::InternalFault;
 use crate::body::ChildRequest;
 
 use super::dispatch::{control_kinds, integer_kinds, later_family_kinds, record_kinds};
-use super::machine::{Flow, Machine, fault};
+use super::machine::{Flow, Machine, fault, stop};
 
 /// Whether this family evaluates `kind`.
 pub(crate) fn handles(kind: &NodeKind) -> bool {
@@ -48,7 +48,7 @@ pub(crate) fn form_name(kind: &NodeKind) -> &'static str {
 ///
 /// A broken invariant.
 pub(crate) fn step(
-    machine: &mut Machine<'_>,
+    machine: &mut Machine<'_, '_>,
     node: CheckedNode<'_>,
     phase: u32,
 ) -> Result<Flow, InternalFault> {
@@ -223,7 +223,7 @@ fn next_pending(
     machine.next_pending(ordinal)
 }
 
-fn pop_bool(machine: &mut Machine<'_>) -> Result<bool, InternalFault> {
+fn pop_bool(machine: &mut Machine<'_, '_>) -> Result<bool, InternalFault> {
     match machine.pop()? {
         Value::Boolean(value) => Ok(value),
         _ => Err(fault("operand-not-boolean")),

@@ -25,6 +25,7 @@ use crate::interp::env::ValueEnvironment;
 use crate::interp::input::InterpInput;
 use crate::interp::machine::fault;
 use crate::interp::view::UnitView;
+use crate::origins::CheckedOrigins;
 
 use super::request::{ClauseBody, ClauseForm, ClauseRequest};
 use super::state::ClauseTask;
@@ -181,7 +182,7 @@ impl<'g, E: ValueEnvironment + 'static> Registry<FunctionClosure<'g, E>> {
     /// takes none, since its frame values come from admitted observations or
     /// an earlier session's result. Otherwise as `begin_expression`: the
     /// registry is sealed on success, and the clause entry shares the value
-    /// entry's scheduler, meter and charge points.
+    /// entry's scheduler and charge points.
     ///
     /// # Errors
     ///
@@ -193,6 +194,7 @@ impl<'g, E: ValueEnvironment + 'static> Registry<FunctionClosure<'g, E>> {
         parameters: Vec<Value>,
         limits: SessionLimits,
         environment: &'a E,
+        origins: &'a dyn CheckedOrigins,
         cursor: &'a mut Cursor<'account>,
     ) -> Result<Session<'a, 'account, FunctionClosure<'g, E>>, CallFailure> {
         self.begin_expression(
@@ -200,6 +202,7 @@ impl<'g, E: ValueEnvironment + 'static> Registry<FunctionClosure<'g, E>> {
             parameters,
             limits,
             environment,
+            origins,
             cursor,
         )
     }

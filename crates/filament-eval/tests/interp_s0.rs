@@ -90,7 +90,16 @@ fn registry_admission_table() {
 
 struct NoBody;
 impl filament_eval::BodyFactory for NoBody {
-    fn begin(&self) -> Box<dyn filament_eval::Body> {
+    fn first_pending(
+        &self,
+        _: &filament_exact::Location,
+        _: &filament_eval::CheckedOrigin,
+        _: u64,
+    ) -> filament_exact::accounting_v2::EventDescriptor {
+        unreachable!("registration never queries a pending descriptor")
+    }
+
+    fn begin(&self, _: &filament_eval::CheckedOrigin) -> Box<dyn filament_eval::Body> {
         unreachable!("registration never invokes a factory")
     }
 }
@@ -259,7 +268,11 @@ fn population_parameter_runs() {
                 declared_maximum: self.maximum,
             })
         }
-        fn all_instances(&self, _: &PopulationId, _: &mut filament_exact::Meter) -> QueryAnswer {
+        fn all_instances(
+            &self,
+            _: &PopulationId,
+            _: &mut filament_exact::accounting_v2::Cursor<'_>,
+        ) -> QueryAnswer {
             unreachable!("not read")
         }
         fn lookup(
@@ -267,7 +280,7 @@ fn population_parameter_runs() {
             _: &PopulationId,
             _: &filament_exact::ObjectReference,
             _: filament_semantic_value::absence::AbsenceMode,
-            _: &mut filament_exact::Meter,
+            _: &mut filament_exact::accounting_v2::Cursor<'_>,
         ) -> QueryAnswer {
             unreachable!("not read")
         }
@@ -573,7 +586,7 @@ fn counting_environment_sees_no_reads_for_a_program_with_no_object_node() {
         fn all_instances(
             &self,
             _: &filament_exact::PopulationId,
-            _: &mut filament_exact::Meter,
+            _: &mut filament_exact::accounting_v2::Cursor<'_>,
         ) -> QueryAnswer {
             self.note("all_instances");
             unreachable!()
@@ -583,7 +596,7 @@ fn counting_environment_sees_no_reads_for_a_program_with_no_object_node() {
             _: &filament_exact::PopulationId,
             _: &filament_exact::ObjectReference,
             _: filament_semantic_value::absence::AbsenceMode,
-            _: &mut filament_exact::Meter,
+            _: &mut filament_exact::accounting_v2::Cursor<'_>,
         ) -> QueryAnswer {
             self.note("lookup");
             unreachable!()

@@ -297,6 +297,9 @@ fn the_limit_is_never_a_failure_and_agrees_without_std() {
         match session.step() {
             Progress::Runnable(next) => session = next,
             Progress::Terminal(result) => break result,
+            Progress::Stopped { stop, .. } => {
+                break Err(filament_eval::CallFailure::Accounting(stop))
+            }
         }
     };
     let evaluation = terminal.expect("never a CallFailure");

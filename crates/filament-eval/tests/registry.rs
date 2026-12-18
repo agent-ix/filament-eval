@@ -4,10 +4,11 @@
 mod support;
 
 use filament_eval::{
-    accounting::{route_event, Account},
-    Admission, CallFailure, FamilyOutcome, Progress, Registry, SessionLimits, Signature,
+    accounting::{route_event, Account, AccountingStop},
+    Admission, CallFailure, CheckedOriginMaps, FamilyOutcome, Progress, Registry, SessionLimits,
+    Signature,
 };
-use filament_exact::accounting_v2::EventKind;
+use filament_exact::accounting_v2::{EventDescriptor, EventKind};
 use filament_exact::{
     Cancel, CancelCause, ChargePoint, LimitKind, Outcome, ScalarLimits, ValueType,
 };
@@ -26,18 +27,9 @@ fn relay(counts: &Counts) -> Relay {
     }
 }
 
-#[trace("FR-016-AC-8")]
-#[test]
-fn preflight_refuses_a_host_factory_without_a_continuation_bound() {
-    let counts = Counts::default();
-    let mut registry = Registry::new(Toy::default());
-    assert_eq!(
-        registry.register(host_a(), &int_signature(), relay(&counts)),
-        Admission::Accepted
-    );
-    let first = route_event(EventKind::Span, 1, 0);
+fn account(first: EventDescriptor) -> Account {
     let limit = u64::from(u32::MAX);
-    let mut account = Account::new(
+    Account::new(
         ScalarLimits {
             integer_bits: limit,
             decimal_digits: limit,
@@ -53,7 +45,20 @@ fn preflight_refuses_a_host_factory_without_a_continuation_bound() {
         },
         first,
     )
-    .unwrap();
+    .unwrap()
+}
+
+#[trace("FR-016-AC-8")]
+#[test]
+fn preflight_refuses_a_host_factory_without_a_continuation_bound() {
+    let counts = Counts::default();
+    let mut registry = Registry::new(Toy::default());
+    assert_eq!(
+        registry.register(host_a(), &int_signature(), relay(&counts)),
+        Admission::Accepted
+    );
+    let first = route_event(EventKind::Span, 1, 0);
+    let mut account = account(first);
     let mut cursor = account.cursor();
     let result = registry.begin_call(
         host_a(),
@@ -231,6 +236,7 @@ fn a_literal_expression_charges_no_call_and_a_step_is_not_a_charge() {
         match session.step() {
             Progress::Runnable(next) => session = next,
             Progress::Terminal(result) => break result,
+            Progress::Stopped { stop, .. } => break Err(CallFailure::Accounting(stop)),
         }
     };
     assert!(
@@ -246,24 +252,38 @@ fn spent(meter: &filament_exact::Meter) -> u64 {
     support::spent(meter)
 }
 
-/// A cancelled handle on the meter ends `Begin` with `Cancelled` before any
-/// charge, and leaves the registry open (FR-262: the supplied-value run polls
-/// the meter's handle).
+/// A cancelled handle on the account ends `Begin` at the fixed pending event
+/// before any grant and leaves registration open.
 #[test]
-fn begin_observes_the_meters_cancelled_handle_before_any_charge() {
+fn begin_observes_the_accounts_cancelled_handle_before_any_grant() {
     let mut registry = Registry::new(Toy::default());
     let cancel = filament_exact::Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Deadline);
-    let mut m = meter(1_000).with_cancel(cancel);
-    let refused = registry.begin_call(count(), vec![int(1)], SessionLimits::default(), &(), &mut m);
-    assert!(matches!(
-        refused,
-        Err(CallFailure::Cancelled(
-            filament_exact::CancelCause::Deadline
-        ))
-    ));
+    let first = route_event(EventKind::FunctionCall, 1, 0);
+    let mut account = account(first.clone()).with_cancel(cancel);
+    let origins = CheckedOriginMaps {
+        units: &[],
+        expression: None,
+    };
+    let mut cursor = account.cursor();
+    let before = cursor.snapshot();
+    let refused = registry.begin_call(
+        count(),
+        vec![int(1)],
+        SessionLimits::default(),
+        &(),
+        &origins,
+        &mut cursor,
+    );
+    let Err(CallFailure::Accounting(stop)) = refused else {
+        panic!("the cancelled caller must stop before admission");
+    };
+    assert!(
+        matches!(*stop, AccountingStop::Cancelled { cause: CancelCause::Deadline, pending, paid, .. } if pending == first && paid == before)
+    );
     assert!(!registry.is_sealed());
-    assert_eq!(spent(&m), 0);
+    assert_eq!(cursor.snapshot(), before);
+    assert_eq!(cursor.pending(), &first);
 }
 
 /// Trace: FR-262-AC-13.
@@ -272,8 +292,22 @@ fn missing_checked_body_root_refuses_begin_without_sealing_or_charging() {
     let toy = Toy::without_root_site();
     let binds = toy.binds();
     let mut registry = Registry::new(toy);
-    let mut m = meter(1_000);
-    let refused = registry.begin_call(count(), vec![int(1)], SessionLimits::default(), &(), &mut m);
+    let first = route_event(EventKind::FunctionCall, 1, 0);
+    let mut account = account(first.clone());
+    let origins = CheckedOriginMaps {
+        units: &[],
+        expression: None,
+    };
+    let mut cursor = account.cursor();
+    let before = cursor.snapshot();
+    let refused = registry.begin_call(
+        count(),
+        vec![int(1)],
+        SessionLimits::default(),
+        &(),
+        &origins,
+        &mut cursor,
+    );
     match refused {
         Err(CallFailure::Fault(fault)) => assert_eq!(
             (fault.stage(), fault.invariant()),
@@ -282,7 +316,8 @@ fn missing_checked_body_root_refuses_begin_without_sealing_or_charging() {
         _ => panic!("expected the missing root site fault"),
     }
     assert!(!registry.is_sealed());
-    assert_eq!(spent(&m), 0);
+    assert_eq!(cursor.snapshot(), before);
+    assert_eq!(cursor.pending(), &first);
     assert!(binds.lock().expect("bind log").is_empty());
     assert_eq!(
         registry.register(host_a(), &int_signature(), relay(&Counts::default())),

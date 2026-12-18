@@ -5,11 +5,13 @@ mod support;
 
 use std::sync::{Arc, Mutex};
 
+use filament_eval::accounting::{checked_event, grant, settlement_event};
 use filament_eval::{
-    Admission, Body, BodyFactory, BodyFailure, Evaluation, FamilyOutcome, LiveContext, Registry,
-    Resume, SessionLimits, Transition,
+    Admission, Body, BodyFactory, BodyFailure, CheckedOrigin, CheckedOrigins, Evaluation,
+    FamilyOutcome, LiveContext, Registry, Resume, SessionLimits, Transition,
 };
-use filament_exact::{Charge, ChargePoint, Incomplete, Integer, LimitKind, Meter, Outcome, Value};
+use filament_exact::accounting_v2::{Cursor, EventDescriptor, EventKind, GrantRequest};
+use filament_exact::{ChargePoint, Incomplete, Integer, LimitKind, Location, Outcome, Value};
 use ix_trace_rs::trace;
 use support::{
     add, completed_int, host_b, int, live_child_three, live_child_two, live_done_three,
@@ -50,7 +52,18 @@ struct TestBodyFactory {
 }
 
 impl BodyFactory for TestBodyFactory {
-    fn begin(&self) -> Box<dyn Body> {
+    fn first_pending(&self, _: &Location, origin: &CheckedOrigin, ordinal: u64) -> EventDescriptor {
+        match &self.action {
+            HostAction::Carry => settlement_event(origin.root.clone(), ordinal),
+            HostAction::Call { .. }
+            | HostAction::Nested { .. }
+            | HostAction::NestedAfterOpen { .. } => {
+                checked_event(EventKind::FunctionCall, origin.root.clone(), ordinal)
+            }
+        }
+    }
+
+    fn begin(&self, origin: &CheckedOrigin) -> Box<dyn Body> {
         Box::new(TestBody {
             action: match &self.action {
                 HostAction::Call {
@@ -81,6 +94,7 @@ impl BodyFactory for TestBodyFactory {
             reads: Arc::clone(&self.reads),
             resumes: Arc::clone(&self.resumes),
             carried: None,
+            site: origin.root.clone(),
         })
     }
 }
@@ -90,6 +104,7 @@ struct TestBody {
     reads: Arc<Mutex<Vec<ContextRead>>>,
     resumes: Arc<Mutex<Vec<&'static str>>>,
     carried: Option<u64>,
+    site: Location,
 }
 
 impl TestBody {
@@ -108,7 +123,8 @@ impl Body for TestBody {
         &mut self,
         input: Resume,
         context: &mut LiveContext,
-        meter: &mut Meter,
+        cursor: &mut Cursor<'_>,
+        origins: &dyn CheckedOrigins,
     ) -> Result<Transition, BodyFailure> {
         self.record(context);
         match (&self.action, input) {
@@ -123,7 +139,7 @@ impl Body for TestBody {
                 Ok(Transition::Call(filament_eval::ChildRequest {
                     callee: callable.clone(),
                     arguments: arguments.clone(),
-                    site: site(),
+                    site: self.site.clone(),
                 }))
             }
             (HostAction::Call { .. }, Resume::Child(child)) => {
@@ -155,7 +171,14 @@ impl Body for TestBody {
                 let limits = context.nested();
                 let mut nested_registry = Registry::new(Toy::default());
                 let nested = nested_registry
-                    .begin_call(callable.clone(), arguments.clone(), limits, &(), meter)
+                    .begin_call(
+                        callable.clone(),
+                        arguments.clone(),
+                        limits,
+                        &(),
+                        origins,
+                        cursor,
+                    )
                     .expect("nested call is admitted")
                     .run()
                     .expect("nested application");
@@ -171,9 +194,26 @@ impl Body for TestBody {
                 Resume::Start(_),
             ) => {
                 self.resumes.lock().expect("resume log").push("start");
-                meter
-                    .charge(Charge::new(ChargePoint::FunctionCall))
-                    .expect("the test meter admits the in-transition call");
+                let ordinal = cursor.pending().stream_ordinal;
+                let next = ordinal
+                    .checked_add(1)
+                    .expect("the test consumes finitely many grants");
+                grant(
+                    cursor,
+                    GrantRequest {
+                        event: checked_event(EventKind::FunctionCall, self.site.clone(), ordinal),
+                        next_pending: checked_event(
+                            EventKind::FunctionCall,
+                            self.site.clone(),
+                            next,
+                        ),
+                        work: 1,
+                        results: 0,
+                        projection: 0,
+                        sizes: Vec::new(),
+                    },
+                )
+                .expect("the test account admits the in-transition call");
                 let opened = context
                     .open(&Integer::from(*occurrences))
                     .expect("the held in-transition frame fits");
@@ -185,7 +225,8 @@ impl Body for TestBody {
                         arguments.clone(),
                         context.nested(),
                         &(),
-                        meter,
+                        origins,
+                        cursor,
                     )
                     .expect("nested call is admitted")
                     .run()
@@ -386,6 +427,7 @@ fn a_frame_carries_opened_occurrences_across_transitions() {
     let session = match session.step() {
         filament_eval::Progress::Runnable(session) => session,
         filament_eval::Progress::Terminal(result) => panic!("root ended early: {result:?}"),
+        filament_eval::Progress::Stopped { stop, .. } => panic!("root stopped early: {stop:?}"),
     };
     assert_eq!(session.live_occurrences(), 5);
     assert_eq!(session.limits(), limits);
@@ -393,12 +435,14 @@ fn a_frame_carries_opened_occurrences_across_transitions() {
     let session = match session.step() {
         filament_eval::Progress::Runnable(session) => session,
         filament_eval::Progress::Terminal(result) => panic!("body ended early: {result:?}"),
+        filament_eval::Progress::Stopped { stop, .. } => panic!("body stopped early: {stop:?}"),
     };
     assert_eq!(session.live_occurrences(), 9);
 
     let completed = match session.step() {
         filament_eval::Progress::Terminal(Ok(evaluation)) => evaluation,
         filament_eval::Progress::Terminal(Err(failure)) => panic!("body failed: {failure:?}"),
+        filament_eval::Progress::Stopped { stop, .. } => panic!("body stopped: {stop:?}"),
         filament_eval::Progress::Runnable(_) => panic!("body did not finish"),
     };
     assert_eq!(completed.peak_live_occurrences, 9);
@@ -794,30 +838,35 @@ fn carried_frames_allow_a_child_and_are_closed_when_the_caller_resumes() {
     let session = match session.step() {
         filament_eval::Progress::Runnable(session) => session,
         filament_eval::Progress::Terminal(result) => panic!("root ended early: {result:?}"),
+        filament_eval::Progress::Stopped { stop, .. } => panic!("root stopped early: {stop:?}"),
     };
     assert_eq!(session.live_occurrences(), 3);
 
     let session = match session.step() {
         filament_eval::Progress::Runnable(session) => session,
         filament_eval::Progress::Terminal(result) => panic!("caller ended early: {result:?}"),
+        filament_eval::Progress::Stopped { stop, .. } => panic!("caller stopped early: {stop:?}"),
     };
     assert_eq!(session.live_occurrences(), 11);
 
     let session = match session.step() {
         filament_eval::Progress::Runnable(session) => session,
         filament_eval::Progress::Terminal(result) => panic!("child ended early: {result:?}"),
+        filament_eval::Progress::Stopped { stop, .. } => panic!("child stopped early: {stop:?}"),
     };
     assert_eq!(session.live_occurrences(), 13);
 
     let session = match session.step() {
         filament_eval::Progress::Runnable(session) => session,
         filament_eval::Progress::Terminal(result) => panic!("caller ended early: {result:?}"),
+        filament_eval::Progress::Stopped { stop, .. } => panic!("caller stopped early: {stop:?}"),
     };
     assert_eq!(session.live_occurrences(), 11);
 
     let completed = match session.step() {
         filament_eval::Progress::Terminal(Ok(evaluation)) => evaluation,
         filament_eval::Progress::Terminal(Err(failure)) => panic!("call failed: {failure:?}"),
+        filament_eval::Progress::Stopped { stop, .. } => panic!("call stopped: {stop:?}"),
         filament_eval::Progress::Runnable(_) => panic!("caller did not finish"),
     };
     assert_eq!(completed_int(&completed), Some(0));

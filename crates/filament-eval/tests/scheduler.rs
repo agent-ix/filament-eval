@@ -18,7 +18,7 @@ use support::{
 };
 
 /// Step a session to its terminal result, counting the steps.
-fn drive(session: Session<'_, Toy>) -> (Result<Evaluation, CallFailure>, usize) {
+fn drive(session: Session<'_, '_, Toy>) -> (Result<Evaluation, CallFailure>, usize) {
     let mut steps = 0;
     let mut session = session;
     loop {
@@ -26,14 +26,18 @@ fn drive(session: Session<'_, Toy>) -> (Result<Evaluation, CallFailure>, usize) 
         match session.step() {
             Progress::Runnable(next) => session = next,
             Progress::Terminal(result) => return (result, steps),
+            Progress::Stopped { stop, .. } => return (Err(CallFailure::Accounting(stop)), steps),
         }
     }
 }
 
-fn runnable(progress: Progress<'_, Toy>) -> Session<'_, Toy> {
+fn runnable<'a, 'account>(progress: Progress<'a, 'account, Toy>) -> Session<'a, 'account, Toy> {
     match progress {
         Progress::Runnable(session) => session,
         Progress::Terminal(_) => panic!("the session ended before the expected suspension"),
+        Progress::Stopped { stop, .. } => {
+            panic!("the session stopped before the expected suspension: {stop:?}")
+        }
     }
 }
 

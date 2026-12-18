@@ -19,16 +19,18 @@
 
 use core::mem::size_of;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
+use filament_eval::accounting::{check_cancellation, checked_event, grant, settlement_event};
 use filament_eval::{
-    Body, BodyFactory, BodyFailure, CallFailure, CheckedClosure, ChildRequest,
-    ContinuationFootprint, Evaluation, FamilyOutcome, LiveContext, RequestRefusal, Resume,
-    Signature, Transition,
+    Body, BodyFactory, BodyFailure, CallFailure, CheckedClosure, CheckedOrigin, CheckedOrigins,
+    ChildRequest, ContinuationFootprint, Evaluation, FamilyOutcome, LiveContext, RequestRefusal,
+    Resume, Signature, Transition,
 };
+use filament_exact::accounting_v2::{Cursor, EventDescriptor, EventKind, GrantRequest};
 use filament_exact::{
-    Charge, ChargePoint, IeeeFlag, IeeeWidth, Integer, LimitKind, Meter, NodeKey, Outcome,
-    PathSegment, Refusal, ScalarLimits, Undefined, Value, ValueType,
+    IeeeFlag, IeeeWidth, Integer, LimitKind, Location, Meter, NodeKey, Outcome, PathSegment,
+    Refusal, ScalarLimits, Undefined, Value, ValueType,
 };
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
@@ -289,36 +291,42 @@ impl Toy {
         }
     }
 
+    fn admitted_keys() -> &'static [NodeKey] {
+        static KEYS: OnceLock<[NodeKey; 26]> = OnceLock::new();
+        KEYS.get_or_init(|| {
+            [
+                count(),
+                boom(),
+                host_a(),
+                host_b(),
+                add(),
+                refuse(),
+                lossy(),
+                ranged(),
+                storage(),
+                population(),
+                recursive_undefined(),
+                completed_depth(),
+                repeat(),
+                live_child_two(),
+                live_child_three(),
+                nested_fit_child(),
+                nested_over_child(),
+                live_done_two(),
+                live_done_three(),
+                live_done_four(),
+                native_nested_fit(),
+                native_nested_over(),
+                native_chain(),
+                native_peak_then_call(),
+                live_observe(),
+                native_carry_call(),
+            ]
+        })
+    }
+
     fn admitted(callable: &NodeKey) -> bool {
-        [
-            count(),
-            boom(),
-            host_a(),
-            host_b(),
-            add(),
-            refuse(),
-            lossy(),
-            ranged(),
-            storage(),
-            population(),
-            recursive_undefined(),
-            completed_depth(),
-            repeat(),
-            live_child_two(),
-            live_child_three(),
-            nested_fit_child(),
-            nested_over_child(),
-            live_done_two(),
-            live_done_three(),
-            live_done_four(),
-            native_nested_fit(),
-            native_nested_over(),
-            native_chain(),
-            native_peak_then_call(),
-            live_observe(),
-            native_carry_call(),
-        ]
-        .contains(callable)
+        Self::admitted_keys().contains(callable)
     }
 
     fn arity(callable: &NodeKey) -> usize {
@@ -357,10 +365,17 @@ fn integers(values: &[Value]) -> Vec<u64> {
 impl CheckedClosure for Toy {
     type Expression = Expression;
     type Environment = ();
-    type Task = (Task, Vec<Value>);
+    type Task = (Task, Vec<Value>, CheckedOrigin);
 
     fn signature(&self, callable: &NodeKey) -> Option<Signature> {
         Self::admitted(callable).then(|| signature_of_arity(Self::arity(callable)))
+    }
+
+    fn callable_identities(&self) -> impl Iterator<Item = &NodeKey> {
+        let bodiless = [host_a(), host_b(), storage()];
+        Self::admitted_keys()
+            .iter()
+            .filter(move |key| !bodiless.contains(key))
     }
 
     fn root_call_site(&self, callable: &NodeKey) -> Option<ExpressionLocation> {
@@ -384,11 +399,9 @@ impl CheckedClosure for Toy {
         callable: &NodeKey,
         arguments: &[Value],
         _environment: &(),
-        meter: &Meter,
+        cursor: &mut Cursor<'_>,
     ) -> Result<(), CallFailure> {
-        if let Some(cause) = meter.cancel().and_then(filament_exact::Cancel::cause) {
-            return Err(CallFailure::Cancelled(cause));
-        }
+        check_cancellation(cursor)?;
         if !Self::admitted(callable) {
             return Err(InputRefusal::UnknownFunction("absent".into()).into());
         }
@@ -435,7 +448,7 @@ impl CheckedClosure for Toy {
         expression: &Expression,
         parameters: &[Value],
         _environment: &(),
-        _meter: &Meter,
+        _cursor: &mut Cursor<'_>,
     ) -> Result<(), CallFailure> {
         if parameters.is_empty() || matches!(expression, Expression::ApplyWith { .. }) {
             Ok(())
@@ -453,6 +466,7 @@ impl CheckedClosure for Toy {
         callable: &NodeKey,
         arguments: Vec<Value>,
         _environment: &(),
+        origin: &CheckedOrigin,
     ) -> Result<Self::Task, InternalFault> {
         self.binds
             .lock()
@@ -518,7 +532,7 @@ impl CheckedClosure for Toy {
         } else {
             Task::Bodiless
         };
-        Ok((task, arguments))
+        Ok((task, arguments, origin.clone()))
     }
 
     fn bind_expression(
@@ -526,6 +540,7 @@ impl CheckedClosure for Toy {
         expression: &Expression,
         parameters: Vec<Value>,
         _environment: &(),
+        origin: &CheckedOrigin,
     ) -> Result<Self::Task, InternalFault> {
         let task = match expression {
             Expression::Literal(n) => Task::Literal(*n),
@@ -542,7 +557,7 @@ impl CheckedClosure for Toy {
                 values: Vec::new(),
             },
         };
-        Ok((task, parameters))
+        Ok((task, parameters, origin.clone()))
     }
 
     fn advance(
@@ -551,9 +566,10 @@ impl CheckedClosure for Toy {
         delivered: Option<Evaluation>,
         context: &mut LiveContext,
         _environment: &(),
-        meter: &mut Meter,
-    ) -> Result<Transition, InternalFault> {
-        let (state, arguments) = task;
+        cursor: &mut Cursor<'_>,
+        origins: &dyn CheckedOrigins,
+    ) -> Result<Transition, BodyFailure> {
+        let (state, arguments, origin) = task;
         if matches!(
             state,
             Task::LiveOpen | Task::LiveObserve | Task::NativeCarryCall { .. }
@@ -582,7 +598,7 @@ impl CheckedClosure for Toy {
                 None => Ok(Transition::Call(ChildRequest {
                     callee: count(),
                     arguments: vec![int(argument - 1)],
-                    site: count_site(argument - 1),
+                    site: origin.root.clone(),
                 })),
             },
             Task::RecursiveUndefined => match delivered {
@@ -599,7 +615,7 @@ impl CheckedClosure for Toy {
                 None => Ok(Transition::Call(ChildRequest {
                     callee: recursive_undefined(),
                     arguments: vec![int(argument - 1)],
-                    site: count_site(argument - 1),
+                    site: origin.root.clone(),
                 })),
             },
             Task::Repeat(returned) => {
@@ -615,13 +631,13 @@ impl CheckedClosure for Toy {
                 Ok(Transition::Call(ChildRequest {
                     callee: count(),
                     arguments: vec![int(0)],
-                    site: site(),
+                    site: origin.root.clone(),
                 }))
             }
             Task::LiveOpen => {
-                meter
-                    .charge(Charge::new(ChargePoint::FunctionCall))
-                    .expect("the test meter admits the in-transition call");
+                if let Err(stop) = grant_frame_call(cursor, &origin.root, false) {
+                    return Ok(Transition::Stopped(Box::new(stop)));
+                }
                 match context.open(&Integer::from(4_u64)) {
                     Ok(occurrences) => {
                         context.close(occurrences);
@@ -643,9 +659,9 @@ impl CheckedClosure for Toy {
             } => {
                 let opened = match open_occurrences {
                     Some(occurrences) => {
-                        meter
-                            .charge(Charge::new(ChargePoint::FunctionCall))
-                            .expect("the test meter admits the in-transition call");
+                        if let Err(stop) = grant_frame_call(cursor, &origin.root, true) {
+                            return Ok(Transition::Stopped(Box::new(stop)));
+                        }
                         match context.open(&Integer::from(*occurrences)) {
                             Ok(opened) => Some(opened),
                             Err(incomplete) => {
@@ -665,17 +681,21 @@ impl CheckedClosure for Toy {
                 };
                 let limits = context.nested();
                 let mut registry = filament_eval::Registry::new(Toy::default());
-                let nested = registry
+                let nested = match registry
                     .begin_call(
                         callable.clone(),
                         nested_arguments.clone(),
                         limits,
                         &(),
-                        meter,
+                        origins,
+                        cursor,
                     )
-                    .map_err(|_| fault("nested-call-not-admitted"))?
-                    .run()
-                    .map_err(|_| fault("nested-call-failed"))?;
+                    .and_then(filament_eval::Session::run)
+                {
+                    Ok(nested) => nested,
+                    Err(CallFailure::Accounting(stop)) => return Ok(Transition::Stopped(stop)),
+                    Err(_) => return Err(fault("nested-call-failed").into()),
+                };
                 context.reach(nested.peak_live_occurrences);
                 if let Some(opened) = opened {
                     context.close(opened);
@@ -683,13 +703,13 @@ impl CheckedClosure for Toy {
                 Ok(Transition::Done(nested))
             }
             Task::NativeChain => {
-                meter
-                    .charge(Charge::new(ChargePoint::FunctionCall))
-                    .expect("the test meter admits C");
+                if let Err(stop) = grant_frame_call(cursor, &origin.root, true) {
+                    return Ok(Transition::Stopped(Box::new(stop)));
+                }
                 let c = context.open(&Integer::from(3_u64)).expect("C fits");
-                meter
-                    .charge(Charge::new(ChargePoint::FunctionCall))
-                    .expect("the test meter admits N");
+                if let Err(stop) = grant_frame_call(cursor, &origin.root, false) {
+                    return Ok(Transition::Stopped(Box::new(stop)));
+                }
                 let n = match context.open(&Integer::from(4_u64)) {
                     Ok(n) => n,
                     Err(incomplete) => {
@@ -709,13 +729,13 @@ impl CheckedClosure for Toy {
                 Ok(Transition::Done(Evaluation::completed(int(6))))
             }
             Task::NativePeakThenCall => {
-                meter
-                    .charge(Charge::new(ChargePoint::FunctionCall))
-                    .expect("the test meter admits C");
+                if let Err(stop) = grant_frame_call(cursor, &origin.root, true) {
+                    return Ok(Transition::Stopped(Box::new(stop)));
+                }
                 let c = context.open(&Integer::from(4_u64)).expect("C fits");
-                meter
-                    .charge(Charge::new(ChargePoint::FunctionCall))
-                    .expect("the test meter admits N");
+                if let Err(stop) = grant_frame_call(cursor, &origin.root, true) {
+                    return Ok(Transition::Stopped(Box::new(stop)));
+                }
                 let n = context.open(&Integer::from(4_u64)).expect("N fits");
                 context.close(n);
                 context.close(c);
@@ -723,7 +743,7 @@ impl CheckedClosure for Toy {
                 Ok(Transition::Call(ChildRequest {
                     callee: live_done_two(),
                     arguments: vec![int(0), int(0)],
-                    site: site(),
+                    site: origin.root.clone(),
                 }))
             }
             Task::NativeCarryCall { carried } => {
@@ -733,18 +753,18 @@ impl CheckedClosure for Toy {
                     }
                     Ok(Transition::Done(child))
                 } else {
-                    meter
-                        .charge(Charge::new(ChargePoint::FunctionCall))
-                        .expect("the test meter admits C");
+                    if let Err(stop) = grant_frame_call(cursor, &origin.root, true) {
+                        return Ok(Transition::Stopped(Box::new(stop)));
+                    }
                     carried.push(context.open(&Integer::from(4_u64)).expect("C fits"));
-                    meter
-                        .charge(Charge::new(ChargePoint::FunctionCall))
-                        .expect("the test meter admits N");
+                    if let Err(stop) = grant_frame_call(cursor, &origin.root, true) {
+                        return Ok(Transition::Stopped(Box::new(stop)));
+                    }
                     carried.push(context.open(&Integer::from(4_u64)).expect("N fits"));
                     Ok(Transition::Call(ChildRequest {
                         callee: live_observe(),
                         arguments: vec![int(0)],
-                        site: site(),
+                        site: origin.root.clone(),
                     }))
                 }
             }
@@ -811,7 +831,7 @@ impl CheckedClosure for Toy {
                 Ok(Transition::Call(ChildRequest {
                     callee,
                     arguments,
-                    site: site(),
+                    site: origin.root.clone(),
                 }))
             }
             Task::Literal(n) => Ok(Transition::Done(Evaluation::completed(int(*n)))),
@@ -819,17 +839,46 @@ impl CheckedClosure for Toy {
                 let request = ChildRequest {
                     callee: callee.clone(),
                     arguments: vec![int(*argument)],
-                    site: site(),
+                    site: origin.root.clone(),
                 };
                 *state = Task::Applied;
                 Ok(Transition::Call(request))
             }
             Task::Applied => delivered
                 .map(Transition::Done)
-                .ok_or_else(|| fault("applied-frame-resumed-without-a-child")),
-            Task::Bodiless => Err(fault("callable-has-no-interpreted-body")),
+                .ok_or_else(|| fault("applied-frame-resumed-without-a-child").into()),
+            Task::Bodiless => Err(fault("callable-has-no-interpreted-body").into()),
         }
     }
+}
+
+fn grant_frame_call(
+    cursor: &mut Cursor<'_>,
+    site: &Location,
+    calling_again: bool,
+) -> Result<(), filament_eval::accounting::AccountingStop> {
+    let ordinal = cursor.pending().stream_ordinal;
+    let next = ordinal
+        .checked_add(1)
+        .ok_or(filament_eval::accounting::AccountingStop::Invalid(
+            filament_exact::accounting_v2::InvalidRequest::OrdinalOverflow,
+        ))?;
+    let next_pending = if calling_again {
+        checked_event(EventKind::FunctionCall, site.clone(), next)
+    } else {
+        settlement_event(site.clone(), next)
+    };
+    grant(
+        cursor,
+        GrantRequest {
+            event: checked_event(EventKind::FunctionCall, site.clone(), ordinal),
+            next_pending,
+            work: 1,
+            results: 0,
+            projection: 0,
+            sizes: Vec::new(),
+        },
+    )
 }
 
 fn fault(invariant: &'static str) -> InternalFault {
@@ -877,13 +926,18 @@ pub struct Relay {
 }
 
 impl BodyFactory for Relay {
-    fn begin(&self) -> Box<dyn Body> {
+    fn first_pending(&self, _: &Location, origin: &CheckedOrigin, ordinal: u64) -> EventDescriptor {
+        checked_event(EventKind::FunctionCall, origin.root.clone(), ordinal)
+    }
+
+    fn begin(&self, origin: &CheckedOrigin) -> Box<dyn Body> {
         self.counts.begun.fetch_add(1, Ordering::SeqCst);
         Box::new(RelayBody {
             target: self.target.clone(),
             finish: self.finish,
             counts: self.counts.clone(),
             saved: None,
+            site: origin.root.clone(),
         })
     }
 }
@@ -893,6 +947,7 @@ struct RelayBody {
     finish: Finish,
     counts: Counts,
     saved: Option<u64>,
+    site: Location,
 }
 
 impl Body for RelayBody {
@@ -900,7 +955,8 @@ impl Body for RelayBody {
         &mut self,
         input: Resume,
         _context: &mut LiveContext,
-        _meter: &mut Meter,
+        _cursor: &mut Cursor<'_>,
+        _origins: &dyn CheckedOrigins,
     ) -> Result<Transition, BodyFailure> {
         self.counts.resumed.fetch_add(1, Ordering::SeqCst);
         match input {
@@ -912,7 +968,7 @@ impl Body for RelayBody {
                 Ok(Transition::Call(ChildRequest {
                     callee: self.target.clone(),
                     arguments: vec![argument],
-                    site: site(),
+                    site: self.site.clone(),
                 }))
             }
             Resume::Child(child) => Ok(Transition::Done(match self.finish {
@@ -927,7 +983,7 @@ impl Body for RelayBody {
     }
 }
 
-/// A host body for FR-262-AC-8: it charges the meter, saves a local,
+/// A host body for FR-262-AC-8: it grants a span, saves a local,
 /// requests a child, charges again and continues with the child's value,
 /// keeping the child's loss records.
 pub struct ChargingRelay {
@@ -936,12 +992,17 @@ pub struct ChargingRelay {
 }
 
 impl BodyFactory for ChargingRelay {
-    fn begin(&self) -> Box<dyn Body> {
+    fn first_pending(&self, _: &Location, origin: &CheckedOrigin, ordinal: u64) -> EventDescriptor {
+        checked_event(EventKind::Span, origin.root.clone(), ordinal)
+    }
+
+    fn begin(&self, origin: &CheckedOrigin) -> Box<dyn Body> {
         self.counts.begun.fetch_add(1, Ordering::SeqCst);
         Box::new(ChargingBody {
             target: self.target.clone(),
             counts: self.counts.clone(),
             saved: 0,
+            site: origin.root.clone(),
         })
     }
 }
@@ -950,22 +1011,39 @@ struct ChargingBody {
     target: NodeKey,
     counts: Counts,
     saved: u64,
+    site: Location,
 }
 
 impl ChargingBody {
-    /// One unit of the body's own kernel work. A denial ends the body with the
-    /// located incomplete evaluation, as the `Body` contract says.
-    fn work(meter: &mut Meter) -> Option<Transition> {
-        let denied = meter
-            .charge(Charge::new(ChargePoint::IntegerArithmeticArithmetic))
-            .err()?;
-        Some(Transition::Done(Evaluation {
-            outcome: FamilyOutcome::Evaluated(Outcome::Incomplete(denied)),
-            location: Some(site()),
-            losses: Vec::new(),
-            frame_depth: 0,
-            peak_live_occurrences: 0,
-        }))
+    /// One unit of the body's own span work before the child or settlement.
+    fn work(
+        &self,
+        cursor: &mut Cursor<'_>,
+        calling: bool,
+    ) -> Result<(), filament_eval::accounting::AccountingStop> {
+        let ordinal = cursor.pending().stream_ordinal;
+        let next =
+            ordinal
+                .checked_add(1)
+                .ok_or(filament_eval::accounting::AccountingStop::Invalid(
+                    filament_exact::accounting_v2::InvalidRequest::OrdinalOverflow,
+                ))?;
+        let next_pending = if calling {
+            checked_event(EventKind::FunctionCall, self.site.clone(), next)
+        } else {
+            settlement_event(self.site.clone(), next)
+        };
+        grant(
+            cursor,
+            GrantRequest {
+                event: checked_event(EventKind::Span, self.site.clone(), ordinal),
+                next_pending,
+                work: 1,
+                results: 0,
+                projection: 0,
+                sizes: Vec::new(),
+            },
+        )
     }
 }
 
@@ -974,11 +1052,12 @@ impl Body for ChargingBody {
         &mut self,
         input: Resume,
         _context: &mut LiveContext,
-        meter: &mut Meter,
+        cursor: &mut Cursor<'_>,
+        _origins: &dyn CheckedOrigins,
     ) -> Result<Transition, BodyFailure> {
         self.counts.resumed.fetch_add(1, Ordering::SeqCst);
-        if let Some(done) = Self::work(meter) {
-            return Ok(done);
+        if let Err(stop) = self.work(cursor, matches!(&input, Resume::Start(_))) {
+            return Ok(Transition::Stopped(Box::new(stop)));
         }
         match input {
             Resume::Start(arguments) => {
@@ -986,7 +1065,7 @@ impl Body for ChargingBody {
                 Ok(Transition::Call(ChildRequest {
                     callee: self.target.clone(),
                     arguments,
-                    site: site(),
+                    site: self.site.clone(),
                 }))
             }
             Resume::Child(child) => Ok(Transition::Done(match completed_int(&child) {
@@ -1012,10 +1091,15 @@ pub struct BadRequest {
 }
 
 impl BodyFactory for BadRequest {
-    fn begin(&self) -> Box<dyn Body> {
+    fn first_pending(&self, _: &Location, origin: &CheckedOrigin, ordinal: u64) -> EventDescriptor {
+        checked_event(EventKind::FunctionCall, origin.root.clone(), ordinal)
+    }
+
+    fn begin(&self, origin: &CheckedOrigin) -> Box<dyn Body> {
         Box::new(BadRequestBody {
             callee: self.callee.clone(),
             arguments: self.arguments.clone(),
+            site: origin.root.clone(),
         })
     }
 }
@@ -1023,6 +1107,7 @@ impl BodyFactory for BadRequest {
 struct BadRequestBody {
     callee: NodeKey,
     arguments: Vec<Value>,
+    site: Location,
 }
 
 impl Body for BadRequestBody {
@@ -1030,12 +1115,13 @@ impl Body for BadRequestBody {
         &mut self,
         _input: Resume,
         _context: &mut LiveContext,
-        _meter: &mut Meter,
+        _cursor: &mut Cursor<'_>,
+        _origins: &dyn CheckedOrigins,
     ) -> Result<Transition, BodyFailure> {
         Ok(Transition::Call(ChildRequest {
             callee: self.callee.clone(),
             arguments: self.arguments.clone(),
-            site: site(),
+            site: self.site.clone(),
         }))
     }
 }
@@ -1047,10 +1133,15 @@ pub struct Yielding {
 }
 
 impl BodyFactory for Yielding {
-    fn begin(&self) -> Box<dyn Body> {
+    fn first_pending(&self, _: &Location, origin: &CheckedOrigin, ordinal: u64) -> EventDescriptor {
+        checked_event(EventKind::FunctionCall, origin.root.clone(), ordinal)
+    }
+
+    fn begin(&self, origin: &CheckedOrigin) -> Box<dyn Body> {
         Box::new(YieldingBody {
             target: self.target.clone(),
             arguments: Vec::new(),
+            site: origin.root.clone(),
         })
     }
 }
@@ -1058,6 +1149,7 @@ impl BodyFactory for Yielding {
 struct YieldingBody {
     target: NodeKey,
     arguments: Vec<Value>,
+    site: Location,
 }
 
 impl Body for YieldingBody {
@@ -1065,7 +1157,8 @@ impl Body for YieldingBody {
         &mut self,
         input: Resume,
         _context: &mut LiveContext,
-        _meter: &mut Meter,
+        _cursor: &mut Cursor<'_>,
+        _origins: &dyn CheckedOrigins,
     ) -> Result<Transition, BodyFailure> {
         match input {
             Resume::Start(arguments) => {
@@ -1075,7 +1168,7 @@ impl Body for YieldingBody {
             Resume::Again => Ok(Transition::Call(ChildRequest {
                 callee: self.target.clone(),
                 arguments: self.arguments.clone(),
-                site: site(),
+                site: self.site.clone(),
             })),
             Resume::Child(child) => Ok(Transition::Done(*child)),
         }
@@ -1086,7 +1179,11 @@ impl Body for YieldingBody {
 pub struct Echo;
 
 impl BodyFactory for Echo {
-    fn begin(&self) -> Box<dyn Body> {
+    fn first_pending(&self, _: &Location, origin: &CheckedOrigin, ordinal: u64) -> EventDescriptor {
+        settlement_event(origin.root.clone(), ordinal)
+    }
+
+    fn begin(&self, _origin: &CheckedOrigin) -> Box<dyn Body> {
         Box::new(EchoBody)
     }
 }
@@ -1098,7 +1195,8 @@ impl Body for EchoBody {
         &mut self,
         input: Resume,
         _context: &mut LiveContext,
-        _meter: &mut Meter,
+        _cursor: &mut Cursor<'_>,
+        _origins: &dyn CheckedOrigins,
     ) -> Result<Transition, BodyFailure> {
         match input {
             Resume::Start(arguments) => Ok(Transition::Done(Evaluation::completed(
@@ -1117,11 +1215,20 @@ pub struct Sequence {
 }
 
 impl BodyFactory for Sequence {
-    fn begin(&self) -> Box<dyn Body> {
+    fn first_pending(&self, _: &Location, origin: &CheckedOrigin, ordinal: u64) -> EventDescriptor {
+        if self.times == 0 {
+            settlement_event(origin.root.clone(), ordinal)
+        } else {
+            checked_event(EventKind::FunctionCall, origin.root.clone(), ordinal)
+        }
+    }
+
+    fn begin(&self, origin: &CheckedOrigin) -> Box<dyn Body> {
         Box::new(SequenceBody {
             target: self.target.clone(),
             remaining: self.times,
             times: self.times,
+            site: origin.root.clone(),
         })
     }
 }
@@ -1130,6 +1237,7 @@ struct SequenceBody {
     target: NodeKey,
     remaining: u64,
     times: u64,
+    site: Location,
 }
 
 impl Body for SequenceBody {
@@ -1137,7 +1245,8 @@ impl Body for SequenceBody {
         &mut self,
         input: Resume,
         _context: &mut LiveContext,
-        _meter: &mut Meter,
+        _cursor: &mut Cursor<'_>,
+        _origins: &dyn CheckedOrigins,
     ) -> Result<Transition, BodyFailure> {
         if let Resume::Child(child) = input {
             if completed_int(&child).is_none() {
@@ -1151,7 +1260,7 @@ impl Body for SequenceBody {
         Ok(Transition::Call(ChildRequest {
             callee: self.target.clone(),
             arguments: vec![int(0)],
-            site: site(),
+            site: self.site.clone(),
         }))
     }
 }

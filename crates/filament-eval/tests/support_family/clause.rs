@@ -10,11 +10,11 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use filament_checked::CheckedBody;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::expression::CheckedExpression;
 use filament_checked::model::observation::Observation;
 use filament_checked::node::NodeId;
+use filament_checked::CheckedBody;
 use filament_eval::interp::clause::{
     ClauseEnvironment, ClauseForm, ClauseRequest, PopulationRead, Regime, Side,
 };
@@ -23,6 +23,7 @@ use filament_eval::interp::input::InterpInput;
 use filament_eval::interp::view::UnitView;
 use filament_eval::interp::{FunctionClosure, FunctionContinuationVerifier};
 use filament_eval::{CallFailure, Evaluation, Registry, SessionLimits};
+use filament_exact::accounting_v2::Cursor;
 use filament_exact::{
     AdmittedCharge, CollectionKind, CollectionType, EffectiveId, LimitKind, Meter, ObjectId,
     ObjectReference, OriginalDeclarationKey, PopulationId, ScalarLimits, UniverseId, Value,
@@ -32,7 +33,7 @@ use filament_semantic_value::absence::AbsenceMode;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 
-use super::term::{Package, key};
+use super::term::{key, Package};
 
 /// The scalar limits every run of a comparison shares: `work_units` as given,
 /// every other counter generous.
@@ -172,7 +173,11 @@ impl ClauseEnvironment for StubEnvironment {
         false
     }
 
-    fn pre_all_instances(&self, _population: &PopulationId, _meter: &mut Meter) -> QueryAnswer {
+    fn pre_all_instances(
+        &self,
+        _population: &PopulationId,
+        _cursor: &mut Cursor<'_>,
+    ) -> QueryAnswer {
         QueryAnswer::Fault(InternalFault::new("stub", "no-pre-anchor"))
     }
 
@@ -181,7 +186,7 @@ impl ClauseEnvironment for StubEnvironment {
         _population: &PopulationId,
         _reference: &ObjectReference,
         _absence: AbsenceMode,
-        _meter: &mut Meter,
+        _cursor: &mut Cursor<'_>,
     ) -> QueryAnswer {
         QueryAnswer::Fault(InternalFault::new("stub", "no-pre-anchor"))
     }

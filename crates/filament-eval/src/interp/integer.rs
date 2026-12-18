@@ -7,23 +7,23 @@
 //! `integer-division.*` and `integer-modulus.*`, `ordering.*`, and the
 //! `equality.*` schedule. The node's static type supplies the result domain.
 
-use filament_checked::NodeKind;
 use filament_checked::node::{Arithmetic, CheckedNode, IntegerDivisionOperator, OrderedKind};
+use filament_checked::NodeKind;
 use filament_exact::accounting_v2::{
     AdmissionResult, EventDescriptor, EventKind, EventLocus, GrantRequest, PreflightStop,
     SizeIncrement,
 };
 use filament_exact::{
+    evaluate_integer_add_subtract_v2, evaluate_integer_division_v2, evaluate_integer_modulo_v2,
+    evaluate_integer_multiply_v2, evaluate_integer_ordering_v2, planned_equality_v2,
     DivisionMember, DivisionV2Error, EqualityV2Error, IdentityCopyError, Integer, IntegerDomain,
     IntegerInterval, IntegerReserveError, IntegerV2Error, Outcome, Rational, RationalReserveError,
     RationalV2Error, Refusal, Reservation, ReservationDenied, Value, ValueType,
-    evaluate_integer_add_subtract_v2, evaluate_integer_division_v2, evaluate_integer_modulo_v2,
-    evaluate_integer_multiply_v2, evaluate_integer_ordering_v2, planned_equality_v2,
 };
 use filament_semantic_value::catalog::InternalFault;
 
 use super::dispatch::{control_kinds, integer_kinds, later_family_kinds, record_kinds};
-use super::machine::{Flow, Machine, fault, stop, stop_from_admission, stop_from_preflight};
+use super::machine::{fault, stop, stop_from_admission, stop_from_preflight, Flow, Machine};
 
 struct Permit;
 
@@ -463,7 +463,6 @@ fn integer_error(
             | IntegerV2Error::CancellationObserved => unreachable!(),
         })),
         KernelError::Division(error) => Err(fault(match error {
-            DivisionV2Error::CursorMismatch { .. } => "division-cursor-mismatch",
             DivisionV2Error::PhysicalInteger(_) | DivisionV2Error::PhysicalValue(_) => {
                 "division-kernel-failure"
             }

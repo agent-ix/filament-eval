@@ -15,25 +15,22 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use filament_checked::NodeKind;
 use filament_checked::node::CheckedNode;
+use filament_checked::NodeKind;
 use filament_exact::accounting_v2::EventDescriptor;
 use filament_exact::{
-    ArithmeticOperator, Decimal, DecimalOperation, DecimalResult, DecimalType, DecimalV2Error,
-    IeeeComparison, IeeeOperation, IeeeResult, IeeeV2Error, IeeeValue, Integer,
-    IntegerReserveError, Outcome, Quantity, QuantityArithmetic, Rational,
+    compare_ieee_v2, evaluate_decimal_v2, evaluate_ieee_v2, evaluate_quantity_arithmetic_v2,
+    evaluate_rational_arithmetic_v2, ArithmeticOperator, Decimal, DecimalOperation, DecimalResult,
+    DecimalType, DecimalV2Error, IeeeComparison, IeeeOperation, IeeeResult, IeeeV2Error, IeeeValue,
+    Integer, IntegerReserveError, Outcome, Quantity, QuantityArithmetic, Rational,
     RationalArithmetic, RationalArithmeticV2Error, RationalReserveError, RationalV2Error,
-    Reservation, ReservationDenied, RoundingMode, Value, ValueType, compare_ieee_v2,
-    evaluate_decimal_v2, evaluate_ieee_v2, evaluate_quantity_arithmetic_v2,
-    evaluate_rational_arithmetic_v2,
+    Reservation, ReservationDenied, RoundingMode, Value, ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::loss::{LocatedLoss, ValueLoss};
-use filament_semantic_value::quantity::{
-    QuantityOperation, UnitQuantity, UnitTable,
-};
+use filament_semantic_value::quantity::{QuantityOperation, UnitQuantity, UnitTable};
 
-use super::machine::{Flow, Machine, fault, map_outcome, stop};
+use super::machine::{fault, map_outcome, stop, Flow, Machine};
 
 struct Permit;
 
@@ -255,11 +252,9 @@ fn rational_v2_error(
         V2::Kernel(RationalReserveError::Reserve(IntegerReserveError::Denied)) => {
             Err(fault("rational-permit-denied"))
         }
-        V2::ZeroDenominator(_)
-        | V2::CursorMismatch { .. }
-        | V2::SizeOverflow
-        | V2::Kernel(_)
-        | V2::CapacityBoundExceeded => Err(fault("rational-kernel-failure")),
+        V2::ZeroDenominator(_) | V2::SizeOverflow | V2::Kernel(_) | V2::CapacityBoundExceeded => {
+            Err(fault("rational-kernel-failure"))
+        }
     }
 }
 
@@ -293,7 +288,10 @@ fn rational_order_error(
         RationalV2Error::Kernel(RationalReserveError::Reserve(IntegerReserveError::Denied)) => {
             Err(fault("rational-order-permit-denied"))
         }
-        _ => Err(fault("rational-order-kernel-failure")),
+        RationalV2Error::ZeroDenominator(_)
+        | RationalV2Error::SizeOverflow
+        | RationalV2Error::Kernel(RationalReserveError::ZeroDenominator(_))
+        | RationalV2Error::CapacityBoundExceeded => Err(fault("rational-order-kernel-failure")),
     }
 }
 
@@ -383,19 +381,202 @@ fn decimal_v2(
     let next = machine.next_pending(ordinal)?;
     match evaluate_decimal_v2(operation, target, machine.cursor, next) {
         Ok(outcome) => Ok(finish_decimal(machine, node, outcome)),
-        Err(DecimalV2Error::Preflight(stop)) => Ok(Flow::AccountingStop(Box::new(
+        Err(error) => decimal_v2_error(machine, error),
+    }
+}
+
+fn decimal_v2_error(
+    machine: &mut Machine<'_, '_>,
+    error: DecimalV2Error,
+) -> Result<Flow, InternalFault> {
+    use filament_exact::{IntegerPowV2Error as Pow, IntegerSeamV2Error as Seam};
+
+    match error {
+        DecimalV2Error::Preflight(stop) => Ok(Flow::AccountingStop(Box::new(
             super::machine::stop_from_preflight(stop, machine.cursor),
         ))),
-        Err(DecimalV2Error::Admission(result)) => {
-            match super::machine::stop_from_admission(result, machine.cursor) {
-                Ok(()) => Err(fault("decimal-admission-unexpectedly-granted")),
-                Err(stop) => Ok(Flow::AccountingStop(Box::new(stop))),
-            }
+        DecimalV2Error::Admission(result) => {
+            admission_flow(machine, result, "decimal-admission-unexpectedly-granted")
         }
-        Err(DecimalV2Error::ScheduleOpen) => Err(fault("decimal-v2-schedule-open")),
-        Err(DecimalV2Error::SizeOverflow) => Ok(Flow::Failed(crate::body::BodyFailure::Capacity {
-            requested: usize::MAX,
-        })),
+        DecimalV2Error::IntegerPower(Pow::Preflight(stop))
+        | DecimalV2Error::IntegerSeam(Seam::Preflight(stop)) => Ok(Flow::AccountingStop(Box::new(
+            super::machine::stop_from_preflight(stop, machine.cursor),
+        ))),
+        DecimalV2Error::IntegerPower(Pow::Admission(result))
+        | DecimalV2Error::IntegerSeam(Seam::Admission(result)) => admission_flow(
+            machine,
+            result,
+            "decimal-nested-admission-unexpectedly-granted",
+        ),
+        DecimalV2Error::IntegerPower(Pow::CancellationObserved)
+        | DecimalV2Error::IntegerSeam(Seam::CancellationObserved) => {
+            cancellation_flow(machine, "decimal-nested-cancellation-without-cursor-record")
+        }
+        DecimalV2Error::RationalNormalization(error) => rational_order_error(machine, error),
+        DecimalV2Error::IntegerArithmetic(error) => integer_v2_error(machine, error),
+        DecimalV2Error::IntegerDivision(error) => division_v2_error(machine, error),
+        DecimalV2Error::NumericOrdering(error) => order_numbers_v2_error(machine, error),
+        DecimalV2Error::IntegerPower(Pow::Kernel(error))
+        | DecimalV2Error::IntegerSeam(Seam::Kernel(error)) => reserve_failure(error),
+        DecimalV2Error::IntegerPower(Pow::SizeOverflow)
+        | DecimalV2Error::IntegerSeam(Seam::SizeOverflow)
+        | DecimalV2Error::SizeOverflow => Ok(capacity_failure(usize::MAX)),
+        DecimalV2Error::IntegerPower(Pow::DomainRefused) => {
+            Err(fault("decimal-integer-power-domain-refused"))
+        }
+        DecimalV2Error::ScheduleOpen => Err(fault("decimal-v2-schedule-open")),
+        DecimalV2Error::Physical(error) => value_funding_failure(error),
+    }
+}
+
+fn admission_flow(
+    machine: &mut Machine<'_, '_>,
+    result: filament_exact::accounting_v2::AdmissionResult,
+    fault_name: &'static str,
+) -> Result<Flow, InternalFault> {
+    match super::machine::stop_from_admission(result, machine.cursor) {
+        Ok(()) => Err(fault(fault_name)),
+        Err(stop) => Ok(Flow::AccountingStop(Box::new(stop))),
+    }
+}
+
+fn cancellation_flow(
+    machine: &mut Machine<'_, '_>,
+    fault_name: &'static str,
+) -> Result<Flow, InternalFault> {
+    let Some(cancelled) = machine.cursor.observe_cancellation() else {
+        return Err(fault(fault_name));
+    };
+    Ok(Flow::AccountingStop(Box::new(
+        crate::accounting::AccountingStop::cancelled(cancelled),
+    )))
+}
+
+fn capacity_failure(requested: usize) -> Flow {
+    Flow::Failed(crate::body::BodyFailure::Capacity { requested })
+}
+
+fn reserve_failure(error: IntegerReserveError) -> Result<Flow, InternalFault> {
+    match error {
+        IntegerReserveError::Allocation { requested } => {
+            Ok(Flow::Failed(crate::body::BodyFailure::Allocation {
+                requested,
+            }))
+        }
+        IntegerReserveError::Denied => Err(fault("decimal-kernel-permit-denied")),
+    }
+}
+
+fn value_funding_failure(
+    error: filament_exact::ValueFundingError<core::convert::Infallible>,
+) -> Result<Flow, InternalFault> {
+    match error {
+        filament_exact::IdentityCopyError::Policy(never) => match never {},
+        filament_exact::IdentityCopyError::Capacity { requested } => {
+            Ok(capacity_failure(requested))
+        }
+        filament_exact::IdentityCopyError::Allocation { requested } => {
+            Ok(Flow::Failed(crate::body::BodyFailure::Allocation {
+                requested,
+            }))
+        }
+    }
+}
+
+fn integer_v2_error(
+    machine: &mut Machine<'_, '_>,
+    error: filament_exact::IntegerV2Error,
+) -> Result<Flow, InternalFault> {
+    use filament_exact::IntegerV2Error as IntegerError;
+
+    match error {
+        IntegerError::Preflight(stop) => Ok(Flow::AccountingStop(Box::new(
+            super::machine::stop_from_preflight(stop, machine.cursor),
+        ))),
+        IntegerError::Admission(result) => admission_flow(
+            machine,
+            result,
+            "decimal-integer-admission-unexpectedly-granted",
+        ),
+        IntegerError::CancellationObserved => cancellation_flow(
+            machine,
+            "decimal-integer-cancellation-without-cursor-record",
+        ),
+        IntegerError::Kernel(error) => reserve_failure(error),
+        IntegerError::SizeOverflow => Ok(capacity_failure(usize::MAX)),
+        IntegerError::CursorMismatch { .. }
+        | IntegerError::InvalidPhysicalChunkWidth
+        | IntegerError::NativeFallbackRequired
+        | IntegerError::DomainRefused => Err(fault("decimal-integer-kernel-failure")),
+    }
+}
+
+fn division_v2_error(
+    machine: &mut Machine<'_, '_>,
+    error: filament_exact::DivisionV2Error,
+) -> Result<Flow, InternalFault> {
+    use filament_exact::DivisionV2Error as DivisionError;
+
+    match error {
+        DivisionError::Preflight(stop) => Ok(Flow::AccountingStop(Box::new(
+            super::machine::stop_from_preflight(stop, machine.cursor),
+        ))),
+        DivisionError::Admission(result) => admission_flow(
+            machine,
+            result,
+            "decimal-division-admission-unexpectedly-granted",
+        ),
+        DivisionError::CancellationObserved => cancellation_flow(
+            machine,
+            "decimal-division-cancellation-without-cursor-record",
+        ),
+        DivisionError::PhysicalInteger(error) => reserve_failure(error),
+        DivisionError::PhysicalValue(error) => value_funding_failure(error),
+        DivisionError::SizeOverflow => Ok(capacity_failure(usize::MAX)),
+        DivisionError::Undefined(_) | DivisionError::Refused(_) => {
+            Err(fault("decimal-division-kernel-failure"))
+        }
+    }
+}
+
+fn order_numbers_v2_error(
+    machine: &mut Machine<'_, '_>,
+    error: filament_exact::OrderNumbersV2Error,
+) -> Result<Flow, InternalFault> {
+    match error {
+        filament_exact::OrderNumbersV2Error::Integer(error) => integer_v2_error(machine, error),
+        filament_exact::OrderNumbersV2Error::Rational(error) => {
+            rational_order_error(machine, error)
+        }
+        filament_exact::OrderNumbersV2Error::Decimal(error) => {
+            decimal_order_v2_error(machine, error)
+        }
+        filament_exact::OrderNumbersV2Error::Physical(error) => value_funding_failure(error),
+    }
+}
+
+fn decimal_order_v2_error(
+    machine: &mut Machine<'_, '_>,
+    error: filament_exact::DecimalOrderV2Error,
+) -> Result<Flow, InternalFault> {
+    use filament_exact::DecimalOrderV2Error as DecimalOrderError;
+
+    match error {
+        DecimalOrderError::Preflight(stop) => Ok(Flow::AccountingStop(Box::new(
+            super::machine::stop_from_preflight(stop, machine.cursor),
+        ))),
+        DecimalOrderError::Admission(result) => admission_flow(
+            machine,
+            result,
+            "decimal-order-admission-unexpectedly-granted",
+        ),
+        DecimalOrderError::CancellationObserved => {
+            cancellation_flow(machine, "decimal-order-cancellation-without-cursor-record")
+        }
+        DecimalOrderError::Kernel(error) => reserve_failure(error),
+        DecimalOrderError::Physical(error) => value_funding_failure(error),
+        DecimalOrderError::CapacityBoundExceeded => Ok(capacity_failure(usize::MAX)),
+        DecimalOrderError::SizeOverflow => Ok(capacity_failure(usize::MAX)),
     }
 }
 
@@ -640,12 +821,7 @@ fn convert_scalar(
                 return integer_to_decimal(machine, node, &integer, target);
             }
             (ValueType::Decimal(target), Value::Rational(rational)) if rational.is_integer() => {
-                return integer_to_decimal(
-                    machine,
-                    node,
-                    rational.numerator(),
-                    target,
-                );
+                return integer_to_decimal(machine, node, rational.numerator(), target);
             }
             (ValueType::Rational(_), Value::Decimal(decimal)) => {
                 return decimal_to_rational(machine, node, &decimal);
@@ -662,7 +838,9 @@ fn convert_scalar(
             }
             (ValueType::Quantity(id), Value::Quantity(quantity)) => {
                 let _ = (id, quantity);
-                return Err(fault("semantic-value-quantity-conversion-cursor-api-unavailable"));
+                return Err(fault(
+                    "semantic-value-quantity-conversion-cursor-api-unavailable",
+                ));
             }
             _ => return Err(fault("convert-shape-mismatch")),
         }

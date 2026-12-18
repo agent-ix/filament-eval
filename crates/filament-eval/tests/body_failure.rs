@@ -3,11 +3,13 @@
 
 mod support;
 
+use filament_eval::accounting::{checked_event, grant, settlement_event};
 use filament_eval::{
-    Admission, Body, BodyFactory, BodyFailure, CallFailure, Evaluation, FamilyOutcome, LiveContext,
-    Progress, Registry, Resume, SessionLimits, Transition,
+    Admission, Body, BodyFactory, BodyFailure, CallFailure, CheckedOrigin, CheckedOrigins,
+    Evaluation, FamilyOutcome, LiveContext, Progress, Registry, Resume, SessionLimits, Transition,
 };
-use filament_exact::{Cancel, CancelCause, Charge, ChargePoint, Meter, Outcome, Value};
+use filament_exact::accounting_v2::{Cursor, EventDescriptor, EventKind, GrantRequest};
+use filament_exact::{Cancel, CancelCause, Location, Outcome, Value};
 use filament_semantic_value::catalog::{Category, InternalFault};
 use filament_semantic_value::declaration::{
     DeclarationCause, EnvironmentFailure, EnvironmentLimit, EnvironmentLimitKind,
@@ -18,11 +20,21 @@ use support::{host_a, int, int_signature, meter, spent, Toy};
 #[derive(Clone)]
 struct ReturnFailure(BodyFailure);
 
-struct FailureBody(BodyFailure);
+struct FailureBody {
+    failure: BodyFailure,
+    site: Location,
+}
 
 impl BodyFactory for ReturnFailure {
-    fn begin(&self) -> Box<dyn Body> {
-        Box::new(FailureBody(self.0.clone()))
+    fn first_pending(&self, _: &Location, origin: &CheckedOrigin, ordinal: u64) -> EventDescriptor {
+        checked_event(EventKind::Span, origin.root.clone(), ordinal)
+    }
+
+    fn begin(&self, origin: &CheckedOrigin) -> Box<dyn Body> {
+        Box::new(FailureBody {
+            failure: self.0.clone(),
+            site: origin.root.clone(),
+        })
     }
 }
 
@@ -31,12 +43,26 @@ impl Body for FailureBody {
         &mut self,
         _input: Resume,
         _context: &mut LiveContext,
-        meter: &mut Meter,
+        cursor: &mut Cursor<'_>,
+        _origins: &dyn CheckedOrigins,
     ) -> Result<Transition, BodyFailure> {
-        meter
-            .charge(Charge::new(ChargePoint::IntegerArithmeticArithmetic))
-            .expect("the test meter admits the body's preceding work");
-        Err(self.0.clone())
+        let ordinal = cursor.pending().stream_ordinal;
+        let next = ordinal
+            .checked_add(1)
+            .expect("the test consumes finitely many grants");
+        grant(
+            cursor,
+            GrantRequest {
+                event: checked_event(EventKind::Span, self.site.clone(), ordinal),
+                next_pending: settlement_event(self.site.clone(), next),
+                work: 1,
+                results: 0,
+                projection: 0,
+                sizes: Vec::new(),
+            },
+        )
+        .expect("the test account admits the body's preceding work");
+        Err(self.failure.clone())
     }
 }
 
@@ -46,7 +72,11 @@ struct ReturnFalse;
 struct FalseBody;
 
 impl BodyFactory for ReturnFalse {
-    fn begin(&self) -> Box<dyn Body> {
+    fn first_pending(&self, _: &Location, origin: &CheckedOrigin, ordinal: u64) -> EventDescriptor {
+        settlement_event(origin.root.clone(), ordinal)
+    }
+
+    fn begin(&self, _origin: &CheckedOrigin) -> Box<dyn Body> {
         Box::new(FalseBody)
     }
 }
@@ -56,7 +86,8 @@ impl Body for FalseBody {
         &mut self,
         _input: Resume,
         _context: &mut LiveContext,
-        _meter: &mut Meter,
+        _cursor: &mut Cursor<'_>,
+        _origins: &dyn CheckedOrigins,
     ) -> Result<Transition, BodyFailure> {
         Ok(Transition::Done(Evaluation::completed(Value::Boolean(
             false,
@@ -164,6 +195,7 @@ fn step_failure(failure: BodyFailure) -> (Result<Evaluation, CallFailure>, u64) 
         match session.step() {
             Progress::Runnable(next) => session = next,
             Progress::Terminal(result) => break result,
+            Progress::Stopped { stop, .. } => break Err(CallFailure::Accounting(stop)),
         }
     };
     (result, spent(&meter))

@@ -6,9 +6,11 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::mem;
 
-use filament_exact::{Meter, NodeKey, Value};
+use filament_exact::accounting_v2::Cursor;
+use filament_exact::{NodeKey, Value};
 use filament_semantic_value::catalog::InternalFault;
 
+use crate::accounting::Account;
 use crate::body::{BodyFactory, ContinuationFootprint};
 use crate::closure::CheckedClosure;
 use crate::result::CallFailure;
@@ -59,7 +61,7 @@ enum State {
 /// cannot race the sealing boundary.
 ///
 /// Registration neither invokes a factory nor takes part in any application's
-/// meter, and it cannot create checked authority: it binds a body to an
+/// accounting, and it cannot create checked authority: it binds a body to an
 /// identity the closure already admitted.
 pub struct Registry<C> {
     closure: Arc<C>,
@@ -135,30 +137,46 @@ impl<C: CheckedClosure> Registry<C> {
 
     /// Begin the application of `callable` to the completed `arguments`.
     ///
-    /// Admission runs first and charges nothing. On success the registry is
-    /// sealed before any factory invocation or charge, and the returned
-    /// session is bound to this closure, `limits`, `environment` and `meter`.
+    /// Admission runs first and grants nothing. On success the registry is
+    /// sealed before any factory invocation or grant, and the returned
+    /// session is bound to this closure, `limits`, `environment` and the
+    /// account's exclusive cursor.
     /// The session counts its live occurrences against `limits` for its life
     /// and stops incomplete at the call that would exceed them (FR-011). The
-    /// cancellation handle the meter carries, if any, is the session's: a meter without one
-    /// cannot be cancelled.
-    /// The call's `function.call` charge is the session's first transition.
+    /// call's `function.call` grant is the session's first transition.
     ///
     /// # Errors
     ///
     /// The failure of admission, or a broken closure invariant when an
     /// admitted callable has no checked body root location. Both occur before
-    /// any charge and leave the registry as it was.
+    /// any grant and leave the registry as it was.
     pub fn begin_call<'a>(
         &mut self,
         callable: NodeKey,
         arguments: Vec<Value>,
         limits: SessionLimits,
         environment: &'a C::Environment,
-        meter: &'a mut Meter,
+        account: &'a mut Account,
     ) -> Result<Session<'a, C>, CallFailure> {
-        let entry = self.admitted_call_entry(callable, arguments, environment, meter)?;
-        Ok(self.session(entry, limits, environment, meter))
+        let entry = {
+            let mut cursor = account.cursor();
+            self.admitted_call_entry(callable.clone(), arguments, environment, &mut cursor)?
+        };
+        let task_is_bounded =
+            self.closure_continuation_footprint(&callable)
+                .is_some_and(|footprint| {
+                    footprint.is_valid()
+                        && footprint.continuation_bytes == core::mem::size_of::<C::Task>()
+                });
+        if !task_is_bounded {
+            return Err(CallFailure::ContinuationFootprint { callable });
+        }
+        if let Some(unbounded_host) = self.unbounded_host_callable() {
+            return Err(CallFailure::ContinuationFootprint {
+                callable: unbounded_host,
+            });
+        }
+        Ok(self.session(entry, limits, environment, account))
     }
 
     pub(crate) fn admitted_call_entry(
@@ -166,10 +184,10 @@ impl<C: CheckedClosure> Registry<C> {
         callable: NodeKey,
         arguments: Vec<Value>,
         environment: &C::Environment,
-        meter: &Meter,
+        cursor: &mut Cursor<'_>,
     ) -> Result<Entry<C>, CallFailure> {
         self.closure
-            .admit_call(&callable, &arguments, environment, meter)?;
+            .admit_call(&callable, &arguments, environment, cursor)?;
         let site = self.closure.root_call_site(&callable).ok_or_else(|| {
             CallFailure::Fault(InternalFault::new("filament-eval", "root-call-site-absent"))
         })?;
@@ -194,15 +212,18 @@ impl<C: CheckedClosure> Registry<C> {
         parameters: Vec<Value>,
         limits: SessionLimits,
         environment: &'a C::Environment,
-        meter: &'a mut Meter,
+        account: &'a mut Account,
     ) -> Result<Session<'a, C>, CallFailure> {
-        self.closure
-            .admit_expression(&expression, &parameters, environment, meter)?;
+        {
+            let mut cursor = account.cursor();
+            self.closure
+                .admit_expression(&expression, &parameters, environment, &mut cursor)?;
+        }
         let entry = Entry::Expression {
             expression,
             parameters,
         };
-        Ok(self.session(entry, limits, environment, meter))
+        Ok(self.session(entry, limits, environment, account))
     }
 
     pub(crate) fn session<'a>(
@@ -210,7 +231,7 @@ impl<C: CheckedClosure> Registry<C> {
         entry: Entry<C>,
         limits: SessionLimits,
         environment: &'a C::Environment,
-        meter: &'a mut Meter,
+        account: &'a mut Account,
     ) -> Session<'a, C> {
         let bindings = self.seal();
         Session::new(
@@ -219,7 +240,7 @@ impl<C: CheckedClosure> Registry<C> {
             entry,
             limits,
             environment,
-            meter,
+            account,
         )
     }
 

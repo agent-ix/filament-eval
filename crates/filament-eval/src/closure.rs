@@ -4,7 +4,7 @@
 use alloc::vec::Vec;
 
 use filament_exact::accounting_v2::Cursor;
-use filament_exact::{Meter, NodeKey, Value};
+use filament_exact::{NodeKey, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
 
@@ -60,23 +60,21 @@ pub trait CheckedClosure {
     /// or `None` if the admitted callable has no such location.
     ///
     /// `Begin` treats an absent location after admission as a broken closure
-    /// invariant, before sealing the registry or charging the meter.
+    /// invariant, before sealing the registry or granting work.
     fn root_call_site(&self, callable: &NodeKey) -> Option<ExpressionLocation>;
 
     /// The declared maximum saved footprint for the shipped task created for
-    /// `callable`. A missing declaration refuses v2 preflight.
+    /// `callable`. A missing declaration refuses preflight.
     fn continuation_footprint(&self, _callable: &NodeKey) -> Option<ContinuationFootprint> {
         None
     }
 
     /// Validate an application of `callable` to `arguments`, before any
-    /// charge: the callable is in the closure, the arguments are complete and
+    /// grant: the callable is in the closure, the arguments are complete and
     /// each is a value of its parameter type.
     ///
-    /// `meter` is the session's meter. Its installed cancellation handle, if
-    /// any, is the handle a supplied-value run polls, so a cancelled handle
-    /// ends `Begin` with [`CallFailure::Cancelled`] before any charge. The
-    /// method charges nothing.
+    /// The caller's cursor carries the selected accounting state. This
+    /// validation method grants nothing.
     ///
     /// # Errors
     ///
@@ -87,7 +85,7 @@ pub trait CheckedClosure {
         callable: &NodeKey,
         arguments: &[Value],
         environment: &Self::Environment,
-        meter: &Meter,
+        cursor: &mut Cursor<'_>,
     ) -> Result<(), CallFailure>;
 
     /// Validate a body's nested request to apply `callable` to `arguments`:
@@ -95,7 +93,7 @@ pub trait CheckedClosure {
     /// count, and each argument is a member of its parameter type.
     ///
     /// This is not [`Self::admit_call`]: it runs no supplied-value run,
-    /// charges neither the meter nor a supplied-value budget, and observes
+    /// grants nothing to the accounting stream or supplied-value budget, and observes
     /// no cancellation. [`RequestRefusal::NotAdmitted`] is a broken body,
     /// which the session reports as an internal fault, never as caller
     /// input; [`RequestRefusal::Storage`] ends the session as
@@ -112,7 +110,7 @@ pub trait CheckedClosure {
     ) -> Result<(), RequestRefusal>;
 
     /// Validate an evaluation of `expression` with `parameters`, before any
-    /// charge.
+    /// grant.
     ///
     /// # Errors
     ///
@@ -122,12 +120,12 @@ pub trait CheckedClosure {
         expression: &Self::Expression,
         parameters: &[Value],
         environment: &Self::Environment,
-        meter: &Meter,
+        cursor: &mut Cursor<'_>,
     ) -> Result<(), CallFailure>;
 
     /// Bind already-admitted `arguments` to the parameters of `callable` and
     /// return its first interpreted frame. Runs after the call's
-    /// `function.call` charge; it executes no body step.
+    /// `function.call` grant; it executes no body step.
     ///
     /// # Errors
     ///
@@ -140,7 +138,7 @@ pub trait CheckedClosure {
     ) -> Result<Self::Task, InternalFault>;
 
     /// Bind already-admitted `parameters` to `expression` and return its first
-    /// interpreted frame. An expression root incurs no call charge.
+    /// interpreted frame. An expression root incurs no call grant.
     ///
     /// # Errors
     ///
@@ -152,9 +150,8 @@ pub trait CheckedClosure {
         environment: &Self::Environment,
     ) -> Result<Self::Task, InternalFault>;
 
-    /// Advance an interpreted frame by one finite v1 transition under the
-    /// application's live-occurrence count and limit, with the v1 session
-    /// meter.
+    /// Advance an interpreted frame by one finite transition under the
+    /// application's live-occurrence count and limit and selected cursor.
     ///
     /// `delivered` is the matching child's evaluation when the frame is
     /// resumed after a [`Transition::Call`], and `None` otherwise. The frame
@@ -173,30 +170,6 @@ pub trait CheckedClosure {
         delivered: Option<Evaluation>,
         context: &mut LiveContext,
         environment: &Self::Environment,
-        meter: &mut Meter,
+        cursor: &mut Cursor<'_>,
     ) -> Result<Transition, InternalFault>;
-
-    /// Advance an interpreted frame under the selected v2 account.
-    ///
-    /// Unlike [`Self::advance`], this v2-only boundary receives the caller's
-    /// exclusive cursor and no v1 meter. Implementations that support v2
-    /// override this method; the default keeps existing v1-only closures
-    /// source-compatible and refuses to execute them under v2.
-    ///
-    /// # Errors
-    ///
-    /// A broken invariant, including a closure without a v2 transition.
-    fn advance_v2(
-        &self,
-        _task: &mut Self::Task,
-        _delivered: Option<Evaluation>,
-        _context: &mut LiveContext,
-        _environment: &Self::Environment,
-        _cursor: &mut Cursor<'_>,
-    ) -> Result<Transition, InternalFault> {
-        Err(InternalFault::new(
-            "filament-eval",
-            "v2-task-transition-unavailable",
-        ))
-    }
 }

@@ -8,12 +8,12 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::mem;
 
-use filament_exact::{
-    Charge, ChargePoint, Incomplete, Integer, LimitKind, Meter, NodeKey, Outcome, Value,
-};
+use filament_exact::accounting_v2::EventKind;
+use filament_exact::{Integer, NodeKey, Outcome, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
 
+use crate::accounting::{self, Account, AccountingStop};
 use crate::body::{Body, ChildRequest, Resume, Transition};
 use crate::closure::{CheckedClosure, RequestRefusal};
 use crate::live_context::LiveContext;
@@ -96,8 +96,9 @@ pub enum Progress<'a, C: CheckedClosure> {
 ///
 /// A session retains its task stack, call frames, lexical bindings, source
 /// locations, losses and accounting across steps. It is bound for life to the
-/// closure and sealed registry it began from, and to its environment and
-/// meter. It cannot be copied or rebound, and [`Self::step`] consumes it, so a session cannot be resumed after a
+/// closure and sealed registry it began from, its environment and one
+/// exclusive accounting cursor. It cannot be copied or rebound, and
+/// [`Self::step`] consumes it, so a session cannot be resumed after a
 /// terminal result.
 ///
 /// Dropping a session releases its suspended frames and executes no
@@ -106,7 +107,7 @@ pub struct Session<'a, C: CheckedClosure> {
     closure: Arc<C>,
     bindings: Arc<Bindings>,
     environment: &'a C::Environment,
-    meter: &'a mut Meter,
+    account: &'a mut Account,
     /// What to enter at the next transition, when set.
     entry: Option<Entry<C>>,
     /// The task stack: the callee is on top, its suspended callers below.
@@ -126,13 +127,13 @@ impl<'a, C: CheckedClosure> Session<'a, C> {
         entry: Entry<C>,
         limits: SessionLimits,
         environment: &'a C::Environment,
-        meter: &'a mut Meter,
+        account: &'a mut Account,
     ) -> Self {
         Self {
             closure,
             bindings,
             environment,
-            meter,
+            account,
             entry: Some(entry),
             frames: Vec::new(),
             limits,
@@ -158,8 +159,8 @@ impl<'a, C: CheckedClosure> Session<'a, C> {
     ///
     /// A transition commits its state before returning. Yielding, saving a
     /// continuation, pushing or popping a frame and delivering a child add
-    /// no charge; the only charges are the call charge of an entered
-    /// application and the kernel charges its body makes.
+    /// no charge; logical grants are committed by their owning scheduler or
+    /// body checkpoint through the session cursor.
     pub fn step(mut self) -> Progress<'a, C> {
         match self.transition() {
             Ok(None) => Progress::Runnable(self),
@@ -203,6 +204,19 @@ impl<'a, C: CheckedClosure> Session<'a, C> {
             frame.carried_occurrences,
         );
         let input = mem::replace(&mut frame.input, Resume::Again);
+        let mut cursor = self.account.cursor();
+        let dispatch = accounting::request(
+            &cursor,
+            EventKind::Dispatch,
+            EventKind::Span,
+            2,
+            1,
+            0,
+            0,
+            Vec::new(),
+        );
+        accounting::grant(&mut cursor, dispatch)
+            .map_err(|stop| CallFailure::Accounting(Box::new(stop)))?;
         let transition = match &mut frame.engine {
             Engine::Interpreted(task) => {
                 let delivered = match input {
@@ -212,10 +226,15 @@ impl<'a, C: CheckedClosure> Session<'a, C> {
                         return Err(fault("interpreted-frame-resumed-with-start").into());
                     }
                 };
-                self.closure
-                    .advance(task, delivered, &mut context, self.environment, self.meter)?
+                self.closure.advance(
+                    task,
+                    delivered,
+                    &mut context,
+                    self.environment,
+                    &mut cursor,
+                )?
             }
-            Engine::Host(body) => body.resume(input, &mut context, self.meter)?,
+            Engine::Host(body) => body.resume(input, &mut context, &mut cursor)?,
         };
         self.live = context.live();
         self.peak = self.peak.max(context.peak());
@@ -225,21 +244,13 @@ impl<'a, C: CheckedClosure> Session<'a, C> {
             Transition::Continue => {}
             Transition::Call(request) => {
                 // The request is saved; the next transition validates,
-                // charges and pushes the callee.
+                // admits and pushes the callee.
                 self.entry = Some(Entry::Request(request));
             }
             Transition::Done(mut evaluation) => {
-                if is_live_occurrence_incomplete(&evaluation) {
-                    // FR-013 item 9: add the session frames above the
-                    // selected frame, the returning one included. The frames
-                    // the returning one holds open are already in its depth.
-                    if let Some(returning) = self.frames.last_mut() {
-                        returning.carried_frames = 0;
-                    }
-                    evaluation.frame_depth =
-                        evaluation.frame_depth.saturating_add(self.caller_depth());
-                    evaluation.peak_live_occurrences = self.peak;
-                    return Ok(Some(evaluation));
+                if let Some(cancelled) = cursor.observe_cancellation() {
+                    let stop = AccountingStop::cancelled(cancelled);
+                    return Err(CallFailure::Accounting(Box::new(stop)));
                 }
                 let completed = is_completed(&evaluation);
                 if completed {
@@ -261,26 +272,26 @@ impl<'a, C: CheckedClosure> Session<'a, C> {
         Ok(None)
     }
 
-    /// Enter an application: validate, charge `function.call`, bind and push
-    /// its frame, in that order. An expression root has no call charge.
+    /// Enter an application: validate, grant `function.call`, bind and push
+    /// its frame, in that order. An expression root has no call grant.
     fn enter(&mut self, entry: Entry<C>) -> Result<Option<Evaluation>, CallFailure> {
         match entry {
             Entry::Root {
                 callable,
                 arguments,
-                site,
-            } => self.enter_call(callable, arguments, Some(site)),
+                site: _,
+            } => self.enter_call(callable, arguments),
             Entry::Request(ChildRequest {
                 callee,
                 arguments,
-                site,
+                site: _,
             }) => {
                 // The caller's own input was admitted at `Begin`, so a request
                 // that fails admission is a broken body, not an input refusal.
-                match self
+                let admission = self
                     .closure
-                    .admit_request(&callee, &arguments, self.environment)
-                {
+                    .admit_request(&callee, &arguments, self.environment);
+                match admission {
                     Ok(()) => {}
                     Err(RequestRefusal::NotAdmitted) => {
                         return Err(fault("child-request-not-admitted").into());
@@ -289,7 +300,7 @@ impl<'a, C: CheckedClosure> Session<'a, C> {
                         return Err(CallFailure::Storage { parameter, failure });
                     }
                 }
-                self.enter_call(callee, arguments, Some(site))
+                self.enter_call(callee, arguments)
             }
             Entry::Expression {
                 expression,
@@ -315,31 +326,49 @@ impl<'a, C: CheckedClosure> Session<'a, C> {
         }
     }
 
-    /// Charge `function.call` for an admitted application, test its frame
-    /// against the live-occurrence limit, then bind and push the frame: a
-    /// registered host body when `callable` has one, otherwise the closure's
-    /// interpreted body.
+    /// Preflight the function-call event, run the live-occurrence route gate,
+    /// commit the grant, then bind and push the frame.
     fn enter_call(
         &mut self,
         callable: NodeKey,
         arguments: Vec<Value>,
-        site: Option<ExpressionLocation>,
     ) -> Result<Option<Evaluation>, CallFailure> {
-        if let Err(denied) = self.meter.charge(Charge::new(ChargePoint::FunctionCall)) {
-            return Ok(Some(Self::incomplete(denied, site, self.caller_depth())));
-        }
         let next_charge = frame_occurrences(&arguments);
-        let Some(occurrences) = self.admit_frame(&next_charge) else {
-            // The granted call charge stays spent; the callee is not bound.
-            let stopped = Incomplete {
-                limit_kind: LimitKind::LiveOccurrences,
+        let admitted_occurrences = self.admit_frame(&next_charge);
+        let policy = self.account.identity();
+        let mut cursor = self.account.cursor();
+        let request = accounting::request(
+            &cursor,
+            EventKind::FunctionCall,
+            EventKind::Dispatch,
+            1,
+            1,
+            0,
+            0,
+            Vec::new(),
+        );
+        let token = accounting::preflight(&mut cursor, request)
+            .map_err(|stop| CallFailure::Accounting(Box::new(stop)))?;
+        let Some(occurrences) = admitted_occurrences else {
+            let event = accounting::route_event(
+                EventKind::FunctionCall,
+                1,
+                cursor.pending().stream_ordinal,
+            );
+            let stop = AccountingStop::LiveOccurrences {
+                policy,
+                event,
+                pending: cursor.pending().clone(),
                 limit: self.limits.live_occurrences,
                 consumed: self.live,
-                next_charge,
-                charge_point: ChargePoint::FunctionCall,
+                next: next_charge.to_u64().unwrap_or(u64::MAX),
+                paid: cursor.snapshot(),
             };
-            return Ok(Some(Self::incomplete(stopped, site, self.caller_depth())));
+            return Err(CallFailure::Accounting(Box::new(stop)));
         };
+        accounting::commit(&mut cursor, token)
+            .map_err(|stop| CallFailure::Accounting(Box::new(stop)))?;
+        drop(cursor);
         let frame = match self.bindings.get(&callable) {
             Some(factory) => Frame {
                 engine: Engine::Host(factory.begin()),
@@ -401,24 +430,6 @@ impl<'a, C: CheckedClosure> Session<'a, C> {
             }));
         u32::try_from(depth).unwrap_or(u32::MAX)
     }
-
-    /// The located incomplete result of a denied charge. A charge the meter's
-    /// cancellation handle denied is a denied charge like any other
-    /// (FR-262): earlier spend is retained, the denied charge is unrecorded,
-    /// and the handle's `tripped()` reports the cause for the caller to read.
-    fn incomplete(
-        denied: Incomplete,
-        site: Option<ExpressionLocation>,
-        frame_depth: u32,
-    ) -> Evaluation {
-        Evaluation {
-            outcome: FamilyOutcome::Evaluated(Outcome::Incomplete(denied)),
-            location: site,
-            losses: Vec::new(),
-            frame_depth,
-            peak_live_occurrences: 0,
-        }
-    }
 }
 
 /// One for the frame plus `occ` of each value bound in it at entry (FR-011).
@@ -438,6 +449,7 @@ mod layout_tests {
     use crate::result::CallFailure;
     use crate::signature::Signature;
     use core::mem::size_of;
+    use filament_exact::accounting_v2::Cursor;
     use filament_semantic_value::catalog::InternalFault;
     use ix_trace_rs::trace;
 
@@ -461,7 +473,7 @@ mod layout_tests {
             _: &NodeKey,
             _: &[Value],
             _: &(),
-            _: &Meter,
+            _: &mut Cursor<'_>,
         ) -> Result<(), CallFailure> {
             Err(InternalFault::new("filament-eval", "layout-probe").into())
         }
@@ -475,7 +487,7 @@ mod layout_tests {
             _: &(),
             _: &[Value],
             _: &(),
-            _: &Meter,
+            _: &mut Cursor<'_>,
         ) -> Result<(), CallFailure> {
             Err(InternalFault::new("filament-eval", "layout-probe").into())
         }
@@ -494,7 +506,7 @@ mod layout_tests {
             _: Option<Evaluation>,
             _: &mut LiveContext,
             _: &(),
-            _: &mut Meter,
+            _: &mut Cursor<'_>,
         ) -> Result<Transition, InternalFault> {
             Err(InternalFault::new("filament-eval", "layout-probe"))
         }
@@ -526,14 +538,6 @@ fn is_completed(evaluation: &Evaluation) -> bool {
     matches!(
         &evaluation.outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(_))
-    )
-}
-
-fn is_live_occurrence_incomplete(evaluation: &Evaluation) -> bool {
-    matches!(
-        &evaluation.outcome,
-        FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete))
-            if incomplete.limit_kind == LimitKind::LiveOccurrences
     )
 }
 

@@ -20,6 +20,7 @@ use filament_semantic_value::supplied_stop::{
 };
 use ix_trace_rs::implements;
 
+use crate::accounting::AccountingStop;
 use crate::body::BodyFailure;
 use crate::prepare_limit::PrepareLimitReached;
 use crate::unsupported::UnsupportedEntry;
@@ -27,7 +28,7 @@ use crate::unsupported::UnsupportedEntry;
 /// ADR-013 O-16: a family's own evaluation-time result. `Refused`, category
 /// `refusal`, holds a family-owned refusal cause; `Undefined`, category
 /// `undefined`, holds a family-owned undefined cause. `Incomplete` holds a
-/// semantic incomplete cause, independently of a kernel charge. All are trait objects,
+/// semantic incomplete cause, independently of an accounting grant. All are trait objects,
 /// not a shared enum: each family owns its own cause enum and no shared enum
 /// lists every family's causes (FR-090 Behavior).
 ///
@@ -40,7 +41,7 @@ pub enum FamilyResult {
     Refused(Box<dyn CatalogCoded>),
     /// Category `undefined`.
     Undefined(Box<dyn UndefinedCoded>),
-    /// Category `incomplete`, without a fabricated kernel meter record. The
+    /// Category `incomplete`, without a fabricated accounting stop. The
     /// shared cause retains its occurrence index when the source identifies one.
     Incomplete(Box<dyn IncompleteCoded>),
 }
@@ -132,8 +133,8 @@ pub enum CallAdmissionLocus {
 }
 
 /// The original input-path diagnostic and checked-package locus of a call
-/// admission failure. Admission failures occur before S6a and do not charge
-/// the meter.
+/// admission failure. Admission failures occur before S6a and do not grant
+/// accounting work.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CallAdmissionRecord {
     /// The shared diagnostic, including catalog pair, named fields, path and
@@ -171,9 +172,12 @@ pub enum CallFailure {
     /// diagnostic is retained with its checked-package locus.
     #[error(transparent)]
     Admission(Box<CallAdmissionFailure>),
-    /// The selected v2 task or one of the registered host bodies has no valid
+    /// The selected logical accounting stream denied or cancelled an event.
+    #[error("logical accounting stopped: {0:?}")]
+    Accounting(Box<AccountingStop>),
+    /// The selected task or one of the registered host bodies has no valid
     /// saved-continuation declaration, or the task layout does not match.
-    #[error("v2 continuation footprint is missing or invalid for callable {callable}")]
+    #[error("continuation footprint is missing or invalid for callable {callable}")]
     ContinuationFootprint {
         /// Callable whose task or host body lacks a valid declaration.
         callable: NodeKey,
@@ -190,9 +194,8 @@ pub enum CallFailure {
     #[error(transparent)]
     Body(Box<BodyFailure>),
     /// The caller's [`filament_exact::Cancel`] handle was cancelled during a
-    /// supplied-value run at `Begin`, before any charge (ADR-029 LC-3, FR-276). A charge
-    /// the handle denies during an application is an `Incomplete` result, not
-    /// this failure (FR-262). It returns no value.
+    /// supplied-value run at `Begin`, before any accounting grant. A denied
+    /// event during an application is an accounting stop. It returns no value.
     #[error("the call was cancelled: {0:?}")]
     Cancelled(CancelCause),
     /// An argument's membership in its parameter type was not decided because
@@ -207,7 +210,7 @@ pub enum CallFailure {
     },
     /// A supplied-value phase stopped before any call at a helper ceiling, a
     /// failed reservation or an unrepresentable size (FR-277), with its phase
-    /// context. No evaluation ran and nothing was charged to the meter.
+    /// context. No evaluation ran and no accounting grant was committed.
     /// Invalid input and cancellation keep [`Self::Input`] and
     /// [`Self::Cancelled`].
     #[error("supplied-value {phase} stopped before the call: {cause:?}", phase = .0.context.phase.as_str(), cause = .0.cause)]
@@ -270,6 +273,12 @@ impl CallFailure {
             Self::Admission(failure) => match failure.as_ref() {
                 CallAdmissionFailure::Refused(_) => Category::Refusal,
                 CallAdmissionFailure::Incomplete(_) => Category::Incomplete,
+            },
+            Self::Accounting(stop) => match stop.as_ref() {
+                AccountingStop::Denied(_)
+                | AccountingStop::Cancelled { .. }
+                | AccountingStop::LiveOccurrences { .. } => Category::Incomplete,
+                AccountingStop::Invalid(_) => Category::InternalFailure,
             },
             Self::Fault(fault) => fault.category(),
             Self::Body(body) => match body.as_ref() {

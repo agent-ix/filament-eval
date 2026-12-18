@@ -13,12 +13,12 @@
 //! Interpreted checked code and registered host bodies run on one explicit
 //! heap task stack, so no evaluation step recurses on the native stack in
 //! proportion to call depth, and there is no depth ceiling: the bounds are the
-//! `work_units` fuel of the one [`filament_exact::Meter`] (QSpec FR-146) and
-//! the application's live-occurrence limit ([`SessionLimits`], FR-011 and
+//! logical work grants in the one selected accounting stream and the
+//! application's live-occurrence limit ([`SessionLimits`], FR-011 and
 //! [`LiveContext`], FR-013). A
 //! body that applies a callee never calls an evaluator. It returns a
 //! [`ChildRequest`] and is suspended; the scheduler validates the request,
-//! charges `function.call`, runs the callee and delivers its [`Evaluation`]
+//! grants `function.call`, runs the callee and delivers its [`Evaluation`]
 //! to the suspended body exactly once.
 //!
 //! # Checking authority
@@ -35,7 +35,7 @@
 
 extern crate alloc;
 
-pub mod accounting_v2;
+pub mod accounting;
 mod body;
 pub mod bytes;
 mod cause;

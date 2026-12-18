@@ -66,18 +66,19 @@ and it admits a call's arguments and arity before any charge.
    state, captured backing, and the pending child `Evaluation` box and its
    owned backing. Its allocation bounds SHALL be derived from the checked
    body, the reference cursor, fixed layout or explicitly named caller
-   limits. The registry SHALL independently verify every declaration against
+   limits, including `accounting.work_units` for storage attributed to paid span, visit and call grants.
+   The registry SHALL independently verify every declaration against
    the actual admitted plan, measured adapter layout and bound session limits.
    The checked continuation contract exposes the reference cursor's work,
-   value, loss, pending-argument and binding-slot bounds, including retained
+   pending-argument and binding-slot bounds, including retained
    read-map and anchor counts where applicable. The verifier uses those
    bounds to derive the applicable backing reservation.
    A retained read map SHALL expose its actual borrowed entries for
    qualification. Every key SHALL resolve in the admitted occurrence source
    of the checked body. The clause request and continuation share immutable
-   admitted map backing, including the location keys and their owned paths
-   and strings. The continuation counts its shared handle in its concrete
-   layout; it performs no allocation or key clone when retaining the map.
+   admitted map and initial frame backing, including the location keys and
+   their owned paths and strings. The continuation counts its shared handles
+   in its concrete layout; retaining either input creates no backing copy.
    An adapter's declaration alone SHALL NOT establish qualification. A
    registered host proof SHALL identify the concrete invocation body type
    and its verified bound. Only a matching, verified declaration may enter.

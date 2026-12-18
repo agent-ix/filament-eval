@@ -116,6 +116,7 @@ states only what the interpreter, as a provider, is verified to do on its own.
 | FR-015-AC-14 | Equivalent folded and unfolded checked terms yield the same span grants and adjacent-budget outcomes; a 64/65-node straight-line control denies at the canonical later entry, and skipped branches contribute no events. | Test (TC-006) |
 | FR-015-AC-15 | Deep recursion, empty and indirect calls, and mixed interpreted/host stacks grant dispatch and call entry before selection/binding, enforce live occurrences in canonical order, and release them on return and failure with matching std/no-std stops. | Test (TC-006) |
 | FR-015-AC-16 | Constructors, quantifiers, folds, membership, lookup, navigation, population and reachability grant each canonical reached traversal event once; duplicate values, cycles, empty domains, short-circuit and warm/cold memo controls preserve order, and retention denial publishes no value. | Test (TC-006) |
+| FR-015-AC-17 | The shipped inline sizes of `Value`, `Option<Value>`, `InterpTask`, interpreter scheduler frame, host scheduler frame, and pending `Evaluation` match the QSL-4890 per-target table on aarch64-apple-darwin, aarch64-unknown-linux-gnu, x86_64-unknown-linux-gnu and thumbv7em-none-eabi. | Test (TC-006) |
 
 ## Dependencies
 

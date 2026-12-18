@@ -171,6 +171,13 @@ pub enum CallFailure {
     /// diagnostic is retained with its checked-package locus.
     #[error(transparent)]
     Admission(Box<CallAdmissionFailure>),
+    /// The selected v2 task or one of the registered host bodies has no valid
+    /// saved-continuation declaration, or the task layout does not match.
+    #[error("v2 continuation footprint is missing or invalid for callable {callable}")]
+    ContinuationFootprint {
+        /// Callable whose task or host body lacks a valid declaration.
+        callable: NodeKey,
+    },
     /// An S6a invariant broke (ADR-013 T-4): never a caller-input refusal,
     /// and never surfaced as a [`FamilyResult`] or as an `Evaluation` whose
     /// outcome is `Outcome::Refused`.
@@ -259,6 +266,7 @@ impl CallFailure {
     pub fn category(&self) -> Category {
         match self {
             Self::Input(_) => Category::Refusal,
+            Self::ContinuationFootprint { .. } => Category::Refusal,
             Self::Admission(failure) => match failure.as_ref() {
                 CallAdmissionFailure::Refused(_) => Category::Refusal,
                 CallAdmissionFailure::Incomplete(_) => Category::Incomplete,

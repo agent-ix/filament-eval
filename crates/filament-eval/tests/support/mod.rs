@@ -17,12 +17,14 @@
 //! tests.
 #![allow(dead_code)] // Each integration test uses a different part of this module.
 
+use core::mem::size_of;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use filament_eval::{
-    Body, BodyFactory, BodyFailure, CallFailure, CheckedClosure, ChildRequest, Evaluation,
-    FamilyOutcome, LiveContext, RequestRefusal, Resume, Signature, Transition,
+    Body, BodyFactory, BodyFailure, CallFailure, CheckedClosure, ChildRequest,
+    ContinuationFootprint, Evaluation, FamilyOutcome, LiveContext, RequestRefusal, Resume,
+    Signature, Transition,
 };
 use filament_exact::{
     Charge, ChargePoint, IeeeFlag, IeeeWidth, Integer, LimitKind, Meter, NodeKey, Outcome,
@@ -363,6 +365,18 @@ impl CheckedClosure for Toy {
 
     fn root_call_site(&self, callable: &NodeKey) -> Option<ExpressionLocation> {
         (Self::admitted(callable) && !self.missing_root_site).then(|| root_site(callable))
+    }
+
+    fn continuation_footprint(&self, _callable: &NodeKey) -> Option<ContinuationFootprint> {
+        Some(ContinuationFootprint {
+            continuation_bytes: size_of::<Self::Task>(),
+            heap_bytes: 4_096,
+            work_items: 32,
+            value_entries: 32,
+            loss_records: 8,
+            pending_arity: 2,
+            binding_slots: 2,
+        })
     }
 
     fn admit_call(

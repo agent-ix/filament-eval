@@ -4,10 +4,15 @@
 mod support;
 
 use filament_eval::{
-    Admission, CallFailure, FamilyOutcome, Progress, Registry, SessionLimits, Signature,
+    accounting_v2::route_event, Admission, CallFailure, FamilyOutcome, Progress, Registry,
+    SessionLimits, Signature,
 };
-use filament_exact::{Cancel, CancelCause, ChargePoint, LimitKind, Outcome, ValueType};
+use filament_exact::accounting_v2::{EventKind, PolicySelection, SelectedAccount};
+use filament_exact::{
+    Cancel, CancelCause, ChargePoint, LimitKind, Outcome, ScalarLimits, ValueType,
+};
 use filament_semantic_value::call::InputRefusal;
+use ix_trace_rs::trace;
 use support::{
     absent, boom, completed_int, count, host_a, int, int_signature, meter, root_site, Counts,
     Expression, Finish, Relay, Toy,
@@ -19,6 +24,53 @@ fn relay(counts: &Counts) -> Relay {
         finish: Finish::Direct,
         counts: counts.clone(),
     }
+}
+
+#[trace("FR-016-AC-8")]
+#[test]
+fn v2_preflight_refuses_a_host_factory_without_a_continuation_bound() {
+    let counts = Counts::default();
+    let mut registry = Registry::new(Toy::default());
+    assert_eq!(
+        registry.register(host_a(), &int_signature(), relay(&counts)),
+        Admission::Accepted
+    );
+    let first = route_event(EventKind::Span, 1, 0);
+    let limit = u64::from(u32::MAX);
+    let mut account = SelectedAccount::select(
+        PolicySelection::V2,
+        ScalarLimits {
+            integer_bits: limit,
+            decimal_digits: limit,
+            scale_expansion: limit,
+            text_input_bytes: limit,
+            text_scalars: limit,
+            normalized_scalars: limit,
+            unit_edges: limit,
+            value_occurrences: limit,
+            work_units: 1_000,
+            result_units: limit,
+            projection_bytes: 0,
+        },
+        first,
+    );
+    let mut m = meter(1_000);
+    let result = registry.begin_call_v2(
+        PolicySelection::V2,
+        &mut account,
+        host_a(),
+        vec![int(1)],
+        SessionLimits::default(),
+        &(),
+        &mut m,
+    );
+
+    assert!(matches!(
+        result,
+        Err(CallFailure::ContinuationFootprint { .. })
+    ));
+    assert_eq!(counts.begun(), 0);
+    assert!(!registry.is_sealed());
 }
 
 /// Toy-closure test of the scheduler behaviour its name states.

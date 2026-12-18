@@ -9,7 +9,7 @@ use core::mem;
 use filament_exact::{Meter, NodeKey, Value};
 use filament_semantic_value::catalog::InternalFault;
 
-use crate::body::BodyFactory;
+use crate::body::{BodyFactory, ContinuationFootprint};
 use crate::closure::CheckedClosure;
 use crate::result::CallFailure;
 use crate::session::{Entry, Session, SessionLimits};
@@ -87,6 +87,27 @@ impl<C: CheckedClosure> Registry<C> {
         matches!(self.state, State::Sealed(_))
     }
 
+    pub(crate) fn unbounded_host_callable(&self) -> Option<NodeKey> {
+        let bindings = match &self.state {
+            State::Open(bindings) => bindings,
+            State::Sealed(bindings) => bindings,
+        };
+        bindings.iter().find_map(|(callable, factory)| {
+            factory
+                .continuation_footprint()
+                .filter(|footprint| footprint.is_valid())
+                .is_none()
+                .then(|| callable.clone())
+        })
+    }
+
+    pub(crate) fn closure_continuation_footprint(
+        &self,
+        callable: &NodeKey,
+    ) -> Option<ContinuationFootprint> {
+        self.closure.continuation_footprint(callable)
+    }
+
     /// Bind `factory` to `callable`, which must be admitted in this
     /// registry's closure with exactly `signature`.
     ///
@@ -136,17 +157,27 @@ impl<C: CheckedClosure> Registry<C> {
         environment: &'a C::Environment,
         meter: &'a mut Meter,
     ) -> Result<Session<'a, C>, CallFailure> {
+        let entry = self.admitted_call_entry(callable, arguments, environment, meter)?;
+        Ok(self.session(entry, limits, environment, meter))
+    }
+
+    pub(crate) fn admitted_call_entry(
+        &self,
+        callable: NodeKey,
+        arguments: Vec<Value>,
+        environment: &C::Environment,
+        meter: &Meter,
+    ) -> Result<Entry<C>, CallFailure> {
         self.closure
             .admit_call(&callable, &arguments, environment, meter)?;
         let site = self.closure.root_call_site(&callable).ok_or_else(|| {
             CallFailure::Fault(InternalFault::new("filament-eval", "root-call-site-absent"))
         })?;
-        let entry = Entry::Root {
+        Ok(Entry::Root {
             callable,
             arguments,
             site,
-        };
-        Ok(self.session(entry, limits, environment, meter))
+        })
     }
 
     /// Begin the evaluation of `expression` with the completed `parameters`.
@@ -174,7 +205,7 @@ impl<C: CheckedClosure> Registry<C> {
         Ok(self.session(entry, limits, environment, meter))
     }
 
-    fn session<'a>(
+    pub(crate) fn session<'a>(
         &mut self,
         entry: Entry<C>,
         limits: SessionLimits,

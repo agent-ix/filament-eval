@@ -428,6 +428,100 @@ fn frame_occurrences(values: &[Value]) -> Integer {
         .fold(Integer::one(), |sum, value| sum.add(&value.occ()))
 }
 
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+    use crate::body::Transition;
+    use crate::closure::{CheckedClosure, RequestRefusal};
+    use crate::interp::{env::ClosureEnvironment, FunctionClosure, InterpTask};
+    use crate::live_context::LiveContext;
+    use crate::result::CallFailure;
+    use crate::signature::Signature;
+    use core::mem::size_of;
+    use filament_semantic_value::catalog::InternalFault;
+    use ix_trace_rs::trace;
+
+    struct HostOnlyClosure;
+
+    impl CheckedClosure for HostOnlyClosure {
+        type Expression = ();
+        type Environment = ();
+        type Task = ();
+
+        fn signature(&self, _: &NodeKey) -> Option<Signature> {
+            None
+        }
+
+        fn root_call_site(&self, _: &NodeKey) -> Option<ExpressionLocation> {
+            None
+        }
+
+        fn admit_call(
+            &self,
+            _: &NodeKey,
+            _: &[Value],
+            _: &(),
+            _: &Meter,
+        ) -> Result<(), CallFailure> {
+            Err(InternalFault::new("filament-eval", "layout-probe").into())
+        }
+
+        fn admit_request(&self, _: &NodeKey, _: &[Value], _: &()) -> Result<(), RequestRefusal> {
+            Err(RequestRefusal::NotAdmitted)
+        }
+
+        fn admit_expression(
+            &self,
+            _: &(),
+            _: &[Value],
+            _: &(),
+            _: &Meter,
+        ) -> Result<(), CallFailure> {
+            Err(InternalFault::new("filament-eval", "layout-probe").into())
+        }
+
+        fn bind_call(&self, _: &NodeKey, _: Vec<Value>, _: &()) -> Result<(), InternalFault> {
+            Err(InternalFault::new("filament-eval", "layout-probe"))
+        }
+
+        fn bind_expression(&self, _: &(), _: Vec<Value>, _: &()) -> Result<(), InternalFault> {
+            Err(InternalFault::new("filament-eval", "layout-probe"))
+        }
+
+        fn advance(
+            &self,
+            _: &mut (),
+            _: Option<Evaluation>,
+            _: &mut LiveContext,
+            _: &(),
+            _: &mut Meter,
+        ) -> Result<Transition, InternalFault> {
+            Err(InternalFault::new("filament-eval", "layout-probe"))
+        }
+    }
+
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    const INTERPRETER_FRAME: usize = 208;
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    const HOST_FRAME: usize = 64;
+    #[cfg(target_arch = "arm")]
+    const INTERPRETER_FRAME: usize = 120;
+    #[cfg(target_arch = "arm")]
+    const HOST_FRAME: usize = 48;
+
+    #[trace("FR-015-AC-17")]
+    #[test]
+    fn scheduler_frame_layout_matches_published_targets() {
+        type Interpreter = FunctionClosure<'static, ClosureEnvironment>;
+        assert_eq!(size_of::<Frame<Interpreter>>(), INTERPRETER_FRAME);
+        assert_eq!(size_of::<Frame<HostOnlyClosure>>(), HOST_FRAME);
+        assert_eq!(
+            size_of::<Frame<Interpreter>>() - size_of::<InterpTask>(),
+            if cfg!(target_arch = "arm") { 40 } else { 48 }
+        );
+    }
+}
+
 fn is_completed(evaluation: &Evaluation) -> bool {
     matches!(
         &evaluation.outcome,

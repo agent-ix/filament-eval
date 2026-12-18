@@ -35,6 +35,7 @@
 
 extern crate alloc;
 
+pub mod accounting_v2;
 mod body;
 pub mod bytes;
 mod cause;
@@ -50,7 +51,9 @@ mod session;
 mod signature;
 mod unsupported;
 
-pub use body::{Body, BodyFactory, BodyFailure, ChildRequest, Resume, Transition};
+pub use body::{
+    Body, BodyFactory, BodyFailure, ChildRequest, ContinuationFootprint, Resume, Transition,
+};
 pub use cause::{
     PreconditionFailure, ProtocolReferenceUnsupported, ReferenceUnresolved, StateModelUndefined,
     StepIdentityProjectRefusal, StepIdentityProjectRefused, StepReadNoProtocolPosition,

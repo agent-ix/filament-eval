@@ -106,6 +106,34 @@ pub enum Transition {
     Done(Evaluation),
 }
 
+/// Auditable upper bound for the continuation retained across a scheduler
+/// suspension.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ContinuationFootprint {
+    /// Physical inline bytes for the concrete task or host body.
+    pub continuation_bytes: usize,
+    /// H: all owned continuation backing, including captures and boxed state.
+    pub heap_bytes: usize,
+    /// Maximum checked work entries retained by the continuation.
+    pub work_items: usize,
+    /// Maximum operand/value entries retained by the continuation.
+    pub value_entries: usize,
+    /// Maximum located loss records retained by the continuation.
+    pub loss_records: usize,
+    /// Maximum pending call arguments.
+    pub pending_arity: usize,
+    /// Maximum declared binding slots.
+    pub binding_slots: usize,
+}
+
+impl ContinuationFootprint {
+    /// Whether this declaration names a concrete inline representation.
+    #[must_use]
+    pub const fn is_valid(self) -> bool {
+        self.continuation_bytes > 0
+    }
+}
+
 /// The invocation state of one call of a registered host body.
 ///
 /// A body must hand every governed nested application to the scheduler by
@@ -143,4 +171,10 @@ pub trait Body: Send {
 pub trait BodyFactory: Send + Sync {
     /// The fresh invocation state of one call.
     fn begin(&self) -> Box<dyn Body>;
+
+    /// The maximum saved footprint of every body this factory can produce.
+    /// `None` means the continuation is undeclared and blocks v2 preflight.
+    fn continuation_footprint(&self) -> Option<ContinuationFootprint> {
+        None
+    }
 }

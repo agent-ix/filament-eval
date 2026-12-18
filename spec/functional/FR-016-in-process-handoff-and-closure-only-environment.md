@@ -52,6 +52,16 @@ and it admits a call's arguments and arity before any charge.
    identities are refused before binding or charge. The v1 path keeps its
    existing behavior; neither path converts accounts or outcomes across
    identities.
+7. **Continuation preflight.** A v2 `Begin` SHALL require a valid
+   `ContinuationFootprint` for the selected interpreter task and every
+   registered host body it may enter. Its inline continuation metadata SHALL
+   match the concrete shipped task layout; no fixed 128-byte ceiling applies.
+   The declared heap bound H SHALL include every owned
+   stack and boxed/read-map/anchor backing retained across suspension, plus a
+   pending child `Evaluation` and its owned backing. Host declarations SHALL
+   include the actual boxed body and captured backing. Missing or invalid
+   declarations refuse preflight before a plan is selected or a factory is
+   invoked.
 
 ## Acceptance Criteria
 
@@ -64,6 +74,7 @@ and it admits a call's arguments and arity before any charge.
 | FR-016-AC-5 | An evaluation over a counting environment performs exactly the environment reads the program's nodes require, in program order, and a program with no object node performs none. | Test (TC-006) |
 | FR-016-AC-6 | `cargo tree -p filament-eval -e normal,features -i filament-checked` lists no `construct` feature; `filament-checked` is a normal dependency with default features off. | Inspection |
 | FR-016-AC-7 | An explicit v1 selection retains the existing v1 behavior; an explicit v2 selection binds one account after admission; an unknown identity is refused before account binding or charge, and no outcome converts between identities. | Test (TC-006) |
+| FR-016-AC-8 | A v2 begin with a missing declaration or task inline-size mismatch refuses before plan selection or factory invocation; all registered host bodies have valid declarations and the selected account remains bound across suspension and resume. | Test (TC-006) |
 
 ## Dependencies
 

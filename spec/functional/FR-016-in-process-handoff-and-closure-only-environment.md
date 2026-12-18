@@ -47,6 +47,11 @@ and it admits a call's arguments and arity before any charge.
 6. **Shared accounting.** `Begin` SHALL borrow the caller's canonical cursor.
    The resulting session retains that borrow through suspension and resume.
    Nested evaluations reborrow the same cursor and share its paid prefix.
+   The session SHALL also retain the checked occurrence source for the
+   closure units and any standalone expression. Each binding receives its
+   checked root occurrence and scope; every body can resolve its expression
+   locations through that source. Missing or ambiguous occurrence mappings
+   SHALL NOT be replaced with invented origins.
 7. **Continuation preflight.** `Begin` SHALL require a valid
    `ContinuationFootprint` for all reachable interpreter tasks and every
    registered host body. Expression entry and nested call entry SHALL also
@@ -63,6 +68,10 @@ and it admits a call's arguments and arity before any charge.
    body, the reference cursor, fixed layout or explicitly named caller
    limits. The registry SHALL independently verify every declaration against
    the actual admitted plan, measured adapter layout and bound session limits.
+   The checked continuation contract exposes the reference cursor's work,
+   value, loss, pending-argument and binding-slot bounds, including retained
+   read-map and anchor counts where applicable. The verifier uses those
+   bounds to derive the applicable backing reservation.
    An adapter's declaration alone SHALL NOT establish qualification. A
    registered host proof SHALL identify the concrete invocation body type
    and its verified bound. Only a matching, verified declaration may enter.

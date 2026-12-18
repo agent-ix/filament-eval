@@ -6,12 +6,12 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use filament_exact::accounting_v2::Cursor;
-use filament_exact::{Cancel, CancelCause, NodeKey, Value};
+use filament_exact::accounting_v2::{Cursor, EventDescriptor};
+use filament_exact::{Cancel, CancelCause, Location, NodeKey, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{EnvironmentFailure, EnvironmentLimitKind};
-use filament_semantic_value::location::ExpressionLocation;
 
+use crate::accounting::AccountingStop;
 use crate::result::Evaluation;
 use crate::LiveContext;
 
@@ -78,7 +78,7 @@ pub struct ChildRequest {
     /// The completed arguments, in declared parameter order.
     pub arguments: Vec<Value>,
     /// The call site, where a denied grant for this application is located.
-    pub site: ExpressionLocation,
+    pub site: Location,
 }
 
 /// What a body is resumed with.
@@ -105,6 +105,9 @@ pub enum Transition {
     Call(ChildRequest),
     /// This body's application is complete.
     Done(Evaluation),
+    /// The accounting stream stopped. Release suspended frames without
+    /// executing any further continuation or delivering a partial value.
+    Stopped(Box<AccountingStop>),
 }
 
 /// Auditable upper bound for the continuation retained across a scheduler
@@ -113,7 +116,9 @@ pub enum Transition {
 pub struct ContinuationFootprint {
     /// Physical inline bytes for the concrete task or host body.
     pub continuation_bytes: usize,
-    /// H: all owned continuation backing, including captures and boxed state.
+    /// Fixed continuation metadata in owned backing, including captures and
+    /// boxed state. Variable payload storage must be attributed to already
+    /// admitted occurrences or span/bulk capacity.
     pub heap_bytes: usize,
     /// Maximum checked work entries retained by the continuation.
     pub work_items: usize,
@@ -128,10 +133,13 @@ pub struct ContinuationFootprint {
 }
 
 impl ContinuationFootprint {
-    /// Whether this declaration names a concrete inline representation.
+    /// Whether the fixed metadata fits its adapter portion of a live frame.
     #[must_use]
     pub const fn is_valid(self) -> bool {
-        self.continuation_bytes > 0
+        match self.continuation_bytes.checked_add(self.heap_bytes) {
+            Some(bytes) => bytes <= 128,
+            None => false,
+        }
     }
 }
 
@@ -151,6 +159,8 @@ impl ContinuationFootprint {
 pub trait Body: Send {
     /// Run one finite transition under the application's live-occurrence
     /// count and limit.
+    /// Every grant fixes the next pending checked continuation or settlement
+    /// descriptor. Return [`Transition::Stopped`] when accounting stops.
     ///
     /// # Errors
     ///
@@ -168,6 +178,12 @@ pub trait Body: Send {
 /// A factory is stored at registration and invoked only when the scheduler
 /// applies its callable, once per call.
 pub trait BodyFactory: Send + Sync {
+    /// The fixed next pending event after the application grant, known
+    /// before constructing the body. For a body with no further grants this
+    /// is its settlement boundary; for data-dependent work it is the static
+    /// continuation at the call boundary.
+    fn first_pending(&self, call_site: &Location, ordinal: u64) -> EventDescriptor;
+
     /// The fresh invocation state of one call.
     fn begin(&self) -> Box<dyn Body>;
 

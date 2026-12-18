@@ -8,16 +8,16 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::mem;
 
-use filament_exact::accounting_v2::EventKind;
-use filament_exact::{Integer, NodeKey, Outcome, Value};
+use filament_exact::accounting_v2::{Cursor, EventKind, GrantRequest, InvalidRequest, POLICY_ID};
+use filament_exact::{Integer, Location, NodeKey, Outcome, Value};
 use filament_semantic_value::catalog::InternalFault;
-use filament_semantic_value::location::ExpressionLocation;
+use ix_trace_rs::implements;
 
-use crate::accounting::{self, Account, AccountingStop};
+use crate::accounting::{self, AccountingStop};
 use crate::body::{Body, ChildRequest, Resume, Transition};
 use crate::closure::{CheckedClosure, RequestRefusal};
 use crate::live_context::LiveContext;
-use crate::registry::Bindings;
+use crate::registry::{preflight_task, Bindings};
 use crate::result::{CallFailure, Evaluation, FamilyOutcome};
 
 /// The default live-occurrence limit of a session: 1,048,576, the default of
@@ -53,7 +53,7 @@ pub(crate) enum Entry<C: CheckedClosure> {
     Root {
         callable: NodeKey,
         arguments: Vec<Value>,
-        site: ExpressionLocation,
+        site: Location,
     },
     /// A body's saved request, validated when it is entered.
     Request(ChildRequest),
@@ -83,9 +83,9 @@ struct Frame<C: CheckedClosure> {
 
 /// The result of one [`Session::step`].
 #[must_use = "dropping a runnable session abandons the application"]
-pub enum Progress<'a, C: CheckedClosure> {
+pub enum Progress<'a, 'account, C: CheckedClosure> {
     /// The application is still runnable: step the session again.
-    Runnable(Session<'a, C>),
+    Runnable(Session<'a, 'account, C>),
     /// The application ended, with the evaluation or the call failure. The
     /// session is gone; suspended frames were released without executing
     /// their continuations.
@@ -103,11 +103,11 @@ pub enum Progress<'a, C: CheckedClosure> {
 ///
 /// Dropping a session releases its suspended frames and executes no
 /// continuation.
-pub struct Session<'a, C: CheckedClosure> {
+pub struct Session<'a, 'account, C: CheckedClosure> {
     closure: Arc<C>,
     bindings: Arc<Bindings>,
     environment: &'a C::Environment,
-    account: &'a mut Account,
+    cursor: &'a mut Cursor<'account>,
     /// What to enter at the next transition, when set.
     entry: Option<Entry<C>>,
     /// The task stack: the callee is on top, its suspended callers below.
@@ -120,20 +120,20 @@ pub struct Session<'a, C: CheckedClosure> {
     peak: u64,
 }
 
-impl<'a, C: CheckedClosure> Session<'a, C> {
+impl<'a, 'account, C: CheckedClosure> Session<'a, 'account, C> {
     pub(crate) fn new(
         closure: Arc<C>,
         bindings: Arc<Bindings>,
         entry: Entry<C>,
         limits: SessionLimits,
         environment: &'a C::Environment,
-        account: &'a mut Account,
+        cursor: &'a mut Cursor<'account>,
     ) -> Self {
         Self {
             closure,
             bindings,
             environment,
-            account,
+            cursor,
             entry: Some(entry),
             frames: Vec::new(),
             limits,
@@ -161,7 +161,7 @@ impl<'a, C: CheckedClosure> Session<'a, C> {
     /// continuation, pushing or popping a frame and delivering a child add
     /// no charge; logical grants are committed by their owning scheduler or
     /// body checkpoint through the session cursor.
-    pub fn step(mut self) -> Progress<'a, C> {
+    pub fn step(mut self) -> Progress<'a, 'account, C> {
         match self.transition() {
             Ok(None) => Progress::Runnable(self),
             Ok(Some(mut evaluation)) => {
@@ -188,7 +188,9 @@ impl<'a, C: CheckedClosure> Session<'a, C> {
         }
     }
 
+    #[implements("FR-016-AC-3", "FR-015-AC-13", "FR-015-AC-15")]
     fn transition(&mut self) -> Result<Option<Evaluation>, CallFailure> {
+        accounting::check_cancellation(self.cursor)?;
         if let Some(entry) = self.entry.take() {
             return self.enter(entry);
         }
@@ -204,19 +206,6 @@ impl<'a, C: CheckedClosure> Session<'a, C> {
             frame.carried_occurrences,
         );
         let input = mem::replace(&mut frame.input, Resume::Again);
-        let mut cursor = self.account.cursor();
-        let dispatch = accounting::request(
-            &cursor,
-            EventKind::Dispatch,
-            EventKind::Span,
-            2,
-            1,
-            0,
-            0,
-            Vec::new(),
-        );
-        accounting::grant(&mut cursor, dispatch)
-            .map_err(|stop| CallFailure::Accounting(Box::new(stop)))?;
         let transition = match &mut frame.engine {
             Engine::Interpreted(task) => {
                 let delivered = match input {
@@ -231,10 +220,10 @@ impl<'a, C: CheckedClosure> Session<'a, C> {
                     delivered,
                     &mut context,
                     self.environment,
-                    &mut cursor,
+                    self.cursor,
                 )?
             }
-            Engine::Host(body) => body.resume(input, &mut context, &mut cursor)?,
+            Engine::Host(body) => body.resume(input, &mut context, self.cursor)?,
         };
         self.live = context.live();
         self.peak = self.peak.max(context.peak());
@@ -248,10 +237,7 @@ impl<'a, C: CheckedClosure> Session<'a, C> {
                 self.entry = Some(Entry::Request(request));
             }
             Transition::Done(mut evaluation) => {
-                if let Some(cancelled) = cursor.observe_cancellation() {
-                    let stop = AccountingStop::cancelled(cancelled);
-                    return Err(CallFailure::Accounting(Box::new(stop)));
-                }
+                accounting::check_cancellation(self.cursor)?;
                 let completed = is_completed(&evaluation);
                 if completed {
                     evaluation.frame_depth = 0;
@@ -268,6 +254,7 @@ impl<'a, C: CheckedClosure> Session<'a, C> {
                     None => return Ok(Some(evaluation)),
                 }
             }
+            Transition::Stopped(stop) => return Err(CallFailure::Accounting(stop)),
         }
         Ok(None)
     }
@@ -279,18 +266,19 @@ impl<'a, C: CheckedClosure> Session<'a, C> {
             Entry::Root {
                 callable,
                 arguments,
-                site: _,
-            } => self.enter_call(callable, arguments),
+                site,
+            } => self.enter_call(callable, arguments, site),
             Entry::Request(ChildRequest {
                 callee,
                 arguments,
-                site: _,
+                site,
             }) => {
                 // The caller's own input was admitted at `Begin`, so a request
                 // that fails admission is a broken body, not an input refusal.
                 let admission = self
                     .closure
                     .admit_request(&callee, &arguments, self.environment);
+                accounting::check_cancellation(self.cursor)?;
                 match admission {
                     Ok(()) => {}
                     Err(RequestRefusal::NotAdmitted) => {
@@ -300,7 +288,7 @@ impl<'a, C: CheckedClosure> Session<'a, C> {
                         return Err(CallFailure::Storage { parameter, failure });
                     }
                 }
-                self.enter_call(callee, arguments)
+                self.enter_call(callee, arguments, site)
             }
             Entry::Expression {
                 expression,
@@ -326,57 +314,84 @@ impl<'a, C: CheckedClosure> Session<'a, C> {
         }
     }
 
-    /// Preflight the function-call event, run the live-occurrence route gate,
-    /// commit the grant, then bind and push the frame.
+    /// Preflight and commit the application event, then run the live-occurrence
+    /// gate before constructing and binding a frame. Checked linked dispatch
+    /// is a separate event owned by the body that performs that selection.
     fn enter_call(
         &mut self,
         callable: NodeKey,
         arguments: Vec<Value>,
+        site: Location,
     ) -> Result<Option<Evaluation>, CallFailure> {
+        accounting::check_cancellation(self.cursor)?;
+        let ordinal = self.cursor.pending().stream_ordinal;
+        let next_ordinal = ordinal
+            .checked_add(1)
+            .ok_or(AccountingStop::Invalid(InvalidRequest::OrdinalOverflow))?;
+        let unbounded = || CallFailure::ContinuationFootprint {
+            callable: callable.clone(),
+        };
+        let event = accounting::checked_event(EventKind::FunctionCall, site.clone(), ordinal);
+        let host = if let Some(factory) = self.bindings.get(&callable) {
+            let footprint = factory
+                .continuation_footprint()
+                .filter(|footprint| footprint.is_valid())
+                .ok_or_else(unbounded)?;
+            Some((factory, footprint))
+        } else {
+            preflight_task::<C>(self.closure.continuation_footprint(&callable))
+                .ok_or_else(unbounded)?;
+            None
+        };
+        let next_pending = if let Some((factory, _)) = host {
+            factory.first_pending(&site, next_ordinal)
+        } else {
+            let root = self
+                .closure
+                .root_call_site(&callable)
+                .ok_or_else(|| fault("root-call-site-absent"))?;
+            accounting::checked_event(EventKind::Span, root, next_ordinal)
+        };
+        accounting::grant(
+            self.cursor,
+            GrantRequest {
+                event: event.clone(),
+                next_pending,
+                work: 1,
+                results: 0,
+                projection: 0,
+                sizes: Vec::new(),
+            },
+        )?;
+
         let next_charge = frame_occurrences(&arguments);
-        let admitted_occurrences = self.admit_frame(&next_charge);
-        let policy = self.account.identity();
-        let mut cursor = self.account.cursor();
-        let request = accounting::request(
-            &cursor,
-            EventKind::FunctionCall,
-            EventKind::Dispatch,
-            1,
-            1,
-            0,
-            0,
-            Vec::new(),
-        );
-        let token = accounting::preflight(&mut cursor, request)
-            .map_err(|stop| CallFailure::Accounting(Box::new(stop)))?;
-        let Some(occurrences) = admitted_occurrences else {
-            let event = accounting::route_event(
-                EventKind::FunctionCall,
-                1,
-                cursor.pending().stream_ordinal,
-            );
+        accounting::check_cancellation(self.cursor)?;
+        let Some(occurrences) = self.admit_frame(&next_charge) else {
             let stop = AccountingStop::LiveOccurrences {
-                policy,
+                policy: POLICY_ID,
                 event,
-                pending: cursor.pending().clone(),
+                pending: self.cursor.pending().clone(),
                 limit: self.limits.live_occurrences,
                 consumed: self.live,
-                next: next_charge.to_u64().unwrap_or(u64::MAX),
-                paid: cursor.snapshot(),
+                next: next_charge,
+                paid: self.cursor.snapshot(),
             };
-            return Err(CallFailure::Accounting(Box::new(stop)));
+            return Err(stop.into());
         };
-        accounting::commit(&mut cursor, token)
-            .map_err(|stop| CallFailure::Accounting(Box::new(stop)))?;
-        drop(cursor);
-        let frame = match self.bindings.get(&callable) {
-            Some(factory) => Frame {
-                engine: Engine::Host(factory.begin()),
-                input: Resume::Start(arguments),
-                occurrences,
-                carried_occurrences: 0,
-                carried_frames: 0,
-            },
+        let frame = match host {
+            Some((factory, footprint)) => {
+                let body = factory.begin();
+                if mem::size_of_val(body.as_ref()) > footprint.continuation_bytes {
+                    return Err(unbounded());
+                }
+                Frame {
+                    engine: Engine::Host(body),
+                    input: Resume::Start(arguments),
+                    occurrences,
+                    carried_occurrences: 0,
+                    carried_frames: 0,
+                }
+            }
             None => Frame {
                 engine: Engine::Interpreted(self.closure.bind_call(
                     &callable,
@@ -419,17 +434,6 @@ impl<'a, C: CheckedClosure> Session<'a, C> {
                 .saturating_sub(frame.carried_occurrences);
         }
     }
-
-    /// The number of call frames open above the selected application's frame,
-    /// carried in-transition frames included.
-    fn caller_depth(&self) -> u32 {
-        let depth = u64::try_from(self.frames.len().saturating_sub(1))
-            .unwrap_or(u64::MAX)
-            .saturating_add(self.frames.iter().fold(0_u64, |total, frame| {
-                total.saturating_add(frame.carried_frames)
-            }));
-        u32::try_from(depth).unwrap_or(u32::MAX)
-    }
 }
 
 /// One for the frame plus `occ` of each value bound in it at entry (FR-011).
@@ -464,8 +468,12 @@ mod layout_tests {
             None
         }
 
-        fn root_call_site(&self, _: &NodeKey) -> Option<ExpressionLocation> {
+        fn root_call_site(&self, _: &NodeKey) -> Option<Location> {
             None
+        }
+
+        fn callable_identities(&self) -> impl Iterator<Item = &NodeKey> {
+            core::iter::empty()
         }
 
         fn admit_call(

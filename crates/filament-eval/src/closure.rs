@@ -4,9 +4,8 @@
 use alloc::vec::Vec;
 
 use filament_exact::accounting_v2::Cursor;
-use filament_exact::{NodeKey, Value};
+use filament_exact::{Location, NodeKey, Value};
 use filament_semantic_value::catalog::InternalFault;
-use filament_semantic_value::location::ExpressionLocation;
 
 use crate::body::{ContinuationFootprint, Transition};
 use crate::result::{CallFailure, Evaluation};
@@ -56,12 +55,18 @@ pub trait CheckedClosure {
     /// synthesized candidate body that no checked call can name is not.
     fn signature(&self, callable: &NodeKey) -> Option<Signature>;
 
-    /// The checked body root location of `callable` in its declaring package,
-    /// or `None` if the admitted callable has no such location.
+    /// The checked body root occurrence of `callable` in its declaring package,
+    /// including generated and imported child callables. The occurrence is
+    /// the node and role/ordinal minted by checking that package.
     ///
     /// `Begin` treats an absent location after admission as a broken closure
     /// invariant, before sealing the registry or granting work.
-    fn root_call_site(&self, callable: &NodeKey) -> Option<ExpressionLocation>;
+    fn root_call_site(&self, callable: &NodeKey) -> Option<Location>;
+
+    /// All interpreted callable identities that a session can enter, including
+    /// generated or imported child calls. Used for declaration preflight
+    /// before choosing any execution plan.
+    fn callable_identities(&self) -> impl Iterator<Item = &NodeKey>;
 
     /// The declared maximum saved footprint for the shipped task created for
     /// `callable`. A missing declaration refuses preflight.
@@ -69,11 +74,19 @@ pub trait CheckedClosure {
         None
     }
 
+    /// The declared maximum saved footprint for an expression-root task.
+    fn expression_continuation_footprint(
+        &self,
+        _expression: &Self::Expression,
+    ) -> Option<ContinuationFootprint> {
+        None
+    }
+
     /// Validate an application of `callable` to `arguments`, before any
     /// grant: the callable is in the closure, the arguments are complete and
     /// each is a value of its parameter type.
     ///
-    /// The caller's cursor carries the selected accounting state. This
+    /// The caller's cursor carries the shared accounting state. This
     /// validation method grants nothing.
     ///
     /// # Errors
@@ -151,7 +164,7 @@ pub trait CheckedClosure {
     ) -> Result<Self::Task, InternalFault>;
 
     /// Advance an interpreted frame by one finite transition under the
-    /// application's live-occurrence count and limit and selected cursor.
+    /// application's live-occurrence count and limit and shared cursor.
     ///
     /// `delivered` is the matching child's evaluation when the frame is
     /// resumed after a [`Transition::Call`], and `None` otherwise. The frame
@@ -160,6 +173,10 @@ pub trait CheckedClosure {
     /// left to right; the frame never recurses into an evaluator for it. A
     /// non-completed child evaluation propagates under the language's
     /// expression rules, without inventing a value.
+    /// Each logical grant fixes its next pending checked continuation or
+    /// settlement descriptor. A denial or cancellation returns
+    /// [`Transition::Stopped`]. A checked linked dispatch is granted before
+    /// selecting the linked entry; the scheduler grants the resulting call.
     ///
     /// # Errors
     ///

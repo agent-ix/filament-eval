@@ -9,8 +9,9 @@ use core::mem;
 use filament_exact::accounting_v2::Cursor;
 use filament_exact::{NodeKey, Value};
 use filament_semantic_value::catalog::InternalFault;
+use ix_trace_rs::implements;
 
-use crate::accounting::Account;
+use crate::accounting;
 use crate::body::{BodyFactory, ContinuationFootprint};
 use crate::closure::CheckedClosure;
 use crate::result::CallFailure;
@@ -89,25 +90,38 @@ impl<C: CheckedClosure> Registry<C> {
         matches!(self.state, State::Sealed(_))
     }
 
-    pub(crate) fn unbounded_host_callable(&self) -> Option<NodeKey> {
-        let bindings = match &self.state {
+    fn bindings(&self) -> &Bindings {
+        match &self.state {
             State::Open(bindings) => bindings,
             State::Sealed(bindings) => bindings,
-        };
-        bindings.iter().find_map(|(callable, factory)| {
-            factory
-                .continuation_footprint()
-                .filter(|footprint| footprint.is_valid())
-                .is_none()
-                .then(|| callable.clone())
-        })
+        }
     }
 
-    pub(crate) fn closure_continuation_footprint(
-        &self,
-        callable: &NodeKey,
-    ) -> Option<ContinuationFootprint> {
-        self.closure.continuation_footprint(callable)
+    /// Check the entire reachable closure and host registry before choosing a
+    /// plan. A host binding supplies the declaration for its own callable.
+    #[implements("FR-016-AC-8")]
+    fn preflight_continuations(&self) -> Result<(), CallFailure> {
+        let bindings = self.bindings();
+        for (callable, factory) in bindings {
+            if !factory
+                .continuation_footprint()
+                .is_some_and(ContinuationFootprint::is_valid)
+            {
+                return Err(CallFailure::ContinuationFootprint {
+                    callable: callable.clone(),
+                });
+            }
+        }
+        for callable in self.closure.callable_identities() {
+            if !bindings.contains_key(callable) {
+                preflight_task::<C>(self.closure.continuation_footprint(callable)).ok_or_else(
+                    || CallFailure::ContinuationFootprint {
+                        callable: callable.clone(),
+                    },
+                )?;
+            }
+        }
+        Ok(())
     }
 
     /// Bind `factory` to `callable`, which must be admitted in this
@@ -150,33 +164,25 @@ impl<C: CheckedClosure> Registry<C> {
     /// The failure of admission, or a broken closure invariant when an
     /// admitted callable has no checked body root location. Both occur before
     /// any grant and leave the registry as it was.
-    pub fn begin_call<'a>(
+    #[implements("FR-016-AC-3", "FR-016-AC-7", "FR-016-AC-8")]
+    pub fn begin_call<'a, 'account>(
         &mut self,
         callable: NodeKey,
         arguments: Vec<Value>,
         limits: SessionLimits,
         environment: &'a C::Environment,
-        account: &'a mut Account,
-    ) -> Result<Session<'a, C>, CallFailure> {
-        let entry = {
-            let mut cursor = account.cursor();
-            self.admitted_call_entry(callable.clone(), arguments, environment, &mut cursor)?
-        };
-        let task_is_bounded =
-            self.closure_continuation_footprint(&callable)
-                .is_some_and(|footprint| {
-                    footprint.is_valid()
-                        && footprint.continuation_bytes == core::mem::size_of::<C::Task>()
-                });
-        if !task_is_bounded {
-            return Err(CallFailure::ContinuationFootprint { callable });
+        cursor: &'a mut Cursor<'account>,
+    ) -> Result<Session<'a, 'account, C>, CallFailure> {
+        accounting::check_cancellation(cursor)?;
+        let admission = self.admitted_call_entry(callable.clone(), arguments, environment, cursor);
+        accounting::check_cancellation(cursor)?;
+        let entry = admission?;
+        self.preflight_continuations()?;
+        if !self.bindings().contains_key(&callable) {
+            preflight_task::<C>(self.closure.continuation_footprint(&callable))
+                .ok_or(CallFailure::ContinuationFootprint { callable })?;
         }
-        if let Some(unbounded_host) = self.unbounded_host_callable() {
-            return Err(CallFailure::ContinuationFootprint {
-                callable: unbounded_host,
-            });
-        }
-        Ok(self.session(entry, limits, environment, account))
+        Ok(self.session(entry, limits, environment, cursor))
     }
 
     pub(crate) fn admitted_call_entry(
@@ -206,33 +212,38 @@ impl<C: CheckedClosure> Registry<C> {
     /// # Errors
     ///
     /// As [`Self::begin_call`].
-    pub fn begin_expression<'a>(
+    #[implements("FR-016-AC-3", "FR-016-AC-7", "FR-016-AC-8")]
+    pub fn begin_expression<'a, 'account>(
         &mut self,
         expression: C::Expression,
         parameters: Vec<Value>,
         limits: SessionLimits,
         environment: &'a C::Environment,
-        account: &'a mut Account,
-    ) -> Result<Session<'a, C>, CallFailure> {
-        {
-            let mut cursor = account.cursor();
+        cursor: &'a mut Cursor<'account>,
+    ) -> Result<Session<'a, 'account, C>, CallFailure> {
+        accounting::check_cancellation(cursor)?;
+        let admission =
             self.closure
-                .admit_expression(&expression, &parameters, environment, &mut cursor)?;
-        }
+                .admit_expression(&expression, &parameters, environment, cursor);
+        accounting::check_cancellation(cursor)?;
+        admission?;
+        self.preflight_continuations()?;
+        preflight_task::<C>(self.closure.expression_continuation_footprint(&expression))
+            .ok_or(CallFailure::ExpressionContinuationFootprint)?;
         let entry = Entry::Expression {
             expression,
             parameters,
         };
-        Ok(self.session(entry, limits, environment, account))
+        Ok(self.session(entry, limits, environment, cursor))
     }
 
-    pub(crate) fn session<'a>(
+    pub(crate) fn session<'a, 'account>(
         &mut self,
         entry: Entry<C>,
         limits: SessionLimits,
         environment: &'a C::Environment,
-        account: &'a mut Account,
-    ) -> Session<'a, C> {
+        cursor: &'a mut Cursor<'account>,
+    ) -> Session<'a, 'account, C> {
         let bindings = self.seal();
         Session::new(
             Arc::clone(&self.closure),
@@ -240,7 +251,7 @@ impl<C: CheckedClosure> Registry<C> {
             entry,
             limits,
             environment,
-            account,
+            cursor,
         )
     }
 
@@ -255,4 +266,13 @@ impl<C: CheckedClosure> Registry<C> {
             }
         }
     }
+}
+
+/// Compare a declared interpreted task's inline metadata to its actual layout.
+pub(crate) fn preflight_task<C: CheckedClosure>(
+    footprint: Option<ContinuationFootprint>,
+) -> Option<ContinuationFootprint> {
+    footprint.filter(|footprint| {
+        footprint.is_valid() && footprint.continuation_bytes == mem::size_of::<C::Task>()
+    })
 }

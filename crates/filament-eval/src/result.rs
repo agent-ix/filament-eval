@@ -182,6 +182,9 @@ pub enum CallFailure {
         /// Callable whose task or host body lacks a valid declaration.
         callable: NodeKey,
     },
+    /// An expression-root task has no valid saved-continuation declaration.
+    #[error("continuation footprint is missing or invalid for expression root")]
+    ExpressionContinuationFootprint,
     /// An S6a invariant broke (ADR-013 T-4): never a caller-input refusal,
     /// and never surfaced as a [`FamilyResult`] or as an `Evaluation` whose
     /// outcome is `Outcome::Refused`.
@@ -239,6 +242,12 @@ impl From<InternalFault> for CallFailure {
     }
 }
 
+impl From<AccountingStop> for CallFailure {
+    fn from(stop: AccountingStop) -> Self {
+        Self::Accounting(Box::new(stop))
+    }
+}
+
 impl From<BodyFailure> for CallFailure {
     fn from(failure: BodyFailure) -> Self {
         Self::Body(Box::new(failure))
@@ -269,7 +278,9 @@ impl CallFailure {
     pub fn category(&self) -> Category {
         match self {
             Self::Input(_) => Category::Refusal,
-            Self::ContinuationFootprint { .. } => Category::Refusal,
+            Self::ContinuationFootprint { .. } | Self::ExpressionContinuationFootprint => {
+                Category::Refusal
+            }
             Self::Admission(failure) => match failure.as_ref() {
                 CallAdmissionFailure::Refused(_) => Category::Refusal,
                 CallAdmissionFailure::Incomplete(_) => Category::Incomplete,

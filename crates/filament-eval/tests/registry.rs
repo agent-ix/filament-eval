@@ -4,10 +4,10 @@
 mod support;
 
 use filament_eval::{
-    accounting_v2::route_event, Admission, CallFailure, FamilyOutcome, Progress, Registry,
-    SessionLimits, Signature,
+    accounting::{route_event, Account},
+    Admission, CallFailure, FamilyOutcome, Progress, Registry, SessionLimits, Signature,
 };
-use filament_exact::accounting_v2::{EventKind, PolicySelection, SelectedAccount};
+use filament_exact::accounting_v2::EventKind;
 use filament_exact::{
     Cancel, CancelCause, ChargePoint, LimitKind, Outcome, ScalarLimits, ValueType,
 };
@@ -28,7 +28,7 @@ fn relay(counts: &Counts) -> Relay {
 
 #[trace("FR-016-AC-8")]
 #[test]
-fn v2_preflight_refuses_a_host_factory_without_a_continuation_bound() {
+fn preflight_refuses_a_host_factory_without_a_continuation_bound() {
     let counts = Counts::default();
     let mut registry = Registry::new(Toy::default());
     assert_eq!(
@@ -37,8 +37,7 @@ fn v2_preflight_refuses_a_host_factory_without_a_continuation_bound() {
     );
     let first = route_event(EventKind::Span, 1, 0);
     let limit = u64::from(u32::MAX);
-    let mut account = SelectedAccount::select(
-        PolicySelection::V2,
+    let mut account = Account::new(
         ScalarLimits {
             integer_bits: limit,
             decimal_digits: limit,
@@ -53,16 +52,15 @@ fn v2_preflight_refuses_a_host_factory_without_a_continuation_bound() {
             projection_bytes: 0,
         },
         first,
-    );
-    let mut m = meter(1_000);
-    let result = registry.begin_call_v2(
-        PolicySelection::V2,
-        &mut account,
+    )
+    .unwrap();
+    let mut cursor = account.cursor();
+    let result = registry.begin_call(
         host_a(),
         vec![int(1)],
         SessionLimits::default(),
         &(),
-        &mut m,
+        &mut cursor,
     );
 
     assert!(matches!(

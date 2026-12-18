@@ -1,48 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The evaluator's ordered logical accounting boundary.
 
-use alloc::vec::Vec;
 use filament_exact::accounting_v2::{
     AdmissionResult, CancellationRecord, Cursor, DenialRecord, EventDescriptor, EventKind,
-    EventLocus, GrantRequest, InvalidRequest, PaidSnapshot, PolicySelection, PreflightOutcome,
-    PreflightStop, PreflightToken, SelectedAccount,
+    EventLocus, GrantRequest, InvalidRequest, PaidSnapshot, PreflightOutcome, PreflightStop,
+    PreflightToken,
 };
-use filament_exact::{Cancel, CancelCause, ScalarLimits};
+use filament_exact::{CancelCause, Integer, Location};
 
-/// The one evaluator accounting account, configured for the v2 schedule.
-pub struct Account {
-    selected: SelectedAccount,
-}
-
-impl Account {
-    /// Create the evaluator's one accounting stream with its first pending
-    /// descriptor and limits.
-    pub fn new(
-        limits: ScalarLimits,
-        first_pending: EventDescriptor,
-    ) -> Result<Self, InvalidRequest> {
-        Ok(Self {
-            selected: SelectedAccount::select(PolicySelection::V2, limits, first_pending)?,
-        })
-    }
-
-    /// Attach the caller's cancellation handle before a session begins.
-    pub fn with_cancel(mut self, cancel: Cancel) -> Self {
-        self.selected = self.selected.with_cancel(cancel);
-        self
-    }
-
-    /// The accounting identity carried by this account.
-    #[must_use]
-    pub fn identity(&self) -> &'static str {
-        self.selected.policy_identity()
-    }
-
-    /// Borrow the exclusive cursor shared by the session and its bodies.
-    pub fn cursor(&mut self) -> Cursor<'_> {
-        self.selected.cursor()
-    }
-}
+/// The Exact account that owns the evaluator's one accounting stream.
+pub use filament_exact::accounting_v2::SelectedAccount as Account;
 
 /// A typed stop from the single logical accounting stream.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -62,21 +29,21 @@ pub enum AccountingStop {
     },
     /// A malformed request or stale preflight token.
     Invalid(InvalidRequest),
-    /// The evaluator's live-occurrence gate denied the pending call.
+    /// The evaluator's live-occurrence gate denied a frame after its call grant.
     LiveOccurrences {
         /// The one accounting identity.
         policy: &'static str,
         /// The call event reached by the scheduler.
         event: EventDescriptor,
-        /// The fixed pending descriptor; the attempted event was not paid.
+        /// The fixed next pending descriptor after the paid call event.
         pending: EventDescriptor,
         /// The session's live-occurrence limit.
         limit: u64,
         /// The current live-occurrence count.
         consumed: u64,
         /// The exact new frame charge requested.
-        next: u64,
-        /// The unchanged paid prefix.
+        next: Integer,
+        /// The paid prefix including the call grant.
         paid: PaidSnapshot,
     },
 }
@@ -142,6 +109,34 @@ pub fn grant(cursor: &mut Cursor<'_>, request: GrantRequest) -> Result<(), Accou
     commit(cursor, token)
 }
 
+/// Observe cancellation at the fixed pending descriptor before another gate.
+pub fn check_cancellation(cursor: &mut Cursor<'_>) -> Result<(), AccountingStop> {
+    match cursor.observe_cancellation() {
+        Some(record) => Err(AccountingStop::cancelled(record)),
+        None => Ok(()),
+    }
+}
+
+/// Build a checked occurrence descriptor for a resolved or pending event.
+pub fn checked_event(kind: EventKind, site: Location, ordinal: u64) -> EventDescriptor {
+    EventDescriptor {
+        kind,
+        stream_ordinal: ordinal,
+        phase_block: None,
+        locus: EventLocus::Checked(site),
+    }
+}
+
+/// Build the fixed pending descriptor for a checked return boundary.
+pub fn settlement_event(site: Location, ordinal: u64) -> EventDescriptor {
+    EventDescriptor {
+        kind: EventKind::Span,
+        stream_ordinal: ordinal,
+        phase_block: None,
+        locus: EventLocus::Settlement(site),
+    }
+}
+
 /// Build an event at an evaluator-owned route position.
 pub fn route_event(kind: EventKind, route: u32, ordinal: u64) -> EventDescriptor {
     EventDescriptor {
@@ -149,27 +144,5 @@ pub fn route_event(kind: EventKind, route: u32, ordinal: u64) -> EventDescriptor
         stream_ordinal: ordinal,
         phase_block: None,
         locus: EventLocus::RoutePosition { route, ordinal },
-    }
-}
-
-/// Form a grant with the supplied cumulative deltas and next pending slot.
-pub fn request(
-    cursor: &Cursor<'_>,
-    kind: EventKind,
-    next_kind: EventKind,
-    route: u32,
-    work: u64,
-    results: u64,
-    projection: u64,
-    sizes: Vec<filament_exact::accounting_v2::SizeIncrement>,
-) -> GrantRequest {
-    let ordinal = cursor.pending().stream_ordinal;
-    GrantRequest {
-        event: route_event(kind, route, ordinal),
-        next_pending: route_event(next_kind, route, ordinal.saturating_add(1)),
-        work,
-        results,
-        projection,
-        sizes,
     }
 }

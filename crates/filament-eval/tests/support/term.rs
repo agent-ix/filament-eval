@@ -51,6 +51,16 @@ pub fn bounds() -> Bounds {
     Bounds::new(limits(), Cancel::new())
 }
 
+/// Generous bounds that observe `cancel`.
+pub fn bounds_with(cancel: Cancel) -> Bounds {
+    Bounds::new(limits(), cancel)
+}
+
+/// A fresh execution over `bounds` with no origins and default storage.
+pub fn exec(bounds: &Bounds) -> Exec<'_> {
+    Exec::new(bounds, &NO_ORIGINS, StorageLimits::default())
+}
+
 /// A generous workspace owner for fixture construction.
 pub fn storage() -> StorageBudget {
     StorageBudget::new(StorageClass::Workspace, u64::MAX / 2)
@@ -74,6 +84,20 @@ pub fn int(n: i64) -> Value {
 pub fn interval(low: i64, high: i64) -> IntegerInterval {
     IntegerInterval::construct(Integer::from(low), Integer::from(high), &bounds(), &storage())
         .expect("a non-empty interval")
+}
+
+/// An owned copy of `interval`.
+pub fn copy_interval(interval: &IntegerInterval) -> IntegerInterval {
+    interval
+        .checked_copy(&bounds(), &storage())
+        .expect("an interval copies")
+}
+
+/// An owned copy of `value_type`.
+pub fn copy_type(value_type: &ValueType) -> ValueType {
+    value_type
+        .checked_copy(&bounds(), &storage())
+        .expect("a type copies")
 }
 
 pub fn int_type(low: i64, high: i64) -> ValueType {
@@ -360,14 +384,14 @@ pub fn count_function(identity: NodeKey, limit: i64) -> CheckedFunction {
 pub fn count_function_at(identity: NodeKey, limit: i64, index: usize) -> CheckedFunction {
     let domain = interval(0, limit);
     let mut body = Body::new();
-    let n = body.local(0, ValueType::Int(domain.clone()));
+    let n = body.local(0, ValueType::Int(copy_interval(&domain)));
     let zero = body.int(0);
     let is_zero = body.equal(n, zero);
     let then = body.int(0);
-    let n_again = body.local(0, ValueType::Int(domain.clone()));
+    let n_again = body.local(0, ValueType::Int(copy_interval(&domain)));
     let one = body.int(1);
     let predecessor = body.arithmetic(Arithmetic::Subtract, n_again, one);
-    let narrowed = body.coerce(predecessor, domain.clone());
+    let narrowed = body.coerce(predecessor, copy_interval(&domain));
     let recursive = body.call(index, vec![narrowed]);
     let plus_one = body.int(1);
     let sum = body.arithmetic(Arithmetic::Add, recursive, plus_one);

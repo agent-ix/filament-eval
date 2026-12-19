@@ -194,7 +194,17 @@ impl<'e> Exec<'e> {
     /// Begin the next dispatch and return its number: take it, stop at it when
     /// a [`StopAtStep`] names it, then poll cancellation. Either stop is
     /// reported before any effect of the dispatch.
-    pub(crate) fn begin_dispatch(&mut self) -> Result<u64, Stop> {
+    ///
+    /// Numbers start at 1 and advance by one per call, including a call that
+    /// stops. The count is diagnostic only (it is read to replay one recorded
+    /// stop on the same build and for nothing else) and no decision of an
+    /// evaluation depends on its value.
+    ///
+    /// # Errors
+    ///
+    /// [`Stop::Cancelled`] with the [`StopAtStep`] cause when it names this
+    /// dispatch, else the stop the cancellation poll observes.
+    pub fn begin_dispatch(&mut self) -> Result<u64, Stop> {
         let step = self.steps.next;
         self.steps.next = step.saturating_add(1);
         self.steps.current = step;
@@ -207,11 +217,15 @@ impl<'e> Exec<'e> {
         Ok(step)
     }
 
-    pub(crate) fn push_frame(&mut self, record: FrameRecord) {
+    /// Push the frame of a call a host evaluator loop enters. Every push is
+    /// matched by one [`Self::pop_frame`] when the call returns, so
+    /// [`Self::stop_record`] lists the host's frames with the machine's.
+    pub fn push_frame(&mut self, record: FrameRecord) {
         self.frames.push(FrameEntry { record, carried: 0 });
     }
 
-    pub(crate) fn pop_frame(&mut self) {
+    /// Pop the innermost frame, the counterpart of [`Self::push_frame`].
+    pub fn pop_frame(&mut self) {
         self.frames.pop();
     }
 
@@ -220,7 +234,10 @@ impl<'e> Exec<'e> {
         self.steps.current = step;
     }
 
-    pub(crate) fn frame_height(&self) -> usize {
+    /// The number of frames on the stack; a host loop reads it to check that
+    /// its pushes and pops balance.
+    #[must_use]
+    pub fn frame_height(&self) -> usize {
         self.frames.len()
     }
 
@@ -263,8 +280,10 @@ impl<'e> Exec<'e> {
     }
 
     /// The record of a stop arising now in the innermost frame, located at
-    /// `location`.
-    pub(crate) fn stop_record(&self, location: Option<Location>) -> StopRecord {
+    /// `location`: the frames pushed so far, innermost first, and the number
+    /// of the dispatch in progress or last taken (0 before any).
+    #[must_use]
+    pub fn stop_record(&self, location: Option<Location>) -> StopRecord {
         let open = self
             .frames
             .iter()

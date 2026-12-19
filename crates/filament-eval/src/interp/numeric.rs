@@ -16,16 +16,16 @@ use filament_checked::node::CheckedNode;
 use filament_checked::NodeKind;
 use filament_exact::accounting_v2::EventDescriptor;
 use filament_exact::{
-    compare_ieee_v2, decimal_to_rational_v2_with_funding, evaluate_decimal_v2,
-    evaluate_ieee_v2, evaluate_rational_arithmetic_v2,
+    compare_ieee_v2, decimal_to_rational_v2_with_funding, decimal_type_contains_v2_with_funding,
+    evaluate_decimal_v2, evaluate_ieee_v2, evaluate_rational_arithmetic_v2,
     ieee_to_rational_unretained_v2_grants, ieee_to_rational_unretained_v2_with_funding,
-    integer_to_decimal_unretained_v2_with_funding,
-    rational_to_decimal_unretained_v2_with_funding, round_decimal_unretained_v2_with_funding,
-    ArithmeticOperator, Decimal, DecimalOperation, DecimalResult, DecimalType, DecimalV2Error,
-    IeeeComparison, IeeeOperation, IeeeRationalV2Error, IeeeResult, IeeeV2Error, IeeeValue,
-    Integer, IntegerReserveError, Outcome, Rational, RationalArithmetic,
-    RationalArithmeticV2Error, RationalDomain, RationalReserveError, RationalV2Error,
-    Reservation, ReservationDenied, RoundingMode, Value, ValueFundingRequest, ValueType, V2Funded,
+    integer_to_decimal_unretained_v2_with_funding, rational_to_decimal_unretained_v2_with_funding,
+    round_decimal_unretained_v2_with_funding, ArithmeticOperator, Decimal, DecimalOperation,
+    DecimalResult, DecimalType, DecimalV2Error, IeeeComparison, IeeeOperation, IeeeRationalV2Error,
+    IeeeResult, IeeeV2Error, IeeeValue, Integer, IntegerReserveError, Outcome, Rational,
+    RationalArithmetic, RationalArithmeticV2Error, RationalDomain, RationalReserveError,
+    RationalV2Error, Reservation, ReservationDenied, RoundingMode, V2Funded, Value,
+    ValueFundingRequest, ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::loss::{LocatedLoss, ValueLoss};
@@ -307,16 +307,19 @@ fn rational_pow_error(
         Pow::Preflight(stopped) => Ok(Flow::AccountingStop(Box::new(
             super::machine::stop_from_preflight(stopped, machine.cursor),
         ))),
-        Pow::Admission(stopped) => match super::machine::stop_from_admission(stopped, machine.cursor) {
-            Ok(()) => Err(fault("quantity-power-admission-unexpectedly-granted")),
-            Err(stopped) => Ok(Flow::AccountingStop(Box::new(stopped))),
-        },
-        Pow::CancellationObserved => cancellation_flow(
-            machine,
-            "quantity-power-cancellation-without-cursor-record",
-        ),
+        Pow::Admission(stopped) => {
+            match super::machine::stop_from_admission(stopped, machine.cursor) {
+                Ok(()) => Err(fault("quantity-power-admission-unexpectedly-granted")),
+                Err(stopped) => Ok(Flow::AccountingStop(Box::new(stopped))),
+            }
+        }
+        Pow::CancellationObserved => {
+            cancellation_flow(machine, "quantity-power-cancellation-without-cursor-record")
+        }
         Pow::Kernel(IntegerReserveError::Allocation { requested }) => {
-            Ok(Flow::Failed(crate::body::BodyFailure::Allocation { requested }))
+            Ok(Flow::Failed(crate::body::BodyFailure::Allocation {
+                requested,
+            }))
         }
         Pow::Kernel(IntegerReserveError::Denied) => Err(fault("quantity-power-permit-denied")),
         Pow::SizeOverflow => Ok(capacity_failure(usize::MAX)),
@@ -379,13 +382,14 @@ fn finish_decimal(
 ) -> Flow {
     let outcome = match outcome {
         Outcome::Completed(result) => {
-            if let Some(loss) = result.loss() {
+            let (value, loss) = result.into_parts();
+            if let Some(loss) = loss {
                 machine.state.losses.push(LocatedLoss {
                     location: node.location().clone(),
-                    loss: ValueLoss::Decimal(loss.clone()),
+                    loss: ValueLoss::Decimal(loss),
                 });
             }
-            Outcome::Completed(Value::Decimal(result.value().clone()))
+            Outcome::Completed(Value::Decimal(value))
         }
         Outcome::Undefined(reason) => Outcome::Undefined(reason),
         Outcome::Refused(reason) => Outcome::Refused(reason),
@@ -630,7 +634,37 @@ fn integer_to_decimal(
         pending_for,
         &mut before,
     );
-    decimal_funded(machine, node, result)
+    match result {
+        Ok(Outcome::Completed(result)) => {
+            let continuation = next_pending(machine)?;
+            let pending_for = |ordinal| EventDescriptor {
+                stream_ordinal: ordinal,
+                ..continuation.clone()
+            };
+            let mut before = no_value_funding;
+            match decimal_type_contains_v2_with_funding(
+                target,
+                result.value(),
+                machine.cursor,
+                pending_for,
+                &mut before,
+            ) {
+                Ok(true) => Ok(finish_decimal(machine, node, Outcome::Completed(result))),
+                Ok(false) => Ok(finish_decimal(
+                    machine,
+                    node,
+                    Outcome::Refused(filament_exact::Refusal::DecimalOutOfDomain {
+                        target: Box::new(target.clone()),
+                    }),
+                )),
+                Err(V2Funded::Accounting(error)) => decimal_v2_error(machine, error),
+                Err(V2Funded::Funding(never)) => match never {},
+            }
+        }
+        Ok(outcome) => Ok(finish_decimal(machine, node, outcome)),
+        Err(V2Funded::Accounting(error)) => decimal_v2_error(machine, error),
+        Err(V2Funded::Funding(never)) => match never {},
+    }
 }
 
 fn no_value_funding(_: ValueFundingRequest) -> Result<(), Infallible> {
@@ -843,7 +877,7 @@ where
                 rational_order_error(machine, error)
             }
             _ => Err(fault("quantity-operation-unexpected-exact-stop")),
-        }
+        },
     }
 }
 
@@ -872,12 +906,8 @@ fn decimal_to_rational(
         ..next.clone()
     };
     let mut before = no_value_funding;
-    let result = decimal_to_rational_v2_with_funding(
-        source,
-        machine.cursor,
-        pending_for,
-        &mut before,
-    );
+    let result =
+        decimal_to_rational_v2_with_funding(source, machine.cursor, pending_for, &mut before);
     rational_funded(machine, node, result)
 }
 
@@ -949,9 +979,11 @@ fn rational_domain_error(
         IeeeRationalV2Error::Preflight(stop) => Ok(Flow::AccountingStop(Box::new(
             super::machine::stop_from_preflight(stop, machine.cursor),
         ))),
-        IeeeRationalV2Error::Admission(result) => {
-            admission_flow(machine, result, "ieee-rational-admission-unexpectedly-granted")
-        }
+        IeeeRationalV2Error::Admission(result) => admission_flow(
+            machine,
+            result,
+            "ieee-rational-admission-unexpectedly-granted",
+        ),
         IeeeRationalV2Error::CancellationObserved => {
             cancellation_flow(machine, "ieee-rational-cancellation-without-cursor-record")
         }
@@ -1072,32 +1104,36 @@ fn convert_scalar(
                             filament_canonical::Limits::new(16_777_216),
                             &mut before,
                         ) {
-                            Ok(Ok((quantity, _identified_unit))) => {
-                                Value::Quantity(quantity)
-                            }
+                            Ok(Ok((quantity, _identified_unit))) => Value::Quantity(quantity),
                             Ok(Err(_)) => return Err(fault("quantity-conversion-handoff-refused")),
                             Err(error) => return value_funding_failure(error),
                         }
                     }
                     Ok(Ok(outcome)) => {
-                        return Ok(machine.finish(node, map_outcome(outcome, |_| {
-                            Value::Quantity(quantity.clone())
-                        })));
+                        return Ok(machine.finish(
+                            node,
+                            map_outcome(outcome, |_| Value::Quantity(quantity.clone())),
+                        ));
                     }
                     Ok(Err(_)) => return Err(fault("quantity-conversion-ill-typed")),
-                    Err(filament_semantic_value::declaration::CheckedValueError::Accounting(stop)) => {
+                    Err(filament_semantic_value::declaration::CheckedValueError::Accounting(
+                        stop,
+                    )) => {
                         return Ok(Flow::AccountingStop(Box::new(stop.into())));
                     }
                     Err(filament_semantic_value::declaration::CheckedValueError::Native(error)) => {
                         return value_funding_failure(error);
                     }
-                    Err(filament_semantic_value::declaration::CheckedValueError::Semantic(stop)) => {
+                    Err(filament_semantic_value::declaration::CheckedValueError::Semantic(
+                        stop,
+                    )) => {
                         let outcome = filament_semantic_value::stop::outcome_from_stop::<
                             filament_exact::Quantity,
                         >(Err(stop));
-                        return Ok(machine.finish(node, map_outcome(outcome, |_| {
-                            Value::Quantity(quantity.clone())
-                        })));
+                        return Ok(machine.finish(
+                            node,
+                            map_outcome(outcome, |_| Value::Quantity(quantity.clone())),
+                        ));
                     }
                     Err(filament_semantic_value::declaration::CheckedValueError::Exact {
                         error,
@@ -1229,9 +1265,7 @@ pub(crate) fn step(
         NodeKind::ConvertDecimal(operand, target) => {
             let operands = machine.pop_many(1)?;
             match &operands[0] {
-                Value::Decimal(source) => {
-                    round_decimal(machine, node, source, target)
-                }
+                Value::Decimal(source) => round_decimal(machine, node, source, target),
                 Value::Integer(n) => integer_to_decimal(machine, node, n, target),
                 Value::Rational(source) => {
                     // A `Rational[..; d, 1]` source is the integer it holds; any wider

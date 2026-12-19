@@ -5,7 +5,7 @@ use crate::node::{CheckedBody, CheckedNode};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
-use filament_exact::{NodeKey, ValueType};
+use filament_exact::{Bounds, NodeKey, Stop, StorageBudget, ValueType};
 use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug, With};
 use filament_semantic_value::quantity::IdentifiedUnit;
 use ix_trace_rs::implements;
@@ -18,6 +18,18 @@ impl FormedUnits {
     #[cfg(feature = "construct")]
     pub(crate) fn new(units: Vec<IdentifiedUnit>) -> Self {
         Self(units)
+    }
+
+    /// Copy these units under the caller's bounds and storage budget, every unit and the
+    /// vector held under one lease, so the live total is their sum.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of the caller's bounds or storage budget; no copied byte
+    /// stays reserved.
+    #[implements("FR-020-AC-8")]
+    pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        IdentifiedUnit::checked_copy_all(&self.0, bounds, storage).map(Self)
     }
 
     /// Units in checker-supplied order.

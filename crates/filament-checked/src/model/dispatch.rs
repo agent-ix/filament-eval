@@ -4,7 +4,10 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use filament_exact::{EffectiveId, ValueType};
+use filament_exact::{Bounds, EffectiveId, Stop, StorageBudget, ValueType};
+use ix_trace_rs::implements;
+
+use crate::held::Held;
 
 /// One source-free candidate selected by a checked dispatch table.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -104,4 +107,34 @@ pub struct DispatchOperation {
     pub selected_operation: String,
     /// The dispatch table this operation's call sites resolve to.
     pub table: usize,
+}
+
+impl DispatchOperation {
+    /// Copy this descriptor, its names and parameter types, under the
+    /// caller's bounds and storage budget, holding the copied bytes under one
+    /// lease.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of the caller's bounds or storage budget; no copied byte
+    /// stays reserved.
+    #[implements("FR-020-AC-8")]
+    pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        let mut held = Held::new(bounds, storage)?;
+        let mut parameters = held.vector(self.parameters.len())?;
+        for ty in &self.parameters {
+            let ty = held.value_type(ty)?;
+            parameters.push(ty);
+        }
+        Ok(Self {
+            receiver_type: self.receiver_type.clone(),
+            member: held.text(&self.member)?,
+            parameters,
+            required_arity: self.required_arity,
+            result: held.value_type(&self.result)?,
+            selected_operation_owner: self.selected_operation_owner.clone(),
+            selected_operation: held.text(&self.selected_operation)?,
+            table: self.table,
+        })
+    }
 }

@@ -80,6 +80,10 @@ the same stop may depend on its value.
    WorkspaceLimit { class: Pending, bound, requested })` with `requested` the
    logical live need, located at the dispatch.
 
+### Bounded checked copies
+
+9. A public `checked_copy` of a checked term (`OperationTable`, `DispatchOperation`, `FormedUnits`) SHALL take the caller's `&Bounds` and `&StorageBudget`, hold every byte it makes under one `StorageLease` reserved before each growth, so the live bytes are the sum of the parts, observe a cancelled handle as the stop with its cause, and leave no byte leased after a completed, denied or cancelled copy.
+
 ### Body failures
 
 8. `settle(stop)` SHALL be the only mapping from a kernel or environment stop
@@ -100,6 +104,7 @@ the same stop may depend on its value.
 | FR-020-AC-5 | The location of a stop at a failing nested node equals the checked `Location` of that node; frames are capped at 128 with `depth` above it; an unresolved origin gives `location: None`; a stop inside a nested session lists its outer frames and the total depth; after a terminal result and after a dropped session the frame stack has its starting height. | Test (TC-009) |
 | FR-020-AC-6 | `BodyFailure` matches exhaustively on `FsvEnvironment`, `Allocation`, `Capacity` and `Fault`; `settle` maps `Physical::Allocation` and `Capacity` to `Err` and leaves `WorkspaceLimit`, `Cancelled`, `ValueLimit` and `Semantic` located stops; a host body whose environment call observes a cancel yields a located `Stopped(Cancelled)`, not a `CallFailure`. | Test (TC-009) |
 | FR-020-AC-7 | `size_of::<Evaluation>()` is at most the bound the test states. | Test (TC-009) |
+| FR-020-AC-8 | For each of `OperationTable`, `DispatchOperation` and `FormedUnits`, `checked_copy` equals its source; every storage bound below the need is a `WorkspaceLimit` that leaves zero live bytes; the admitting bound of N parts is at least N times that of one part; a cancelled handle yields `Stopped(Cancelled)` with its cause. | Test (TC-009) |
 
 ## Dependencies
 

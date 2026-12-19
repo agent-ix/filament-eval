@@ -421,8 +421,17 @@ pub fn evaluate(
     expression: CheckedExpression,
     parameters: Vec<Value>,
 ) -> Result<Evaluation, CallFailure> {
-    let bounds = bounds();
-    let mut exec = Exec::new(&bounds, &NO_ORIGINS, StorageLimits::default());
+    evaluate_under(&bounds(), package, expression, parameters)
+}
+
+/// Evaluate `expression` under the given `bounds`.
+pub fn evaluate_under(
+    bounds: &Bounds,
+    package: &Package,
+    expression: CheckedExpression,
+    parameters: Vec<Value>,
+) -> Result<Evaluation, CallFailure> {
+    let mut exec = Exec::new(bounds, &NO_ORIGINS, StorageLimits::default());
     let mut registry = package.registry();
     let environment = environment();
     registry

@@ -22,8 +22,8 @@ use filament_checked::node::{CheckedNode, Visit};
 use filament_checked::NodeKind;
 use filament_exact::{
     compare_keys, form, form_grouped, member_equal, CollectionKind, CollectionType,
-    CollectionValue, Integer, IntegerInterval, Outcome, Refusal, SemanticStop, Stop as KernelStop,
-    Undefined, Value, ValueArc, ValueType,
+    CollectionValue, Integer, IntegerInterval, LimitKind, Needed, Outcome, Refusal, SemanticStop,
+    Stop as KernelStop, Undefined, Value, ValueArc, ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::incomplete::UnavailableObservation;
@@ -324,6 +324,16 @@ pub(crate) fn step(
             else {
                 return Err(fault("bytes-concat-operand-not-bytes"));
             };
+            let bound = machine.exec.bounds().limits().text_input_bytes;
+            let joined_length = left.len() as u128 + right.len() as u128;
+            if joined_length > u128::from(bound) {
+                let reason = KernelStop::ValueLimit {
+                    limit: LimitKind::TextInputBytes,
+                    bound,
+                    needed: Needed::from_size(joined_length),
+                };
+                return Ok(machine.finish(node, Outcome::Stopped(reason)));
+            }
             match crate::bytes::concat(&left, &right) {
                 Ok(bytes) => {
                     let joined = or_stop!(

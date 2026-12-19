@@ -384,6 +384,69 @@ fn an_operation_copy_holds_every_name_at_once() {
     );
 }
 
+const SITES: usize = 12;
+
+/// An operation whose twelve name sites are one byte each, except site
+/// `long`, which is `len` bytes: the operation name, a parameter name, a clock
+/// name, both parts of a key in each of the four effect key lists, and an
+/// argument name.
+fn operation_with_site(
+    long: usize,
+    len: usize,
+) -> filament_checked::model::operation::OperationDeclaration {
+    let name = |site: usize| "x".repeat(if site == long { len } else { 1 });
+    let key = |site: usize| DeclarationKey {
+        package: name(site),
+        node: name(site + 1),
+    };
+    let effect = OperationEffect {
+        modifies: vec![key(3)],
+        creates: vec![key(5)],
+        deletes: vec![key(7)],
+        receiver_modifies: vec![key(9)],
+        deletes_receiver: false,
+        deletes_arguments: vec![name(11)],
+    };
+    let declaration = construct::operation_declaration(
+        name(0),
+        vec![(name(1), ValueType::Boolean)],
+        None,
+        effect,
+    );
+    construct::operation_declaration_with_clocks(declaration, vec![(0, name(2))], false)
+}
+
+#[trace("FR-020-AC-10")]
+#[test]
+fn every_added_name_byte_raises_the_admitting_bound() {
+    const LEN: usize = 4000;
+    let bounds = common::bounds();
+    for site in 0..SITES {
+        let short = operation_with_site(site, 1);
+        let long = operation_with_site(site, LEN);
+        let at = |declaration: &filament_checked::model::operation::OperationDeclaration| {
+            admitting_bound(|s| declaration.checked_copy(&bounds, s))
+        };
+        let (one, many) = (at(&short), at(&long));
+        assert!(
+            many >= one + (LEN - 1) as u64,
+            "site {site}: a {LEN}-byte name raises the bound from {one} to {many} by less than its length"
+        );
+        let clause_one =
+            construct::clause_operation(effective("Order"), operation_with_site(site, 1));
+        let clause_many =
+            construct::clause_operation(effective("Order"), operation_with_site(site, LEN));
+        let (one, many) = (
+            admitting_bound(|s| clause_one.checked_copy(&bounds, s)),
+            admitting_bound(|s| clause_many.checked_copy(&bounds, s)),
+        );
+        assert!(
+            many >= one + (LEN - 1) as u64,
+            "clause site {site}: a {LEN}-byte name raises the bound from {one} to {many} by less than its length"
+        );
+    }
+}
+
 #[trace("FR-020-AC-10")]
 #[test]
 fn a_cancelled_operation_copy_is_the_observed_cause() {

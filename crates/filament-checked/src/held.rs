@@ -4,7 +4,9 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::mem::size_of;
-use filament_exact::{Bounds, Needed, PhysicalStop, Stop, StorageBudget, StorageLease, ValueType};
+use filament_exact::{
+    Bounds, Integer, Needed, PhysicalStop, Stop, StorageBudget, StorageLease, Value, ValueType,
+};
 use ix_trace_rs::implements;
 
 /// One lease that covers every byte a copy has made so far, so the live
@@ -81,5 +83,46 @@ impl<'a> Held<'a> {
 
     pub(crate) fn value_type(&self, ty: &ValueType) -> Result<ValueType, Stop> {
         ty.checked_copy(self.bounds, self.storage)
+    }
+
+    /// A copy of `values`, its room reserved first.
+    pub(crate) fn slice<T: Copy>(&mut self, values: &[T]) -> Result<Vec<T>, Stop> {
+        let mut copy = self.vector(values.len())?;
+        copy.extend_from_slice(values);
+        Ok(copy)
+    }
+
+    /// A copy of `ty` whose descriptor is reserved before it is made and then
+    /// held with the rest of the copy.
+    pub(crate) fn held_type(&mut self, ty: &ValueType) -> Result<ValueType, Stop> {
+        self.grow(size_of::<ValueType>())?;
+        self.value_type(ty)
+    }
+
+    /// Reserve the inline size of a descriptor and the bytes of the integers
+    /// it holds, before the descriptor is copied.
+    pub(crate) fn descriptor<T>(&mut self, integers: &[&Integer]) -> Result<(), Stop> {
+        let mut bytes = size_of::<T>();
+        for integer in integers {
+            let integer =
+                usize::try_from(integer.magnitude_bits().div_ceil(8)).unwrap_or(usize::MAX);
+            bytes = bytes.saturating_add(integer);
+        }
+        self.grow(bytes)
+    }
+
+    /// A copy of `value`, the bytes it retains reserved first.
+    pub(crate) fn value(&mut self, value: &Value) -> Result<Value, Stop> {
+        let retained = value.checked_retained_bytes(self.bounds, self.storage)?;
+        self.grow(retained)?;
+        value.checked_copy(self.bounds, self.storage)
+    }
+
+    pub(crate) fn bounds(&self) -> &'a Bounds {
+        self.bounds
+    }
+
+    pub(crate) fn storage(&self) -> &'a StorageBudget {
+        self.storage
     }
 }

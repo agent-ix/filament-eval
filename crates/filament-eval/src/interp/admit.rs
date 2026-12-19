@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Argument admission (FR-403, "Argument admission"): the pre-charge checks of
-//! the arguments of an application, and of the arguments a body requests.
+//! Argument admission (FR-403, "Argument admission"): the pre-dispatch checks
+//! of the arguments of an application, and of the arguments a body requests.
 //!
-//! `Begin` admits through a supplied-value run of its own at the default
-//! limits over a handle no caller holds, so a cancellation the meter's handle
-//! carries is observed at the meter's charges and never here (FR-262-AC-10).
-//! The run charges its own admission budget, never the meter.
+//! `Begin` admits through a supplied-value run at the default limits over the
+//! execution's bounds and builder budget, so a cancellation the caller's handle
+//! carries ends `Begin` with `CallFailure::Cancelled`.
 
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use filament_exact::{Cancel, ObjectReference, Value, ValueType};
+use filament_exact::{ObjectReference, Value, ValueType};
 use filament_semantic_value::call::InputRefusal;
-use filament_semantic_value::declaration::TypeEnvironment;
+use filament_semantic_value::declaration::{EnvironmentError, TypeEnvironment};
 use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedPhase, SuppliedRun};
 
 use crate::closure::RequestRefusal;
+use crate::exec::Exec;
 use crate::result::CallFailure;
 
 use super::env::ValueEnvironment;
@@ -29,12 +29,13 @@ pub(crate) type Parameters<'a> = &'a [(String, ValueType)];
 ///
 /// # Errors
 ///
-/// The pre-charge failure of the first argument that is not admitted.
+/// The pre-dispatch failure of the first argument that is not admitted.
 pub(crate) fn admit_arguments(
     types: &TypeEnvironment,
     parameters: Parameters<'_>,
     arguments: &[Value],
     environment: &dyn ValueEnvironment,
+    exec: &Exec<'_>,
 ) -> Result<(), CallFailure> {
     if parameters.len() != arguments.len() {
         return Err(InputRefusal::Arity {
@@ -43,8 +44,12 @@ pub(crate) fn admit_arguments(
         }
         .into());
     }
-    let mut run = SuppliedRun::new(SuppliedLimits::default(), Cancel::new())
-        .map_err(CallFailure::Supplied)?;
+    let mut run = SuppliedRun::new(
+        SuppliedLimits::default(),
+        exec.bounds().clone(),
+        exec.builder().clone(),
+    )
+    .map_err(CallFailure::Supplied)?;
     for (parameter, ((_, declared), argument)) in parameters.iter().zip(arguments).enumerate() {
         if let ValueType::Population(maximum) = declared {
             if !population_admitted(*maximum, argument, environment) {
@@ -81,6 +86,7 @@ pub(crate) fn admit_request(
     parameters: Parameters<'_>,
     arguments: &[Value],
     environment: &dyn ValueEnvironment,
+    exec: &Exec<'_>,
 ) -> Result<(), RequestRefusal> {
     if parameters.len() != arguments.len() {
         return Err(RequestRefusal::NotAdmitted);
@@ -90,14 +96,22 @@ pub(crate) fn admit_request(
             population_admitted(*maximum, argument, environment)
         } else {
             types
-                .admits(declared, argument)
-                .map_err(|failure| RequestRefusal::Storage { parameter, failure })?
+                .admits(declared, argument, exec.bounds(), exec.builder())
+                .map_err(|error| stopped(parameter, error))?
         };
         if !admitted {
             return Err(RequestRefusal::NotAdmitted);
         }
     }
     Ok(())
+}
+
+/// The refusal of a membership check that did not decide.
+fn stopped(parameter: usize, error: EnvironmentError) -> RequestRefusal {
+    match error {
+        EnvironmentError::Stopped(stop) => RequestRefusal::Stopped { parameter, stop },
+        EnvironmentError::Failure(failure) => RequestRefusal::Environment(failure),
+    }
 }
 
 /// Whether `argument` is a `Population` value the environment resolves to a

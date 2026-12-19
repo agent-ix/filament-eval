@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Beginning a clause entry: admission before any charge, binding the first
+//! Beginning a clause entry: admission before any dispatch, binding the first
 //! frame, and `Registry::begin_clause`.
 
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -8,10 +8,11 @@ use alloc::vec::Vec;
 
 use filament_checked::node::CheckedNode;
 use filament_checked::NodeKind;
-use filament_exact::{Meter, NodeKey, Value};
+use filament_exact::{NodeKey, Value};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
 
+use crate::exec::Exec;
 use crate::registry::Registry;
 use crate::result::CallFailure;
 use crate::session::{Session, SessionLimits};
@@ -28,18 +29,18 @@ use crate::interp::view::UnitView;
 use super::request::{ClauseBody, ClauseForm, ClauseRequest};
 use super::state::ClauseTask;
 
-/// Admit a clause entry before any charge: the form's root, the coverage of
+/// Admit a clause entry before any dispatch: the form's root, the coverage of
 /// every node it reaches, and for an expression its arguments.
 ///
 /// # Errors
 ///
-/// The pre-charge failure of the request.
+/// The pre-dispatch failure of the request.
 pub(crate) fn admit(
     units: &[UnitView<'_>],
     request: &ClauseRequest,
     parameters: &[Value],
     environment: &dyn ValueEnvironment,
-    _meter: &Meter,
+    exec: &Exec<'_>,
 ) -> Result<(), CallFailure> {
     let unit = units
         .first()
@@ -71,6 +72,7 @@ pub(crate) fn admit(
                 expression.parameters(),
                 parameters,
                 environment,
+                exec,
             )
         }
     }
@@ -85,7 +87,7 @@ fn root_in_closure(units: &[UnitView<'_>], form: &ClauseBody) -> bool {
 /// the evaluator does not handle: pre-order, the operands of a call before its
 /// callee's body, each callee once. A `Call` enters a function of its own
 /// package, an `ImportedCall` the first function of the closure with its
-/// identity, so an imported callee is scanned before any charge.
+/// identity, so an imported callee is scanned before any dispatch.
 fn first_unhandled_from<'a>(
     units: &[UnitView<'a>],
     root: CheckedNode<'a>,
@@ -180,26 +182,26 @@ impl<'g, E: ValueEnvironment + 'static> Registry<FunctionClosure<'g, E>> {
     /// takes none, since its frame values come from admitted observations or
     /// an earlier session's result. Otherwise as `begin_expression`: the
     /// registry is sealed on success, and the clause entry shares the value
-    /// entry's scheduler, meter and charge points.
+    /// entry's scheduler and dispatch.
     ///
     /// # Errors
     ///
-    /// The failure of admission, before any charge. A body-form request rooted
+    /// The failure of admission, before any dispatch. A body-form request rooted
     /// outside the closure's own package faults `clause-root-outside-closure`.
-    pub fn begin_clause<'a>(
+    pub fn begin_clause<'a, 'e>(
         &mut self,
         request: ClauseRequest,
         parameters: Vec<Value>,
         limits: SessionLimits,
         environment: &'a E,
-        meter: &'a mut Meter,
-    ) -> Result<Session<'a, FunctionClosure<'g, E>>, CallFailure> {
+        exec: &'a mut Exec<'e>,
+    ) -> Result<Session<'a, 'e, FunctionClosure<'g, E>>, CallFailure> {
         self.begin_expression(
             InterpInput::Clause(Arc::new(request)),
             parameters,
             limits,
             environment,
-            meter,
+            exec,
         )
     }
 }

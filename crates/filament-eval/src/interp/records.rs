@@ -2,16 +2,15 @@
 //! Record nodes (S2a): `Record` and `OptionSome`.
 //!
 //! A record evaluates its present fields in declaration order, builds the
-//! record under the scope view's type environment, and charges
-//! `composite.result-retain` for it. `OptionSome` wraps its operand in a
-//! present option of the node's declared payload type and charges nothing.
+//! record under the scope view's type environment. `OptionSome` wraps its operand
+//! in a present option of the node's declared payload type.
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use filament_checked::node::{CheckedNode, RecordSlot};
 use filament_checked::NodeKind;
-use filament_exact::{Meter, OptionValue, Outcome, ValueType};
+use filament_exact::{Bounds, OptionValue, Outcome, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{CompositeShape, FieldExpression};
 
@@ -43,7 +42,7 @@ pub(crate) fn form_name(kind: &NodeKind) -> &'static str {
 ///
 /// A broken invariant.
 pub(crate) fn step(
-    machine: &mut Machine<'_>,
+    machine: &mut Machine<'_, '_>,
     node: CheckedNode<'_>,
     phase: u32,
 ) -> Result<Flow, InternalFault> {
@@ -81,14 +80,14 @@ pub(crate) fn step(
                         let value = values.next().ok_or_else(|| fault("value-stack-empty"))?;
                         fields.push((
                             field.name(),
-                            FieldExpression::Evaluate(Box::new(move |_: &mut Meter| {
+                            FieldExpression::Evaluate(Box::new(move |_: &Bounds| {
                                 Outcome::Completed(value)
                             })),
                         ));
                     }
                 }
             }
-            match types.evaluate_record(declaration.clone(), fields, machine.meter) {
+            match types.evaluate_record(declaration.clone(), fields, machine.exec.bounds(), machine.exec.builder()) {
                 Ok(outcome) => Ok(machine.finish(node, outcome)),
                 Err(_) => Err(fault("record-construction-refused")),
             }

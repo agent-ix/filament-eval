@@ -6,20 +6,25 @@
 //! holds the checked expression it owns) and stores node ids, so it is `Send`
 //! and survives the scheduler's suspension. A transition runs to the next
 //! source application or to the end of the body; every step consumes one
-//! checked node or one metered charge, so no yield bound is needed.
+//! checked node, so no yield bound is needed.
 
 use alloc::sync::Arc;
+use core::mem;
 use alloc::vec::Vec;
 
 use filament_checked::model::expression::CheckedExpression;
 use filament_checked::node::{CheckedNode, NodeId};
 use filament_checked::CheckedBody;
-use filament_exact::{Meter, Outcome, Value};
+use filament_exact::{
+    Outcome, SemanticStop, Stop as KernelStop, StorageLease, Undefined, Value,
+};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::loss::LocatedLoss;
 
-use crate::body::{ChildRequest, Transition};
+use crate::body::{settle, BodyFailure, ChildRequest, Transition};
+use crate::exec::Exec;
+use crate::origins::{checked_location, OriginScope};
 use crate::result::{Evaluation, FamilyOutcome};
 
 use super::clause::{ClauseState, ClauseTask};
@@ -53,6 +58,29 @@ pub(crate) struct State {
     pub(crate) values: Vec<Value>,
     pub(crate) slots: Vec<Option<Value>>,
     pub(crate) losses: Vec<LocatedLoss>,
+    /// The frame's storage on the pending budget: the high-water of its
+    /// logical bytes, released with the frame.
+    pub(crate) lease: Option<StorageLease>,
+}
+
+impl State {
+    /// The logical bytes of the work, value, slot and loss stacks.
+    fn logical_bytes(&self) -> usize {
+        self.work
+            .len()
+            .saturating_mul(mem::size_of::<Work>())
+            .saturating_add(self.values.len().saturating_mul(mem::size_of::<Value>()))
+            .saturating_add(
+                self.slots
+                    .len()
+                    .saturating_mul(mem::size_of::<Option<Value>>()),
+            )
+            .saturating_add(
+                self.losses
+                    .len()
+                    .saturating_mul(mem::size_of::<LocatedLoss>()),
+            )
+    }
 }
 
 /// The saved frame of one interpreted application, between transitions.
@@ -81,21 +109,27 @@ pub(crate) enum Flow {
 }
 
 /// The borrowed view of one frame that a node step reads and writes.
-pub(crate) struct Machine<'m> {
+pub(crate) struct Machine<'m, 'e> {
     /// The body the frame's node ids index.
     pub(crate) body: &'m CheckedBody,
     /// The checked views of the package that declares this body.
     pub(crate) unit: UnitView<'m>,
     pub(crate) state: &'m mut State,
-    pub(crate) meter: &'m mut Meter,
+    pub(crate) exec: &'m mut Exec<'e>,
+    /// The origin scope the body's nodes are located in.
+    pub(crate) scope: OriginScope,
+    /// The first pending-storage denial of the dispatch in progress.
+    pub(crate) denied: Option<KernelStop>,
     /// The clause context, present only in a clause entry.
     pub(crate) clause: Option<&'m mut ClauseState>,
 }
 
-impl<'m> Machine<'m> {
+impl Machine<'_, '_> {
     /// Schedule `node` at `phase`, to run after everything scheduled later.
     pub(crate) fn schedule(&mut self, node: NodeId, phase: u32) {
-        self.state.work.push(Work { node, phase });
+        if self.reserve(mem::size_of::<Work>()) {
+            self.state.work.push(Work { node, phase });
+        }
     }
 
     /// Schedule `node`'s own `phase`, then each operand in `operands` entered
@@ -115,7 +149,41 @@ impl<'m> Machine<'m> {
 
     /// Push a completed value.
     pub(crate) fn push(&mut self, value: Value) {
-        self.state.values.push(value);
+        if self.reserve(mem::size_of::<Value>()) {
+            self.state.values.push(value);
+        }
+    }
+
+    /// Record the loss of the operation at the current node.
+    pub(crate) fn push_loss(&mut self, loss: LocatedLoss) {
+        if self.reserve(mem::size_of::<LocatedLoss>()) {
+            self.state.losses.push(loss);
+        }
+    }
+
+    /// Make the frame's pending-storage lease cover its logical bytes and
+    /// `extra` more, before the stacks grow. A denial is kept as this
+    /// dispatch's stop and the growth does not happen.
+    pub(crate) fn reserve(&mut self, extra: usize) -> bool {
+        if self.denied.is_some() {
+            return false;
+        }
+        let need = u64::try_from(self.state.logical_bytes().saturating_add(extra))
+            .unwrap_or(u64::MAX);
+        let granted = match &mut self.state.lease {
+            Some(lease) if lease.bytes() >= need => return true,
+            Some(lease) => lease.resize(need),
+            None => self.exec.pending().reserve(need).map(|lease| {
+                self.state.lease = Some(lease);
+            }),
+        };
+        match granted {
+            Ok(()) => true,
+            Err(stop) => {
+                self.denied = Some(stop);
+                false
+            }
+        }
     }
 
     /// Pop the most recent value.
@@ -198,13 +266,16 @@ pub(crate) fn stop(node: CheckedNode<'_>, outcome: Outcome<Value>) -> Flow {
     })
 }
 
+/// The kernel outcome of an operation that has no value: `reason` is undefined.
+pub(crate) fn undefined(reason: Undefined) -> Outcome<Value> {
+    Outcome::Stopped(KernelStop::Semantic(SemanticStop::Undefined(reason)))
+}
+
 /// The kernel outcome with its completed value mapped, every other arm kept.
 pub(crate) fn map_outcome<T>(outcome: Outcome<T>, map: impl FnOnce(T) -> Value) -> Outcome<Value> {
     match outcome {
         Outcome::Completed(value) => Outcome::Completed(map(value)),
-        Outcome::Undefined(reason) => Outcome::Undefined(reason),
-        Outcome::Refused(reason) => Outcome::Refused(reason),
-        Outcome::Incomplete(record) => Outcome::Incomplete(record),
+        Outcome::Stopped(stop) => Outcome::Stopped(stop),
     }
 }
 
@@ -219,9 +290,9 @@ pub(crate) fn fault(invariant: &'static str) -> InternalFault {
 ///
 /// A broken invariant.
 pub(crate) fn run(
-    machine: &mut Machine<'_>,
+    machine: &mut Machine<'_, '_>,
     delivered: Option<Evaluation>,
-) -> Result<Transition, InternalFault> {
+) -> Result<Transition, BodyFailure> {
     if let Some(evaluation) = delivered {
         let completed = matches!(
             &evaluation.outcome,
@@ -236,7 +307,9 @@ pub(crate) fn run(
         } = evaluation;
         if let FamilyOutcome::Evaluated(Outcome::Completed(value)) = outcome {
             machine.push(value);
-            machine.state.losses.extend(losses);
+            if machine.reserve(losses.len().saturating_mul(mem::size_of::<LocatedLoss>())) {
+                machine.state.losses.extend(losses);
+            }
         }
     }
     let body = machine.body;
@@ -248,23 +321,70 @@ pub(crate) fn run(
                 outcome: FamilyOutcome::Evaluated(Outcome::Completed(value)),
                 location: None,
                 losses,
-                frame_depth: 0,
+                stop: None,
                 peak_live_occurrences: 0,
             }));
         };
         let node = body.node(work.node);
-        match dispatch::step(machine, node, work.phase)? {
+        let flow = match dispatch_at(machine, node, work.phase) {
+            Ok(flow) => flow,
+            Err(failure) => match machine.denied.take() {
+                Some(stop) => stopped(node, stop),
+                None => return Err(failure),
+            },
+        };
+        match flow {
             Flow::Continue => {}
-            Flow::Call(request) => return Ok(Transition::Call(request)),
+            Flow::Call(request) => {
+                let site = checked_location(machine.exec.origins(), machine.scope, node);
+                machine.exec.set_call_site(site);
+                return Ok(Transition::Call(request));
+            }
             Flow::Stop(Stop { outcome, location }) => {
+                let outcome = match outcome {
+                    FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => {
+                        FamilyOutcome::Evaluated(Outcome::Stopped(settle(stop)?))
+                    }
+                    other => other,
+                };
+                let at = checked_location(machine.exec.origins(), machine.scope, node);
                 return Ok(Transition::Done(Evaluation {
                     outcome,
                     location: Some(location),
                     losses: Vec::new(),
-                    frame_depth: 0,
+                    stop: Some(Box::new(machine.exec.stop_record(at))),
                     peak_live_occurrences: 0,
                 }));
             }
         }
     }
+}
+
+/// One dispatch of `node`: take its number, stop at it when a replay asks to,
+/// poll cancellation, admit the storage the stacks need, then run the step.
+/// A stop raised by any of these, or by the step's own growth, ends the frame
+/// at `node`.
+fn dispatch_at(
+    machine: &mut Machine<'_, '_>,
+    node: CheckedNode<'_>,
+    phase: u32,
+) -> Result<Flow, BodyFailure> {
+    if let Err(stop) = machine.exec.begin_dispatch() {
+        return Ok(stopped(node, stop));
+    }
+    if !machine.reserve(0) {
+        if let Some(stop) = machine.denied.take() {
+            return Ok(stopped(node, stop));
+        }
+    }
+    let flow = dispatch::step(machine, node, phase)?;
+    match machine.denied.take() {
+        Some(stop) => Ok(stopped(node, stop)),
+        None => Ok(flow),
+    }
+}
+
+/// End the frame at `node` with the kernel stop `stop`.
+fn stopped(node: CheckedNode<'_>, reason: KernelStop) -> Flow {
+    stop(node, Outcome::Stopped(reason))
 }

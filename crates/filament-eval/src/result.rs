@@ -21,6 +21,7 @@ use filament_semantic_value::supplied_stop::{
 use ix_trace_rs::implements;
 
 use crate::body::BodyFailure;
+use crate::exec::StopRecord;
 use crate::prepare_limit::PrepareLimitReached;
 use crate::unsupported::UnsupportedEntry;
 
@@ -99,9 +100,11 @@ pub struct Evaluation {
     /// The loss records of the operations a completed evaluation performed,
     /// in evaluation order; empty unless completed.
     pub losses: Vec<LocatedLoss>,
-    /// The number of caller frames above the call where a non-completed
-    /// outcome originated. Completed outcomes always have depth zero.
-    pub frame_depth: u32,
+    /// Where and when a non-completed outcome stopped: the checked location,
+    /// the frame stack and the dispatch (FR-020). The session attaches it to an
+    /// evaluation a body originates and leaves one it was delivered
+    /// unchanged. Boxed so an evaluation stays small; `None` when completed.
+    pub stop: Option<Box<StopRecord>>,
     /// The largest live-occurrence count the session reached (FR-011): the
     /// sum, over its frames, of one per frame plus the occurrences of the
     /// values bound in it at entry. The frame of a call stopped by the
@@ -266,12 +269,13 @@ impl CallFailure {
             Self::Fault(fault) => fault.category(),
             Self::Body(body) => match body.as_ref() {
                 BodyFailure::Fault(fault) => fault.category(),
-                BodyFailure::FsvEnvironment { failure, .. } => match failure {
+                BodyFailure::FsvEnvironment { failure } => match failure {
                     EnvironmentFailure::Refused(_) => Category::Refusal,
-                    EnvironmentFailure::Limit(_)
-                    | EnvironmentFailure::Allocation(_)
-                    | EnvironmentFailure::Capacity(_) => Category::Incomplete,
+                    EnvironmentFailure::Limit(_) => Category::Incomplete,
                 },
+                BodyFailure::Allocation { .. } | BodyFailure::Capacity { .. } => {
+                    Category::Incomplete
+                }
             },
             Self::Cancelled(_) | Self::Storage { .. } => Category::Incomplete,
             Self::Supplied(stop) => match stop.cause {
@@ -295,7 +299,7 @@ impl Evaluation {
             outcome: FamilyOutcome::Evaluated(Outcome::Completed(value)),
             location: None,
             losses: Vec::new(),
-            frame_depth: 0,
+            stop: None,
             peak_live_occurrences: 0,
         }
     }

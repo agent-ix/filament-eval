@@ -6,11 +6,12 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::mem;
 
-use filament_exact::{Meter, NodeKey, Value};
+use filament_exact::{NodeKey, Value};
 use filament_semantic_value::catalog::InternalFault;
 
 use crate::body::BodyFactory;
 use crate::closure::CheckedClosure;
+use crate::exec::Exec;
 use crate::result::CallFailure;
 use crate::session::{Entry, Session, SessionLimits};
 use crate::signature::Signature;
@@ -59,7 +60,7 @@ enum State {
 /// cannot race the sealing boundary.
 ///
 /// Registration neither invokes a factory nor takes part in any application's
-/// meter, and it cannot create checked authority: it binds a body to an
+/// execution, and it cannot create checked authority: it binds a body to an
 /// identity the closure already admitted.
 pub struct Registry<C> {
     closure: Arc<C>,
@@ -114,30 +115,28 @@ impl<C: CheckedClosure> Registry<C> {
 
     /// Begin the application of `callable` to the completed `arguments`.
     ///
-    /// Admission runs first and charges nothing. On success the registry is
-    /// sealed before any factory invocation or charge, and the returned
-    /// session is bound to this closure, `limits`, `environment` and `meter`.
-    /// The session counts its live occurrences against `limits` for its life
-    /// and stops incomplete at the call that would exceed them (FR-011). The
-    /// cancellation handle the meter carries, if any, is the session's: a meter without one
-    /// cannot be cancelled.
-    /// The call's `function.call` charge is the session's first transition.
+    /// Admission runs first and dispatches nothing. On success the registry is
+    /// sealed before any factory invocation, and the returned session is bound
+    /// to this closure, `limits`, `environment` and `exec`. The session counts
+    /// its live occurrences against `limits` for its life and stops at the call
+    /// that would exceed them (FR-011). The cancellation handle is the one in
+    /// `exec.bounds()`.
     ///
     /// # Errors
     ///
     /// The failure of admission, or a broken closure invariant when an
     /// admitted callable has no checked body root location. Both occur before
-    /// any charge and leave the registry as it was.
-    pub fn begin_call<'a>(
+    /// any dispatch and leave the registry as it was.
+    pub fn begin_call<'a, 'e>(
         &mut self,
         callable: NodeKey,
         arguments: Vec<Value>,
         limits: SessionLimits,
         environment: &'a C::Environment,
-        meter: &'a mut Meter,
-    ) -> Result<Session<'a, C>, CallFailure> {
+        exec: &'a mut Exec<'e>,
+    ) -> Result<Session<'a, 'e, C>, CallFailure> {
         self.closure
-            .admit_call(&callable, &arguments, environment, meter)?;
+            .admit_call(&callable, &arguments, environment, exec)?;
         let site = self.closure.root_call_site(&callable).ok_or_else(|| {
             CallFailure::Fault(InternalFault::new("filament-eval", "root-call-site-absent"))
         })?;
@@ -146,7 +145,7 @@ impl<C: CheckedClosure> Registry<C> {
             arguments,
             site,
         };
-        Ok(self.session(entry, limits, environment, meter))
+        Ok(self.session(entry, limits, environment, exec))
     }
 
     /// Begin the evaluation of `expression` with the completed `parameters`.
@@ -157,30 +156,30 @@ impl<C: CheckedClosure> Registry<C> {
     /// # Errors
     ///
     /// As [`Self::begin_call`].
-    pub fn begin_expression<'a>(
+    pub fn begin_expression<'a, 'e>(
         &mut self,
         expression: C::Expression,
         parameters: Vec<Value>,
         limits: SessionLimits,
         environment: &'a C::Environment,
-        meter: &'a mut Meter,
-    ) -> Result<Session<'a, C>, CallFailure> {
+        exec: &'a mut Exec<'e>,
+    ) -> Result<Session<'a, 'e, C>, CallFailure> {
         self.closure
-            .admit_expression(&expression, &parameters, environment, meter)?;
+            .admit_expression(&expression, &parameters, environment, exec)?;
         let entry = Entry::Expression {
             expression,
             parameters,
         };
-        Ok(self.session(entry, limits, environment, meter))
+        Ok(self.session(entry, limits, environment, exec))
     }
 
-    fn session<'a>(
+    fn session<'a, 'e>(
         &mut self,
         entry: Entry<C>,
         limits: SessionLimits,
         environment: &'a C::Environment,
-        meter: &'a mut Meter,
-    ) -> Session<'a, C> {
+        exec: &'a mut Exec<'e>,
+    ) -> Session<'a, 'e, C> {
         let bindings = self.seal();
         Session::new(
             Arc::clone(&self.closure),
@@ -188,7 +187,7 @@ impl<C: CheckedClosure> Registry<C> {
             entry,
             limits,
             environment,
-            meter,
+            exec,
         )
     }
 

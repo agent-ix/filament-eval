@@ -16,6 +16,7 @@ use filament_semantic_value::location::ExpressionLocation;
 use ix_trace_rs::implements;
 
 use crate::interp::machine::fault;
+use crate::origins::OriginScope;
 
 use super::contract::{ClauseEnvironment, Side};
 use super::request::{ClauseForm, ClauseRequest, ReadMap, Regime};
@@ -157,6 +158,15 @@ impl ClauseTask {
             TaskBody::Body(body) => body,
         };
         (body, &mut *self.state)
+    }
+
+    /// The origin scope of the nodes of the body: a standalone expression, or
+    /// the root package.
+    pub(crate) fn scope(&self) -> OriginScope {
+        match &self.body {
+            TaskBody::Expression(_) => OriginScope::Expression,
+            TaskBody::Body(_) => OriginScope::Unit(0),
+        }
     }
 
     /// The root node evaluated first.

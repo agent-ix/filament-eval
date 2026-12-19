@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The live-occurrence count lent to a frame for one transition (FR-013).
 
-use filament_exact::{ChargePoint, Incomplete, Integer, LimitKind};
+use filament_exact::{Integer, LimitKind, Needed, Stop};
 
 use crate::session::SessionLimits;
 
@@ -59,8 +59,8 @@ impl LiveContext {
     /// The frame's occurrence count includes one for the frame itself. On
     /// success, returns that count for a later matching [`Self::close`]. If
     /// adding it would exceed the limit or overflow, the context is unchanged
-    /// and the live-occurrence incomplete is returned.
-    pub fn open(&mut self, occurrences: &Integer) -> Result<u64, Incomplete> {
+    /// and the live-occurrence stop is returned.
+    pub fn open(&mut self, occurrences: &Integer) -> Result<u64, Stop> {
         let Some(occurrences_u64) = occurrences.to_u64() else {
             return Err(self.incomplete(occurrences));
         };
@@ -140,13 +140,20 @@ impl LiveContext {
         self.open_occurrences
     }
 
-    fn incomplete(&self, next_charge: &Integer) -> Incomplete {
-        Incomplete {
-            limit_kind: LimitKind::LiveOccurrences,
-            limit: self.limit,
-            consumed: self.live,
-            next_charge: next_charge.clone(),
-            charge_point: ChargePoint::FunctionCall,
+    fn incomplete(&self, occurrences: &Integer) -> Stop {
+        Stop::ValueLimit {
+            limit: LimitKind::LiveOccurrences,
+            bound: self.limit,
+            needed: live_need(self.live, occurrences),
         }
     }
+}
+
+/// The live count that adding `occurrences` to `live` would reach.
+pub(crate) fn live_need(live: u64, occurrences: &Integer) -> Needed {
+    occurrences
+        .to_u64()
+        .map_or(Needed::Unrepresentable, |occurrences| {
+            Needed::from_size(u128::from(live) + u128::from(occurrences))
+        })
 }

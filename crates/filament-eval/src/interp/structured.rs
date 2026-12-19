@@ -2,16 +2,14 @@
 //! Structured nodes (S2b): `Let`, `Field`, `Tuple`, `TupleProject`, `Index`,
 //! `Value`, `Present`, `Case` and `UnionValue`.
 //!
-//! Charges follow `filament.value.accounting/v1`: a tuple or union
-//! construction charges `composite.result-retain` after its last argument, an
-//! index read charges `collection.element` then `collection.result-retain`,
-//! and `Let`, field and position reads, `Present`, `Value` and `Case`
-//! selection charge nothing. A `Case` evaluates only the selected arm.
+//! A tuple or union construction and an index read run bounded kernel
+//! operations; `Let`, field and position reads, `Present`, `Value` and `Case`
+//! selection run none. A `Case` evaluates only the selected arm.
 //!
 //! `Seq` and `ReferenceLiteral` are not handled here; the coverage scan
 //! reports them as typed `Unsupported` until the questions on IR-590 are
-//! answered (the charge order of a `seq` element, and the universe of a
-//! reference literal).
+//! answered (the order of a `seq` element, and the universe of a reference
+//! literal).
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -20,16 +18,16 @@ use filament_canonical::{Node, NodeRef};
 use filament_checked::node::{CheckedNode, IndexedKind, StepIdentityMember};
 use filament_checked::NodeKind;
 use filament_exact::{
-    compare_keys, Charge, ChargePoint, FieldValue, LimitKind, Meter, OptionValue, Outcome,
-    PathSegment, Undefined, Value,
+    compare_keys, Bounds, FieldValue, OptionValue, Outcome, PathSegment, Undefined, Value,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::CompositeShape;
 use ix_trace_rs::implements;
 
 use super::dispatch::{control_kinds, integer_kinds, record_kinds};
-use super::machine::{fault, stop, Flow, Machine, Stop};
+use super::machine::{fault, stop, undefined, Flow, Machine, Stop};
 use crate::cause::{StepIdentityProjectRefusal, StepIdentityProjectRefused};
+use crate::exec::Exec;
 use crate::result::{FamilyOutcome, FamilyResult};
 
 /// Every node kind that another family evaluates.
@@ -183,7 +181,8 @@ pub fn project_step_identity(
     operand: &Value,
     member: StepIdentityMember,
     result_type: &filament_exact::ValueType,
-) -> Result<Value, StepIdentityProjectRefused> {
+    exec: &Exec<'_>,
+) -> Result<Outcome<Value>, StepIdentityProjectRefused> {
     use filament_canonical::{read, Limits};
     let refuse = |reason| StepIdentityProjectRefused { reason };
     let bytes = identity_bytes(operand, "delivery")
@@ -208,7 +207,9 @@ pub fn project_step_identity(
         return Err(malformed());
     }
     match member {
-        StepIdentityMember::Index => Ok(Value::Integer(filament_exact::Integer::from(index))),
+        StepIdentityMember::Index => Ok(Outcome::Completed(Value::Integer(
+            filament_exact::Integer::from(index),
+        ))),
         StepIdentityMember::Message => {
             let filament_exact::ValueType::Composite(key) = result_type else {
                 return Err(malformed());
@@ -218,6 +219,8 @@ pub fn project_step_identity(
             Ok(filament_exact::from_admitted_slots(
                 key.clone(),
                 Box::new([FieldValue::Present(Value::Bytes(encoded))]),
+                exec.bounds(),
+                exec.builder(),
             ))
         }
     }
@@ -266,7 +269,7 @@ pub(crate) fn form_name(kind: &NodeKind) -> &'static str {
 ///
 /// A broken invariant.
 pub(crate) fn step(
-    machine: &mut Machine<'_>,
+    machine: &mut Machine<'_, '_>,
     node: CheckedNode<'_>,
     phase: u32,
 ) -> Result<Flow, InternalFault> {
@@ -325,11 +328,8 @@ pub(crate) fn step(
         }
         NodeKind::StepIdentityProject { member, .. } => {
             let operand = machine.pop()?;
-            match project_step_identity(&operand, *member, node.value_type()) {
-                Ok(value) => {
-                    machine.push(value);
-                    Ok(Flow::Continue)
-                }
+            match project_step_identity(&operand, *member, node.value_type(), machine.exec) {
+                Ok(outcome) => Ok(machine.finish(node, outcome)),
                 Err(refusal) => Ok(Flow::Stop(Stop {
                     outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(Box::new(
                         refusal,
@@ -407,7 +407,7 @@ pub(crate) fn step(
                 .map(|_| {
                     let value = values.next();
                     let deferred: filament_exact::Deferred<'_> =
-                        Box::new(move |_: &mut Meter| match value {
+                        Box::new(move |_: &Bounds| match value {
                             Some(value) => Outcome::Completed(value),
                             None => Outcome::Completed(Value::UnavailableSequenceOccurrence),
                         });
@@ -417,7 +417,8 @@ pub(crate) fn step(
             match machine.unit.scope.types().evaluate_tuple(
                 declaration.clone(),
                 positions,
-                machine.meter,
+                machine.exec.bounds(),
+                machine.exec.builder(),
             ) {
                 Ok(outcome) => Ok(machine.finish(node, outcome)),
                 Err(_) => Err(fault("tuple-construction-refused")),
@@ -440,7 +441,7 @@ pub(crate) fn step(
                 .map(|_| {
                     let value = values.next();
                     let deferred: filament_exact::Deferred<'_> =
-                        Box::new(move |_: &mut Meter| match value {
+                        Box::new(move |_: &Bounds| match value {
                             Some(value) => Outcome::Completed(value),
                             None => Outcome::Completed(Value::UnavailableSequenceOccurrence),
                         });
@@ -451,7 +452,8 @@ pub(crate) fn step(
                 declaration.clone(),
                 variant,
                 payload,
-                machine.meter,
+                machine.exec.bounds(),
+                machine.exec.builder(),
             ) {
                 Ok(outcome) => Ok(machine.finish(node, outcome)),
                 Err(_) => Err(fault("union-construction-refused")),
@@ -473,7 +475,7 @@ pub(crate) fn step(
                     machine.push(payload.clone());
                     Ok(Flow::Continue)
                 }
-                None => Ok(stop(node, Outcome::Undefined(Undefined::NoneValue))),
+                None => Ok(stop(node, undefined(Undefined::NoneValue))),
             }
         }
         NodeKind::Index { kind, .. } => {
@@ -492,29 +494,16 @@ pub(crate) fn step(
                     .entries()
                     .iter()
                     .find(|(candidate, _)| {
-                        compare_keys(candidate, key) == Some(core::cmp::Ordering::Equal)
+                        compare_keys(candidate, key, machine.exec.bounds(), machine.exec.builder())
+                            == Ok(Some(core::cmp::Ordering::Equal))
                     })
                     .map(|(_, value)| value),
                 _ => return Err(fault("index-operands-do-not-match-kind")),
             };
-            // An unmet index obligation is undefined, located at the index,
-            // before the `collection.element` charge.
+            // An unmet index obligation is undefined, located at the index.
             let Some(element) = element else {
-                return Ok(stop(node, Outcome::Undefined(Undefined::NoElement)));
+                return Ok(stop(node, undefined(Undefined::NoElement)));
             };
-            if let Err(denied) = machine
-                .meter
-                .charge(Charge::new(ChargePoint::CollectionElement))
-            {
-                return Ok(stop(node, Outcome::Incomplete(denied)));
-            }
-            let occ = element.occ();
-            let retain = Charge::new(ChargePoint::CollectionResultRetain)
-                .exact_size(LimitKind::ValueOccurrences, occ.clone())
-                .exact_results(occ);
-            if let Err(denied) = machine.meter.charge(retain) {
-                return Ok(stop(node, Outcome::Incomplete(denied)));
-            }
             machine.push(element.clone());
             Ok(Flow::Continue)
         }

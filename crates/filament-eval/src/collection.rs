@@ -8,9 +8,11 @@ use ix_trace_rs::implements;
 
 use filament_exact::{
     compare_keys, form_grouped, member_equal, CardinalityBound, CollectionKind, CollectionType,
-    CollectionValue, EmptyCardinalityBound, IllTyped, IllTypedCause, Meter, Outcome, Value,
+    CollectionValue, EmptyCardinalityBound, IllTyped, IllTypedCause, Outcome, Value,
 };
-use filament_semantic_value::declaration::{EnvironmentFailure, TypeEnvironment};
+use filament_semantic_value::declaration::{EnvironmentError, EnvironmentFailure, TypeEnvironment};
+
+use crate::exec::Exec;
 
 /// A failure before the collection kernel produces an evaluation outcome.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
@@ -31,7 +33,7 @@ pub enum CollectionFailure {
 /// carrying the same cause in `crate::FamilyResult::Incomplete`.
 #[derive(Debug)]
 pub enum RemovalOutcome {
-    /// A canonical kernel outcome, including its original resource denial.
+    /// A canonical kernel outcome, including its original stop.
     Kernel(Outcome<Value>),
     /// A required sequence valuation was unavailable before a match.
     Incomplete(UnavailableObservation),
@@ -64,9 +66,9 @@ fn result_type(
 
 /// Drop the first occurrence of a sequence or ordered set.
 ///
-/// The source already admits its members. Canonical formation charges the
+/// The source already admits its members. Canonical formation admits the
 /// survivors without re-evaluating or re-admitting them. Other kinds refuse
-/// before any charge, and an empty eligible collection stays empty.
+/// before any kernel operation, and an empty eligible collection stays empty.
 #[implements(
     "FR-003-AC-2",
     "FR-003-AC-4",
@@ -77,7 +79,7 @@ fn result_type(
 )]
 pub fn drop_first(
     source: &CollectionValue,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
 ) -> Result<Outcome<Value>, CollectionFailure> {
     match source.collection_type().kind() {
         CollectionKind::Sequence | CollectionKind::OrderedSet => {}
@@ -92,16 +94,17 @@ pub fn drop_first(
     Ok(form_grouped(
         &target,
         source.elements().iter().skip(1).cloned().collect(),
-        meter,
+        exec.bounds(),
+        exec.builder(),
     ))
 }
 
 /// Remove one matching occurrence, retaining the canonical kind and order.
 ///
 /// Admission uses the canonical schema environment, including conformance.
-/// Membership charges follow `contains`: a bag visits each distinct member
+/// Membership follows `contains`: a bag visits each distinct member
 /// once and the scan stops at the first match. Only then is the result formed.
-/// Kernel refusal, undefined and incomplete outcomes pass through unchanged.
+/// A kernel stop passes through unchanged.
 /// An unavailable occurrence stops the scan with its concrete semantic cause
 /// and index; no membership comparison or result formation reads that marker.
 #[implements(
@@ -118,12 +121,23 @@ pub fn remove_one(
     source: &CollectionValue,
     probe: &Value,
     environment: &TypeEnvironment,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
 ) -> Result<RemovalOutcome, CollectionFailure> {
-    if !environment
-        .admits(source.collection_type().element(), probe)
-        .map_err(CollectionFailure::Environment)?
-    {
+    let admitted = match environment.admits(
+        source.collection_type().element(),
+        probe,
+        exec.bounds(),
+        exec.builder(),
+    ) {
+        Ok(admitted) => admitted,
+        Err(EnvironmentError::Failure(failure)) => {
+            return Err(CollectionFailure::Environment(failure));
+        }
+        Err(EnvironmentError::Stopped(stop)) => {
+            return Ok(RemovalOutcome::Kernel(Outcome::Stopped(stop)));
+        }
+    };
+    if !admitted {
         return Err(IllTyped {
             cause: IllTypedCause::TypeMismatch,
         }
@@ -138,26 +152,25 @@ pub fn remove_one(
                 index,
             )));
         }
-        let repeated = source.collection_type().kind() == CollectionKind::Bag
-            && previous
-                .is_some_and(|previous| compare_keys(previous, member) == Some(Ordering::Equal));
+        let mut repeated = false;
+        if let (CollectionKind::Bag, Some(previous)) = (source.collection_type().kind(), previous)
+        {
+            match compare_keys(previous, member, exec.bounds(), exec.builder()) {
+                Ok(order) => repeated = order == Some(Ordering::Equal),
+                Err(stop) => return Ok(RemovalOutcome::Kernel(Outcome::Stopped(stop))),
+            }
+        }
         previous = Some(member);
         if repeated {
             continue;
         }
-        match member_equal(probe, member, meter) {
+        match member_equal(probe, member, exec.bounds(), exec.builder()) {
             Outcome::Completed(true) => {
                 removed = Some(index);
                 break;
             }
             Outcome::Completed(false) => {}
-            Outcome::Refused(cause) => return Ok(RemovalOutcome::Kernel(Outcome::Refused(cause))),
-            Outcome::Undefined(cause) => {
-                return Ok(RemovalOutcome::Kernel(Outcome::Undefined(cause)))
-            }
-            Outcome::Incomplete(cause) => {
-                return Ok(RemovalOutcome::Kernel(Outcome::Incomplete(cause)))
-            }
+            Outcome::Stopped(stop) => return Ok(RemovalOutcome::Kernel(Outcome::Stopped(stop))),
         }
     }
     let survivors: Vec<_> = source
@@ -168,6 +181,9 @@ pub fn remove_one(
         .map(|(_, value)| value.clone())
         .collect();
     Ok(RemovalOutcome::Kernel(form_grouped(
-        &target, survivors, meter,
+        &target,
+        survivors,
+        exec.bounds(),
+        exec.builder(),
     )))
 }

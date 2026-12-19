@@ -13,9 +13,9 @@ use filament_exact::accounting_v2::EventDescriptor;
 use filament_exact::{
     DivisionMember, DivisionV2Error, EqualityV2Error, IdentityCopyError, Integer,
     IntegerArithmetic, IntegerDomain, IntegerInterval, IntegerReserveError, IntegerV2Error,
-    Outcome, RationalReserveError, RationalV2Error, Refusal, Value, ValueType,
+    OrderedOperands, Outcome, RationalReserveError, RationalV2Error, Refusal, Value, ValueType,
     evaluate_integer_arithmetic_v2, evaluate_integer_division_v2, evaluate_integer_modulo_v2,
-    evaluate_integer_negate_v2, evaluate_integer_ordering_v2,
+    evaluate_integer_negate_v2, order_numbers_v2,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{CheckedExactError, CheckedValueError};
@@ -200,45 +200,30 @@ pub(crate) fn step(
         }
         NodeKind::Order(operator, ordered, ..) => {
             let operands = machine.pop_many(2)?;
-            match (ordered, &operands[0], &operands[1]) {
+            let numeric = match (ordered, &operands[0], &operands[1]) {
                 (OrderedKind::Integers, Value::Integer(left), Value::Integer(right)) => {
-                    let continuation = next_pending(machine, node)?;
-                    let result = evaluate_integer_ordering_v2(
-                        *operator,
-                        left,
-                        right,
-                        machine.cursor,
-                        continuation,
-                    );
-                    match result {
-                        Ok(value) => {
-                            machine.push(Value::Boolean(value));
-                            Ok(Flow::Continue)
-                        }
-                        Err(error) => integer_error(machine, node, error.into()),
-                    }
+                    OrderedOperands::Integers(left, right)
                 }
                 (OrderedKind::Rationals, Value::Rational(left), Value::Rational(right)) => {
-                    let continuation = next_pending(machine, node)?;
-                    let pending_for = |ordinal| EventDescriptor {
-                        stream_ordinal: ordinal,
-                        ..continuation.clone()
-                    };
-                    let mut permit = Permit;
-                    match left.compare_v2(right, machine.cursor, pending_for, &mut permit) {
-                        Ok(ordering) => {
-                            machine.push(Value::Boolean(operator.holds(ordering)));
-                            Ok(Flow::Continue)
-                        }
-                        Err(error) => rational_order_error(machine, error),
-                    }
+                    OrderedOperands::Rationals(left, right)
                 }
-                // Exact's pinned numeric API exposes no Cursor counterpart to
-                // `order_numbers` for Decimal operands.
-                (OrderedKind::Decimals, Value::Decimal(_), Value::Decimal(_)) => {
-                    Err(fault("exact-decimal-order-cursor-api-unavailable"))
+                (OrderedKind::Decimals, Value::Decimal(left), Value::Decimal(right)) => {
+                    OrderedOperands::Decimals(left, right)
                 }
-                _ => Err(fault("order-operands-do-not-match-kind")),
+                _ => return Err(fault("order-operands-do-not-match-kind")),
+            };
+            let continuation = next_pending(machine, node)?;
+            let pending_for = |ordinal| EventDescriptor {
+                stream_ordinal: ordinal,
+                ..continuation.clone()
+            };
+            let mut permit = Permit;
+            match order_numbers_v2(*operator, numeric, machine.cursor, pending_for, &mut permit) {
+                Ok(value) => {
+                    machine.push(Value::Boolean(value));
+                    Ok(Flow::Continue)
+                }
+                Err(error) => super::numeric::order_numbers_v2_error(machine, error),
             }
         }
         NodeKind::Equality(..) => {

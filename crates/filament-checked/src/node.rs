@@ -616,7 +616,7 @@ pub enum NodeKind<Child = NodeId, Literal = CheckedLiteral> {
         operand: Child,
     },
     /// Convert an equality operand's scalar.
-    ConvertScalar(alloc::sync::Arc<EqualityOperand>, Child),
+    ConvertScalar(filament_exact::StorageBox<EqualityOperand>, Child),
     /// Convert a Text or String operand to a numeric value.
     ConvertText(ValueType, Child),
     /// Convert an IEEE value to an exact rational.

@@ -13,7 +13,8 @@ use filament_checked::node::{
 use filament_checked::{NodeChildIds, NodeKind, NodeRead};
 use filament_exact::{
     ArithmeticOperator, CollectionKind, CollectionType, DecimalType, Integer, IntegerInterval,
-    MapType, OrderingOperator, PathSegment, RationalDomain, RoundingMode, Value, ValueType,
+    MapType, OrderingOperator, PathSegment, RationalDomain, RoundingMode, StorageBox, Value,
+    ValueType,
 };
 use filament_semantic_value::absence::AbsenceMode;
 use filament_semantic_value::declaration::{
@@ -338,7 +339,15 @@ fn every_operation() -> Vec<(NodeKind<usize>, Vec<usize>)> {
             vec![1],
         ),
         (
-            NodeKind::ConvertScalar(Arc::new(EqualityOperand::typed(ValueType::Boolean)), 1),
+            NodeKind::ConvertScalar(
+                StorageBox::admitted(
+                    EqualityOperand::typed(ValueType::Boolean),
+                    &common::bounds(),
+                    &common::storage(),
+                )
+                .expect("the operand is admitted"),
+                1,
+            ),
             vec![1],
         ),
         (NodeKind::ConvertText(ValueType::Integer, 1), vec![1]),
@@ -630,4 +639,31 @@ fn imported_call_retains_the_structural_package_in_its_callee() {
     assert_ne!(callee, second);
     assert_eq!(function, 7);
     assert_eq!(arguments, [11, 12]);
+}
+
+/// Trace: FR-400-AC-11
+#[test]
+fn convert_scalar_projection_shares_the_operand_lease() {
+    let (bounds, storage) = (common::bounds(), common::storage());
+    let operand = StorageBox::admitted(
+        EqualityOperand::typed(ValueType::Boolean),
+        &bounds,
+        &storage,
+    )
+    .expect("the operand is admitted");
+    let live = storage.live();
+    assert!(live > 0, "the admitted operand holds a lease");
+    let node: NodeKind<usize> = NodeKind::ConvertScalar(operand.clone(), 1);
+    let first = node
+        .map_ref(|child| *child, |literal| &literal.0, &bounds, &storage)
+        .expect("a projection");
+    let second = node
+        .map_ref(|child| *child, |literal| &literal.0, &bounds, &storage)
+        .expect("a projection");
+    assert_eq!(storage.live(), live, "projection reserved more storage");
+    drop((first, second));
+    drop(node);
+    assert_eq!(storage.live(), live, "the clone owns the one lease");
+    drop(operand);
+    assert_eq!(storage.live(), 0, "the lease follows the last owner");
 }

@@ -368,6 +368,7 @@ fn collection(
 // --- membership scan --------------------------------------------------------
 
 /// The result of the `contains` scan over a collection.
+#[allow(clippy::large_enum_variant, reason = "bounded numbers are held inline")]
 enum Scan {
     /// A member equal to the probe.
     Found,
@@ -394,7 +395,12 @@ fn scan(
         }
         let mut repeated = false;
         if let (true, Some(previous)) = (bag, previous) {
-            match compare_keys(previous, member, machine.exec.bounds(), machine.exec.builder()) {
+            match compare_keys(
+                previous,
+                member,
+                machine.exec.bounds(),
+                machine.exec.builder(),
+            ) {
                 Ok(order) => repeated = order == Some(Ordering::Equal),
                 Err(reason) => return Scan::Stopped(stop(node, Outcome::Stopped(reason))),
             }
@@ -543,7 +549,11 @@ fn record(
             let count = if boolean(&result)? {
                 match machine.exec.add(&count, &Integer::from(1_u64), None) {
                     Outcome::Completed(count) => count,
-                    other => return Ok(Some(machine.finish(node, map_outcome(other, Value::Integer)))),
+                    other => {
+                        return Ok(Some(
+                            machine.finish(node, map_outcome(other, Value::Integer)),
+                        ))
+                    }
                 }
             } else {
                 count
@@ -580,7 +590,11 @@ fn sum_occurrence(
                         undefined(Undefined::SumOutOfDomain),
                     )));
                 }
-                other => return Ok(Some(machine.finish(node, map_outcome(other, Value::Integer)))),
+                other => {
+                    return Ok(Some(
+                        machine.finish(node, map_outcome(other, Value::Integer)),
+                    ))
+                }
             }
         }
         machine.push(Value::Integer(summand));

@@ -9,15 +9,13 @@
 //! checked node, so no yield bound is needed.
 
 use alloc::sync::Arc;
-use core::mem;
 use alloc::vec::Vec;
+use core::mem;
 
 use filament_checked::model::expression::CheckedExpression;
 use filament_checked::node::{CheckedNode, NodeId};
 use filament_checked::CheckedBody;
-use filament_exact::{
-    Outcome, SemanticStop, Stop as KernelStop, StorageLease, Undefined, Value,
-};
+use filament_exact::{Outcome, SemanticStop, Stop as KernelStop, StorageLease, Undefined, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::loss::LocatedLoss;
@@ -169,8 +167,8 @@ impl Machine<'_, '_> {
         if self.denied.is_some() {
             return false;
         }
-        let need = u64::try_from(self.state.logical_bytes().saturating_add(extra))
-            .unwrap_or(u64::MAX);
+        let need =
+            u64::try_from(self.state.logical_bytes().saturating_add(extra)).unwrap_or(u64::MAX);
         let granted = match &mut self.state.lease {
             Some(lease) if lease.bytes() >= need => return true,
             Some(lease) => lease.resize(need),
@@ -438,14 +436,3 @@ macro_rules! or_stop {
     };
 }
 pub(crate) use or_stop;
-
-/// As [`or_stop`], for a function that returns a bare [`Flow`].
-macro_rules! or_stop_flow {
-    ($machine:expr, $node:expr, $call:expr) => {
-        match $call {
-            Ok(value) => value,
-            Err(stop) => return $machine.finish($node, Outcome::Stopped(stop)),
-        }
-    };
-}
-pub(crate) use or_stop_flow;

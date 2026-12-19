@@ -31,9 +31,7 @@ use filament_checked::model::timed::{
     CheckedTimedModel, CheckedUrgency, ClockPlaceStep, ClockSlotRef,
 };
 use filament_checked::node::{CheckedLiteral, NodeKind};
-use filament_exact::{
-    NodeKey, PathSegment, Rational, Value,
-};
+use filament_exact::{NodeKey, PathSegment, Rational, Value};
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner, OperationClauseKind};
 use filament_semantic_value::protocol::{ChannelCapacity, ChannelDelivery, ChannelOverflow};
 use ix_trace_rs::trace;
@@ -83,10 +81,7 @@ fn boolean_body(owner: &str) -> (filament_checked::node::CheckedBody, Expression
 }
 
 fn occurrence(name: &str) -> filament_semantic_value::provenance::OccurrenceKey {
-    filament_semantic_value::provenance::OccurrenceKey::new(
-        node(name),
-        common::origin("claim", 0),
-    )
+    filament_semantic_value::provenance::OccurrenceKey::new(node(name), common::origin("claim", 0))
 }
 
 fn subject() -> filament_checked::model::probabilistic::ModelSubjectRef {
@@ -1225,7 +1220,10 @@ fn probabilistic_claim_activation_preserves_source_guard_body_and_slots() {
     );
 
     assert_eq!(
-        format!("{:?}", activation.guard().and_then(|predicate| predicate.body())),
+        format!(
+            "{:?}",
+            activation.guard().and_then(|predicate| predicate.body())
+        ),
         format!("{:?}", Some(&expected_body))
     );
     assert_eq!(activation.guard_slots(), 4);
@@ -1554,11 +1552,21 @@ fn scope_projection_preserves_field_identity_and_slot_order() {
     .expect("within bounds")
     .expect("fixture enum is admitted");
     let ready = declaration
-        .member("Ready", node("Status/Ready"), &common::bounds(), &common::storage())
+        .member(
+            "Ready",
+            node("Status/Ready"),
+            &common::bounds(),
+            &common::storage(),
+        )
         .expect("within bounds")
         .expect("member is declared");
     let done = declaration
-        .member("Done", node("Status/Done"), &common::bounds(), &common::storage())
+        .member(
+            "Done",
+            node("Status/Done"),
+            &common::bounds(),
+            &common::storage(),
+        )
         .expect("within bounds")
         .expect("member is declared");
     let enum_binding = construct::checked_enum_binding(

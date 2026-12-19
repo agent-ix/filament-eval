@@ -282,19 +282,19 @@ fn writes() -> Vec<CheckedClockWritten> {
     use CheckedClockWritten as Written;
     let leaves = || {
         vec![
-        Written::Field {
-            field: "a".to_owned(),
-            pre: true,
-        },
-        Written::Field {
-            field: "a".to_owned(),
-            pre: false,
-        },
-        Written::Element("e".to_owned()),
-        Written::Element("f".to_owned()),
-        Written::Fresh(vec![]),
-        Written::Fresh(vec![(ClockId::from_index(10), common::rational(26))]),
-    ]
+            Written::Field {
+                field: "a".to_owned(),
+                pre: true,
+            },
+            Written::Field {
+                field: "a".to_owned(),
+                pre: false,
+            },
+            Written::Element("e".to_owned()),
+            Written::Element("f".to_owned()),
+            Written::Fresh(vec![]),
+            Written::Fresh(vec![(ClockId::from_index(10), common::rational(26))]),
+        ]
     };
     let mut all = leaves();
     for index in 0..leaves().len() {

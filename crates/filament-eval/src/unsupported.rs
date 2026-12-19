@@ -3,7 +3,7 @@
 //! entry the chosen execution backend cannot run.
 
 use alloc::boxed::Box;
-use alloc::string::{String, ToString};
+use alloc::string::String;
 
 use filament_exact::{NodeKey, ValueType};
 use filament_semantic_value::catalog::CatalogCode;

@@ -11,9 +11,7 @@ use filament_checked::model::observation::{Observation, Observations};
 use filament_checked::model::operation::ClauseOperation;
 use filament_checked::model::state_clause::CheckedStateClause;
 use filament_checked::node::{AuthoredBound, CheckedLiteral, NodeKind};
-use filament_exact::{
-    NodeKey, Value, ValueType,
-};
+use filament_exact::{NodeKey, Value, ValueType};
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use filament_semantic_value::temporal::StateClauseKind;
 use ix_trace_rs::trace;
@@ -52,11 +50,13 @@ fn checked_state_clause_preserves_evaluator_data_without_source_spans() {
         construct::observations(vec![(body_location.clone(), Observation::Post)]);
     let identity = node_key("post_increment");
     let claim = common::origin("claim", 0);
-    let parameters = || vec![
-        ("self".to_owned(), ValueType::Reference(context.clone())),
-        ("result".to_owned(), ValueType::Integer),
-        ("delta".to_owned(), ValueType::Integer),
-    ];
+    let parameters = || {
+        vec![
+            ("self".to_owned(), ValueType::Reference(context.clone())),
+            ("result".to_owned(), ValueType::Integer),
+            ("delta".to_owned(), ValueType::Integer),
+        ]
+    };
     let bounds = vec![AuthoredBound {
         maximum: 9,
         label: "small_counter".to_owned(),

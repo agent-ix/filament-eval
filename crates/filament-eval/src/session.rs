@@ -232,13 +232,8 @@ impl<'a, 'e, C: CheckedClosure> Session<'a, 'e, C> {
                         return Err(fault("interpreted-frame-resumed-with-start").into());
                     }
                 };
-                self.closure.advance(
-                    task,
-                    delivered,
-                    &mut context,
-                    self.environment,
-                    self.exec,
-                )?
+                self.closure
+                    .advance(task, delivered, &mut context, self.environment, self.exec)?
             }
             Engine::Host(body) => match self.exec.begin_dispatch() {
                 Ok(_) => body.resume(input, &mut context, self.exec)?,
@@ -247,10 +242,12 @@ impl<'a, 'e, C: CheckedClosure> Session<'a, 'e, C> {
                 Err(_) if matches!(&input, Resume::Child(child) if !is_completed(child)) => {
                     match input {
                         Resume::Child(child) => Transition::Done(*child),
-                        _ => return Err(CallFailure::Fault(InternalFault::new(
-                            "filament-eval",
-                            "unwinding-input-changed",
-                        ))),
+                        _ => {
+                            return Err(CallFailure::Fault(InternalFault::new(
+                                "filament-eval",
+                                "unwinding-input-changed",
+                            )))
+                        }
                     }
                 }
                 Err(stop) => {
@@ -328,12 +325,9 @@ impl<'a, 'e, C: CheckedClosure> Session<'a, 'e, C> {
                     }
                     Err(RequestRefusal::Stopped { parameter, stop }) => {
                         return match settle(stop.clone()) {
-                            Ok(stop) => Ok(Some(located(
-                                self.exec,
-                                stop,
-                                Some(site),
-                                site_location,
-                            ))),
+                            Ok(stop) => {
+                                Ok(Some(located(self.exec, stop, Some(site), site_location)))
+                            }
                             Err(_) => Err(CallFailure::Storage { parameter, stop }),
                         };
                     }

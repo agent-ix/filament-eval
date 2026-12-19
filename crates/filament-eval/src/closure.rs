@@ -4,8 +4,8 @@
 use alloc::vec::Vec;
 
 use filament_exact::{NodeKey, Stop, Value};
-use filament_semantic_value::declaration::EnvironmentFailure;
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::declaration::EnvironmentFailure;
 use filament_semantic_value::location::ExpressionLocation;
 
 use crate::body::{BodyFailure, Transition};

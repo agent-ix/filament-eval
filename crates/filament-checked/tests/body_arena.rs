@@ -48,7 +48,7 @@ fn a_body_keeps_the_identity_token_it_was_built_with() {
 fn separately_minted_identities_differ_and_stay_out_of_equality_and_debug() {
     let first = negation(construct::body_identity(), ExpressionOwner::Expression);
     let second = negation(construct::body_identity(), ExpressionOwner::Expression);
-    assert_eq!(format!("{first:?}"),format!("{second:?}"));
+    assert_eq!(format!("{first:?}"), format!("{second:?}"));
     assert_eq!(format!("{first:#?}"), format!("{second:#?}"));
     assert!(!format!("{first:?}").contains("identity"));
     assert!(!first.identity().ptr_eq(second.identity()));

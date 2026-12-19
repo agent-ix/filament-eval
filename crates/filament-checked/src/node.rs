@@ -10,9 +10,9 @@ use core::cmp::Ordering;
 use core::fmt;
 
 use filament_exact::{
-    Bounds, Stop, StorageBudget,
-    ArithmeticOperator, CollectionType, DecimalType, EffectiveId, FieldValue, IntegerInterval,
-    MapType, NodeKey, OrderingOperator, RationalDomain, RoundingMode, Value, ValueType,
+    ArithmeticOperator, Bounds, CollectionType, DecimalType, EffectiveId, FieldValue,
+    IntegerInterval, MapType, NodeKey, OrderingOperator, RationalDomain, RoundingMode, Stop,
+    StorageBudget, Value, ValueType,
 };
 use filament_semantic_value::absence::AbsenceMode;
 use filament_semantic_value::declaration::{
@@ -279,7 +279,9 @@ impl CheckedLiteral {
                     }
                     pending.extend(a.elements().iter().zip(b.elements()));
                 }
-                (a, b) if filament_exact::compare_keys(a, b, bounds, storage)? == Some(Ordering::Equal) => {}
+                (a, b)
+                    if filament_exact::compare_keys(a, b, bounds, storage)?
+                        == Some(Ordering::Equal) => {}
                 _ => return Ok(false),
             }
         }
@@ -335,6 +337,10 @@ pub enum Visit {
 /// The default child is an arena index. A borrowed read substitutes an
 /// owner-qualified handle and borrows the literal value.
 #[derive(Debug, PartialEq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "bounded numbers are held inline; boxing them costs an allocation per node"
+)]
 pub enum NodeKind<Child = NodeId, Literal = CheckedLiteral> {
     /// A literal value.
     Literal(Literal),
@@ -1310,7 +1316,9 @@ impl<Child, Literal> NodeKind<Child, Literal> {
                 object_type: object_type.clone(),
                 identity: identity.clone(),
             },
-            K::Coerce(value, domain) => K::Coerce(child(value), domain.checked_copy(bounds, storage)?),
+            K::Coerce(value, domain) => {
+                K::Coerce(child(value), domain.checked_copy(bounds, storage)?)
+            }
             K::Local(slot) => K::Local(*slot),
             K::Let {
                 slot,
@@ -1365,7 +1373,9 @@ impl<Child, Literal> NodeKind<Child, Literal> {
                 right: child(right),
                 domain: domain.checked_copy(bounds, storage)?,
             },
-            K::RationalNegate(value, domain) => K::RationalNegate(child(value), domain.checked_copy(bounds, storage)?),
+            K::RationalNegate(value, domain) => {
+                K::RationalNegate(child(value), domain.checked_copy(bounds, storage)?)
+            }
             K::Decimal {
                 operator,
                 left,
@@ -1377,7 +1387,9 @@ impl<Child, Literal> NodeKind<Child, Literal> {
                 right: child(right),
                 target: target.checked_copy(bounds, storage)?,
             },
-            K::DecimalNegate(value, target) => K::DecimalNegate(child(value), target.checked_copy(bounds, storage)?),
+            K::DecimalNegate(value, target) => {
+                K::DecimalNegate(child(value), target.checked_copy(bounds, storage)?)
+            }
             K::Ieee(op, rounding, left, right) => {
                 K::Ieee(*op, *rounding, child(left), child(right))
             }
@@ -1399,7 +1411,9 @@ impl<Child, Literal> NodeKind<Child, Literal> {
             },
             K::QuantityNegate(value) => K::QuantityNegate(child(value)),
             K::QuantityPower(base, exponent) => K::QuantityPower(child(base), child(exponent)),
-            K::ConvertDecimal(value, target) => K::ConvertDecimal(child(value), target.checked_copy(bounds, storage)?),
+            K::ConvertDecimal(value, target) => {
+                K::ConvertDecimal(child(value), target.checked_copy(bounds, storage)?)
+            }
             K::Order(op, kind, left, right) => K::Order(*op, *kind, child(left), child(right)),
             K::Equality(op, checked, left, right) => {
                 K::Equality(*op, checked.clone(), child(left), child(right))
@@ -1553,8 +1567,12 @@ impl<Child, Literal> NodeKind<Child, Literal> {
                 operand: child(operand),
             },
             K::ConvertScalar(target, value) => K::ConvertScalar(target.clone(), child(value)),
-            K::ConvertText(target, value) => K::ConvertText(target.checked_copy(bounds, storage)?, child(value)),
-            K::IeeeToRational(value, domain) => K::IeeeToRational(child(value), domain.checked_copy(bounds, storage)?),
+            K::ConvertText(target, value) => {
+                K::ConvertText(target.checked_copy(bounds, storage)?, child(value))
+            }
+            K::IeeeToRational(value, domain) => {
+                K::IeeeToRational(child(value), domain.checked_copy(bounds, storage)?)
+            }
             K::Query {
                 visit,
                 slot,
@@ -1961,9 +1979,15 @@ mod collection_retirement_tests {
         )
         .expect("a collection type");
         let drop = NodeKind::DropFirst(NodeId(7));
-        let read =
-            NodeRead::from_stored(&drop, &value_type, &location, |id| id.index() + 10, &bounds, &storage)
-                .expect("a read");
+        let read = NodeRead::from_stored(
+            &drop,
+            &value_type,
+            &location,
+            |id| id.index() + 10,
+            &bounds,
+            &storage,
+        )
+        .expect("a read");
         assert!(matches!(read.operation, NodeKind::DropFirst(17)));
         assert!(core::ptr::eq(read.value_type, &value_type));
         assert!(core::ptr::eq(read.location, &location));

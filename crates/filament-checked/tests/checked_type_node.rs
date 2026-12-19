@@ -45,7 +45,8 @@ fn checked_type_node_retains_each_record_form_and_sum_carriers() {
     assert_eq!(form, CompositeForm::Record);
 
     let bound = common::interval(0, 9);
-    let bounded = construct::checked_type_node_bounded_domain(node_key("bounded"), common::interval(0, 9));
+    let bounded =
+        construct::checked_type_node_bounded_domain(node_key("bounded"), common::interval(0, 9));
     let CheckedTypeNode::BoundedDomain { bound: actual, .. } = bounded else {
         panic!("the bounded constructor retains its form")
     };

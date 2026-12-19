@@ -337,7 +337,10 @@ fn every_operation() -> Vec<(NodeKind<usize>, Vec<usize>)> {
             },
             vec![1],
         ),
-        (NodeKind::ConvertScalar(Arc::new(EqualityOperand::typed(ValueType::Boolean)), 1), vec![1]),
+        (
+            NodeKind::ConvertScalar(Arc::new(EqualityOperand::typed(ValueType::Boolean)), 1),
+            vec![1],
+        ),
         (NodeKind::ConvertText(ValueType::Integer, 1), vec![1]),
         (NodeKind::IeeeToRational(1, rational()), vec![1]),
         (

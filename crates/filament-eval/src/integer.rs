@@ -16,11 +16,5 @@ pub fn modulo(
     domain: &IntegerDomain,
     exec: &Exec<'_>,
 ) -> Outcome<Integer> {
-    filament_exact::modulo(
-        dividend,
-        divisor,
-        domain,
-        exec.bounds(),
-        exec.builder(),
-    )
+    filament_exact::modulo(dividend, divisor, domain, exec.bounds(), exec.builder())
 }

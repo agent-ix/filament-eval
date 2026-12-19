@@ -20,10 +20,7 @@ use filament_checked::model::terminal::{TerminalDeclaration, TerminalKeys};
 use filament_checked::model::time_unit::TimeUnitScale;
 use filament_checked::node::{CheckedLiteral, NodeKind};
 use filament_checked::{CheckedBody, CheckedGraph};
-use filament_exact::{
-    Integer, NodeKey, Origin, Rational,
-    Value, ValueType,
-};
+use filament_exact::{Integer, NodeKey, Origin, Rational, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::TypeEnvironment;
@@ -595,11 +592,7 @@ fn a_time_unit_resolves_in_the_checkers_order() {
 #[test]
 fn an_alias_two_packages_bind_names_no_model() {
     let population = common::identifier("accounts");
-    let domain = construct::population_domain(
-        common::effective("source", "Account"),
-        0,
-        None,
-    );
+    let domain = construct::population_domain(common::effective("source", "Account"), 0, None);
     let domains = BTreeMap::from([(population.clone(), domain.clone())]);
     let mut parts = parts("pkg");
     parts.population_domains = BTreeMap::from([

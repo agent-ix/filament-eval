@@ -24,9 +24,9 @@ impl CaseEvaluator for Fixed {
     fn evaluate(&self, key: CaseKey<'_>, _case: &CaseRecord) -> Result<ComparedRecord, NoRecord> {
         let size = i64::from(key.case_id.as_bytes()[0] - b'a') + 1;
         let run = Ok(Evaluation {
-            outcome: FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(
-                Integer::from(size),
-            ))),
+            outcome: FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(Integer::from(
+                size,
+            )))),
             location: None,
             losses: Vec::new(),
             stop: None,

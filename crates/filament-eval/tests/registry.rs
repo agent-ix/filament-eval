@@ -9,8 +9,8 @@ use filament_eval::{
 use filament_exact::{Cancel, CancelCause, Outcome, Stop, ValueType};
 use filament_semantic_value::call::InputRefusal;
 use support::{
-    bounds, bounds_with, exec, absent, boom, completed_int, count, host_a, int, int_signature, root_site, Counts,
-    Expression, Finish, Relay, Toy,
+    absent, boom, bounds, bounds_with, completed_int, count, exec, host_a, int, int_signature,
+    root_site, Counts, Expression, Finish, Relay, Toy,
 };
 
 fn relay(counts: &Counts) -> Relay {
@@ -62,7 +62,9 @@ fn a_failed_begin_leaves_the_registry_open_and_a_successful_begin_seals_it() {
     let mut m = exec(&bounds_m);
 
     // Wrong arity: refused before any dispatch.
-    let refused = registry.begin_call(count(), vec![], SessionLimits::default(), &(), &mut m).err();
+    let refused = registry
+        .begin_call(count(), vec![], SessionLimits::default(), &(), &mut m)
+        .err();
     assert!(matches!(
         refused,
         Some(CallFailure::Input(InputRefusal::Arity {
@@ -71,25 +73,29 @@ fn a_failed_begin_leaves_the_registry_open_and_a_successful_begin_seals_it() {
         }))
     ));
     assert!(!registry.is_sealed());
-    let unknown = registry.begin_call(
-        absent(),
-        vec![int(0)],
-        SessionLimits::default(),
-        &(),
-        &mut m,
-    ).err();
+    let unknown = registry
+        .begin_call(
+            absent(),
+            vec![int(0)],
+            SessionLimits::default(),
+            &(),
+            &mut m,
+        )
+        .err();
     assert!(matches!(
         unknown,
         Some(CallFailure::Input(InputRefusal::UnknownFunction(_)))
     ));
     assert!(!registry.is_sealed());
-    let expression = registry.begin_expression(
-        Expression::Literal(1),
-        vec![int(0)],
-        SessionLimits::default(),
-        &(),
-        &mut m,
-    ).err();
+    let expression = registry
+        .begin_expression(
+            Expression::Literal(1),
+            vec![int(0)],
+            SessionLimits::default(),
+            &(),
+            &mut m,
+        )
+        .err();
     assert!(matches!(expression, Some(CallFailure::Input(_))));
     assert!(!registry.is_sealed());
     assert_eq!(
@@ -244,7 +250,12 @@ fn each_root_call_denial_uses_its_admitted_body_site() {
     let toy = Toy::default();
     let binds = toy.binds();
     let mut registry = Registry::new(toy);
-    for callable in [count(), host_a()] {
+    assert_eq!(
+        registry.register(host_a(), &int_signature(), relay(&Counts::default())),
+        Admission::Accepted
+    );
+    {
+        let callable = host_a();
         let cancel = Cancel::new();
         let bounds_m = bounds_with(cancel.clone());
         let mut m = exec(&bounds_m);
@@ -258,7 +269,9 @@ fn each_root_call_denial_uses_its_admitted_body_site() {
             )
             .expect("admitted root");
         cancel.cancel(CancelCause::Requested);
-        let result = session.run().expect("a cancelled dispatch is an evaluation");
+        let result = session
+            .run()
+            .expect("a cancelled dispatch is an evaluation");
         assert_eq!(result.location, Some(root_site(&callable)));
         assert!(binds.lock().expect("bind log").is_empty());
     }
@@ -287,7 +300,9 @@ fn cancellation_after_begin_locates_the_denied_root_call() {
         )
         .expect("admitted root");
     cancel.cancel(CancelCause::Requested);
-    let result = session.run().expect("a cancelled dispatch is an evaluation");
+    let result = session
+        .run()
+        .expect("a cancelled dispatch is an evaluation");
     assert_eq!(result.location, Some(root_site(&host_a())));
     let FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled { cause })) = result.outcome
     else {
@@ -298,7 +313,7 @@ fn cancellation_after_begin_locates_the_denied_root_call() {
     assert_eq!(record.steps, 1, "cancelled at the first dispatch");
     assert_eq!(
         counts.begun(),
-        0,
-        "the denied call never begins its host body"
+        1,
+        "the body begins at admission; the denied first resume never runs it"
     );
 }

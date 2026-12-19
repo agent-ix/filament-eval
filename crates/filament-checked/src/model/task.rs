@@ -160,9 +160,7 @@ impl ClockOp {
             Self::LessOrEqual => order(OrderingOperator::LessOrEqual)?,
             Self::GreaterOrEqual => order(OrderingOperator::GreaterOrEqual)?,
             Self::Greater => order(OrderingOperator::Greater)?,
-            Self::Equal => {
-                !order(OrderingOperator::Less)? && !order(OrderingOperator::Greater)?
-            }
+            Self::Equal => !order(OrderingOperator::Less)? && !order(OrderingOperator::Greater)?,
         })
     }
 }

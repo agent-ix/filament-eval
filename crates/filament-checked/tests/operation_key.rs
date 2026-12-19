@@ -16,8 +16,12 @@ fn key(operation: &str) -> OperationKey {
             package: "pkg".to_owned(),
             node: "Model".to_owned(),
         },
-        operation: Identifier::construct(operation.to_owned(), &common::bounds(), &common::storage())
-            .expect("valid operation identifier"),
+        operation: Identifier::construct(
+            operation.to_owned(),
+            &common::bounds(),
+            &common::storage(),
+        )
+        .expect("valid operation identifier"),
     }
 }
 

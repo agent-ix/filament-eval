@@ -67,9 +67,7 @@ pub(crate) fn step(
                 let Value::Integer(integer) = machine.pop()? else {
                     return Err(fault("coerce-operand-not-integer"));
                 };
-                let outcome = machine
-                    .exec
-                    .add(&integer, &Integer::zero(), Some(interval));
+                let outcome = machine.exec.add(&integer, &Integer::zero(), Some(interval));
                 Ok(machine.finish(node, map_outcome(outcome, Value::Integer)))
             }
         },
@@ -130,7 +128,8 @@ pub(crate) fn step(
             }
             _ => {
                 let operand = pop_bool(machine)?;
-                let outcome = evaluate_boolean(BooleanConnective::Not(operand), machine.exec.bounds());
+                let outcome =
+                    evaluate_boolean(BooleanConnective::Not(operand), machine.exec.bounds());
                 Ok(machine.finish(node, map_outcome(outcome, Value::Boolean)))
             }
         },

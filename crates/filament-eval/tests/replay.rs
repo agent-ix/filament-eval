@@ -136,7 +136,13 @@ fn record(mode: Mode, cause: CancelCause) -> (Evaluation, usize) {
     let observing = bounds_with(cancel);
     let mut run = exec(&observing);
     let evaluation = registry
-        .begin_call(host_a(), vec![int(1)], SessionLimits::default(), &(), &mut run)
+        .begin_call(
+            host_a(),
+            vec![int(1)],
+            SessionLimits::default(),
+            &(),
+            &mut run,
+        )
         .expect("admitted root")
         .run()
         .expect("a cancelled dispatch is an evaluation");
@@ -166,7 +172,13 @@ fn replay(mode: Mode, cause: CancelCause, recorded: &Evaluation) -> (Evaluation,
         .expect("a recorded stop belongs to a dispatch");
     let mut run = exec(&unobserving).stopping_at(StopAtStep { step, cause });
     let evaluation = registry
-        .begin_call(host_a(), vec![int(1)], SessionLimits::default(), &(), &mut run)
+        .begin_call(
+            host_a(),
+            vec![int(1)],
+            SessionLimits::default(),
+            &(),
+            &mut run,
+        )
         .expect("admitted root")
         .run()
         .expect("an injected stop is an evaluation");
@@ -186,7 +198,10 @@ fn assert_replays(mode: Mode, cause: CancelCause) {
     assert!(recorded.stop.is_some(), "a stop carries its record");
     let (replayed, replayed_begun) = replay(mode, cause, &recorded);
     assert_eq!(cancelled(&replayed), Some(cause));
-    assert_eq!(replayed.stop, recorded.stop, "the stop record is reproduced");
+    assert_eq!(
+        replayed.stop, recorded.stop,
+        "the stop record is reproduced"
+    );
     assert_eq!(replayed.location, recorded.location);
     assert_eq!(
         replayed_begun, recorded_begun,
@@ -248,7 +263,13 @@ fn stop_at_step_one_stops_before_the_first_effect() {
         cause: CancelCause::Deadline,
     });
     let evaluation = registry
-        .begin_call(host_a(), vec![int(2)], SessionLimits::default(), &(), &mut run)
+        .begin_call(
+            host_a(),
+            vec![int(2)],
+            SessionLimits::default(),
+            &(),
+            &mut run,
+        )
         .expect("admitted root")
         .run()
         .expect("an injected stop is an evaluation");
@@ -275,10 +296,18 @@ fn a_cancel_before_the_first_dispatch_reports_step_one_and_replays_with_step_one
     let observing = bounds_with(cancel.clone());
     let mut run = exec(&observing);
     let session = registry
-        .begin_call(host_a(), vec![int(2)], SessionLimits::default(), &(), &mut run)
+        .begin_call(
+            host_a(),
+            vec![int(2)],
+            SessionLimits::default(),
+            &(),
+            &mut run,
+        )
         .expect("admitted root");
     cancel.cancel(CancelCause::Requested);
-    let recorded = session.run().expect("a cancelled dispatch is an evaluation");
+    let recorded = session
+        .run()
+        .expect("a cancelled dispatch is an evaluation");
     assert_eq!(cancelled(&recorded), Some(CancelCause::Requested));
     let record = recorded.stop.as_ref().expect("a record");
     assert_eq!(record.steps, 1, "no stop reports step 0");
@@ -299,7 +328,13 @@ fn a_cancel_before_the_first_dispatch_reports_step_one_and_replays_with_step_one
         cause: CancelCause::Requested,
     });
     let replayed = registry
-        .begin_call(host_a(), vec![int(2)], SessionLimits::default(), &(), &mut run)
+        .begin_call(
+            host_a(),
+            vec![int(2)],
+            SessionLimits::default(),
+            &(),
+            &mut run,
+        )
         .expect("admitted root")
         .run()
         .expect("an injected stop is an evaluation");

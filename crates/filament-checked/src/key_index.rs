@@ -5,8 +5,8 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use filament_exact::NodeKey;
 use core::hash::{Hash, Hasher};
+use filament_exact::NodeKey;
 
 /// The cached structural word a node key writes into a hasher.
 fn structural_hash(key: &NodeKey) -> u64 {

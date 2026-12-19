@@ -4,8 +4,8 @@
 use filament_eval::{CallFailure, Evaluation, FamilyOutcome};
 use filament_eval_corpus::ComparedRecord;
 use filament_exact::{
-    CancelCause, CheckedInvariantCause, Integer, LimitKind, Needed, Outcome, Refusal,
-    SemanticStop, Stop, Undefined, Value,
+    CancelCause, CheckedInvariantCause, Integer, LimitKind, Needed, Outcome, Refusal, SemanticStop,
+    Stop, Undefined, Value,
 };
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;

@@ -12,8 +12,8 @@ use alloc::vec::Vec;
 use core::num::NonZeroU64;
 
 use filament_exact::{
-    evaluate_integer_arithmetic, Bounds, Cancel, CancelCause, Integer, IntegerArithmetic, IntegerInterval,
-    Location, NodeKey, Outcome, Stop, StorageBudget, StorageClass,
+    evaluate_integer_arithmetic, Bounds, Cancel, CancelCause, Integer, IntegerArithmetic,
+    IntegerInterval, Location, NodeKey, Outcome, Stop, StorageBudget, StorageClass,
 };
 
 use crate::origins::CheckedOrigins;
@@ -207,10 +207,6 @@ impl<'e> Exec<'e> {
         Ok(step)
     }
 
-    pub(crate) const fn current_step(&self) -> u64 {
-        self.steps.current
-    }
-
     pub(crate) fn push_frame(&mut self, record: FrameRecord) {
         self.frames.push(FrameEntry { record, carried: 0 });
     }
@@ -275,4 +271,3 @@ impl<'e> Exec<'e> {
         }
     }
 }
-

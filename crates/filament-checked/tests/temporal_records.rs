@@ -31,8 +31,13 @@ fn key(name: &str) -> NodeKey {
 }
 
 fn rational(value: i64) -> Rational {
-    Rational::from_parts(&Integer::from(value), &Integer::from(1_i64), &common::bounds(), &common::storage())
-        .expect("a rational")
+    Rational::from_parts(
+        &Integer::from(value),
+        &Integer::from(1_i64),
+        &common::bounds(),
+        &common::storage(),
+    )
+    .expect("a rational")
 }
 
 struct Clause {
@@ -257,23 +262,30 @@ fn a_timed_clause_returns_the_form_of_its_formula_and_activation() {
     let invariant = || vec![unary(UnaryTemporal::Always, None, 1), FormulaNode::Holds];
     let windows = || {
         vec![
-        FormulaNode::Binary {
-            operator: BinaryTemporal::Until,
-            interval: within(2),
-            left: at(1),
-            right: at(2),
-        },
-        FormulaNode::Holds,
-        unary(UnaryTemporal::Eventually, within(3), 3),
-        FormulaNode::Holds,
-    ]
+            FormulaNode::Binary {
+                operator: BinaryTemporal::Until,
+                interval: within(2),
+                left: at(1),
+                right: at(2),
+            },
+            FormulaNode::Holds,
+            unary(UnaryTemporal::Eventually, within(3), 3),
+            FormulaNode::Holds,
+        ]
     };
-    let safety = || vec![
-        unary(UnaryTemporal::Always, None, 1),
-        FormulaNode::Not(at(2)),
-        FormulaNode::Holds,
-    ];
-    let liveness = || vec![unary(UnaryTemporal::Eventually, None, 1), FormulaNode::Holds];
+    let safety = || {
+        vec![
+            unary(UnaryTemporal::Always, None, 1),
+            FormulaNode::Not(at(2)),
+            FormulaNode::Holds,
+        ]
+    };
+    let liveness = || {
+        vec![
+            unary(UnaryTemporal::Eventually, None, 1),
+            FormulaNode::Holds,
+        ]
+    };
     let clause = |formula: Vec<FormulaNode>, activation, time_bound| {
         Clause {
             profile: TemporalProfile::Timed,

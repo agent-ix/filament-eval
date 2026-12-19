@@ -10,12 +10,12 @@ mod term;
 use filament_checked::node::Arithmetic;
 use filament_checked::NodeKind;
 use filament_eval::{Admission, CallFailure, FamilyOutcome, Signature, UnsupportedCause};
-use filament_exact::{Cancel, CancelCause, Outcome, SemanticStop, Stop, ValueType};
+use filament_exact::{Cancel, CancelCause, Outcome, ValueType};
 use filament_semantic_value::call::InputRefusal;
 use ix_trace_rs::trace;
 use term::{
-    bounds, bounds_with, call, call_with, completed_int, count_function, exec, int, int_type, key,
-    Body, Package,
+    bounds, bounds_with, call, completed_int, count_function, exec, int, int_type, key, Body,
+    Package,
 };
 
 fn count_package() -> Package {

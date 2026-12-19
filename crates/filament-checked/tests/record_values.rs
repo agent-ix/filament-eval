@@ -23,10 +23,7 @@ use filament_checked::model::refinement::{
 use filament_checked::model::temporal::{TemporalProfile, TimeSourceKind};
 use filament_checked::node::CheckedLiteral;
 use filament_checked::{CheckedBody, NodeKind};
-use filament_exact::{
-    EffectiveId, NodeKey, Rational, Value,
-    ValueType,
-};
+use filament_exact::{EffectiveId, NodeKey, Rational, Value, ValueType};
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner, OperationClauseKind};
 use filament_semantic_value::protocol::ProtocolNodeKind;
 use filament_semantic_value::quantity::{IdentifiedUnit, UnitTable};
@@ -88,21 +85,17 @@ fn second() -> IdentifiedUnit {
         )
         .expect("a root unit"),
     )]);
-    let graph = UnitGraph::from_checked_nodes(&dimensions, &units, &common::bounds(), &common::storage())
-        .expect("an admitted graph");
+    let graph =
+        UnitGraph::from_checked_nodes(&dimensions, &units, &common::bounds(), &common::storage())
+            .expect("an admitted graph");
     let unit = UnitTable::declared(&graph, &common::bounds(), &common::storage())
         .expect("a unit table")
         .into_iter()
         .next()
         .expect("the declared unit");
-    IdentifiedUnit::new(
-        unit,
-        IDENTITY_LIMITS,
-        &common::bounds(),
-        &common::storage(),
-    )
-    .expect("within bounds")
-    .expect("an identified unit")
+    IdentifiedUnit::new(unit, IDENTITY_LIMITS, &common::bounds(), &common::storage())
+        .expect("within bounds")
+        .expect("an identified unit")
 }
 
 #[trace("FR-400-AC-31")]

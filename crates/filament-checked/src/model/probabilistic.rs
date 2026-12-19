@@ -425,7 +425,11 @@ impl CheckedTemporalFormula {
 
 /// A bounded probabilistic event.
 #[derive(Debug)]
-#[allow(missing_docs)]
+#[allow(
+    missing_docs,
+    clippy::large_enum_variant,
+    reason = "bounded numbers are held inline; boxing them costs an allocation per node"
+)]
 pub enum Event {
     /// A checked bounded temporal formula.
     Formula {

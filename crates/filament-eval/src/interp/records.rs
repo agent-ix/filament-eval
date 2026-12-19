@@ -59,20 +59,17 @@ pub(crate) fn step(
                 .count();
             let mut values = machine.pop_many(present)?.into_iter();
             let types = machine.unit.scope.types();
-            let declared = match types.composite(
-                declaration,
-                machine.exec.bounds(),
-                machine.exec.builder(),
-            ) {
-                Err(stop) => return Ok(machine.finish(node, Outcome::Stopped(stop))),
-                Ok(Some(declaration)) => match declaration.shape() {
-                    CompositeShape::Record(fields) => fields,
-                    CompositeShape::Tuple(_) | CompositeShape::Union(_) => {
-                        return Err(fault("record-declaration-not-a-record"));
-                    }
-                },
-                Ok(None) => return Err(fault("record-declaration-unknown")),
-            };
+            let declared =
+                match types.composite(declaration, machine.exec.bounds(), machine.exec.builder()) {
+                    Err(stop) => return Ok(machine.finish(node, Outcome::Stopped(stop))),
+                    Ok(Some(declaration)) => match declaration.shape() {
+                        CompositeShape::Record(fields) => fields,
+                        CompositeShape::Tuple(_) | CompositeShape::Union(_) => {
+                            return Err(fault("record-declaration-not-a-record"));
+                        }
+                    },
+                    Ok(None) => return Err(fault("record-declaration-unknown")),
+                };
             if declared.len() != slots.len() {
                 return Err(fault("record-slots-differ-from-declaration"));
             }
@@ -92,7 +89,12 @@ pub(crate) fn step(
                     }
                 }
             }
-            match types.evaluate_record(declaration.clone(), fields, machine.exec.bounds(), machine.exec.builder()) {
+            match types.evaluate_record(
+                declaration.clone(),
+                fields,
+                machine.exec.bounds(),
+                machine.exec.builder(),
+            ) {
                 Ok(outcome) => Ok(machine.finish(node, outcome)),
                 Err(_) => Err(fault("record-construction-refused")),
             }

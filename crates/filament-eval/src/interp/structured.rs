@@ -559,8 +559,13 @@ pub(crate) fn step(
 fn union_members<'m>(
     machine: &Machine<'m, '_>,
     declaration: &filament_exact::NodeKey,
-) -> Result<Result<&'m [filament_semantic_value::declaration::UnionMemberDeclaration], filament_exact::Stop>, InternalFault>
-{
+) -> Result<
+    Result<
+        &'m [filament_semantic_value::declaration::UnionMemberDeclaration],
+        filament_exact::Stop,
+    >,
+    InternalFault,
+> {
     let types = machine.unit.scope.types();
     match types.composite(declaration, machine.exec.bounds(), machine.exec.builder()) {
         Err(stop) => Ok(Err(stop)),

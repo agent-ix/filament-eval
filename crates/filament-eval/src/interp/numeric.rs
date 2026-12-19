@@ -13,9 +13,9 @@ use filament_checked::node::CheckedNode;
 use filament_checked::NodeKind;
 use filament_exact::{
     compare_ieee, evaluate_decimal, evaluate_ieee, evaluate_rational_arithmetic, ieee_to_exact,
-    ArithmeticOperator, Decimal, DecimalOperation, DecimalResult, DecimalType, IeeeComparison,
-    IeeeOperation, IeeeResult, IeeeValue, Integer, Outcome, Quantity, Rational,
-    RationalArithmetic, RoundingMode, Stop, StorageBudget, Value, ValueType, Bounds,
+    ArithmeticOperator, Bounds, Decimal, DecimalOperation, DecimalResult, DecimalType,
+    IeeeComparison, IeeeOperation, IeeeResult, IeeeValue, Integer, Outcome, Quantity, Rational,
+    RationalArithmetic, RoundingMode, Stop, StorageBudget, Value, ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::loss::{LocatedLoss, ValueLoss};
@@ -24,7 +24,7 @@ use filament_semantic_value::quantity::{
     QuantityTarget, UnitQuantity, UnitTable,
 };
 
-use super::machine::{fault, map_outcome, or_stop, stop, Flow, Machine};
+use super::machine::{fault, map_outcome, or_stop, Flow, Machine};
 use crate::exec::Exec;
 
 /// Whether this family evaluates `kind`.
@@ -347,8 +347,13 @@ fn ieee_arithmetic(
     operation: IeeeOperation,
     rounding: RoundingMode,
 ) -> Result<Flow, InternalFault> {
-    let outcome = evaluate_ieee(operation, rounding, machine.exec.bounds(), machine.exec.builder())
-        .map_err(|_| fault("ieee-operands-ill-typed"))?;
+    let outcome = evaluate_ieee(
+        operation,
+        rounding,
+        machine.exec.bounds(),
+        machine.exec.builder(),
+    )
+    .map_err(|_| fault("ieee-operands-ill-typed"))?;
     Ok(finish_ieee(machine, node, outcome))
 }
 
@@ -360,16 +365,15 @@ fn ieee_comparison(
 ) -> Result<Flow, InternalFault> {
     let operands = machine.pop_many(2)?;
     let (left, right) = (float(&operands[0])?, float(&operands[1])?);
-    let outcome = compare_ieee(comparison, left, right, machine.exec.bounds(), machine.exec.builder())
-        .map_err(|_| fault("ieee-operands-ill-typed"))?;
+    let outcome = compare_ieee(
+        comparison,
+        left,
+        right,
+        machine.exec.bounds(),
+        machine.exec.builder(),
+    )
+    .map_err(|_| fault("ieee-operands-ill-typed"))?;
     Ok(machine.finish(node, map_outcome(outcome, Value::Boolean)))
-}
-
-fn quantity(value: &Value) -> Result<&Quantity, InternalFault> {
-    match value {
-        Value::Quantity(quantity) => Ok(quantity),
-        _ => Err(fault("operand-not-quantity")),
-    }
 }
 
 /// The exact number that scales a quantity: an integer or a rational.
@@ -385,12 +389,8 @@ impl ScaleFactor {
         storage: &StorageBudget,
     ) -> Result<Result<Self, Stop>, InternalFault> {
         Ok(match value {
-            Value::Integer(integer) => integer
-                .checked_copy(bounds, storage)
-                .map(Self::Integer),
-            Value::Rational(rational) => rational
-                .checked_copy(bounds, storage)
-                .map(Self::Rational),
+            Value::Integer(integer) => integer.checked_copy(bounds, storage).map(Self::Integer),
+            Value::Rational(rational) => rational.checked_copy(bounds, storage).map(Self::Rational),
             Value::Decimal(decimal) => decimal
                 .representation()
                 .to_rational(bounds, storage)
@@ -498,18 +498,16 @@ fn convert_scalar(
                 Value::Integer(integer)
             }
             (ValueType::Rational(_), Value::Rational(rational)) => Value::Rational(rational),
-            (ValueType::Rational(_), Value::Integer(integer)) => {
-                Value::Rational(or_stop!(
-                    machine,
-                    node,
-                    Rational::from_parts(
-                        &integer,
-                        &Integer::one(),
-                        machine.exec.bounds(),
-                        machine.exec.builder()
-                    )
-                ))
-            }
+            (ValueType::Rational(_), Value::Integer(integer)) => Value::Rational(or_stop!(
+                machine,
+                node,
+                Rational::from_parts(
+                    &integer,
+                    &Integer::one(),
+                    machine.exec.bounds(),
+                    machine.exec.builder()
+                )
+            )),
             (ValueType::Integer | ValueType::Int(_), Value::Rational(rational))
                 if rational.is_integer() =>
             {
@@ -531,8 +529,12 @@ fn convert_scalar(
                 return Ok(decimal_to_rational(machine, node, &decimal));
             }
             (ValueType::Decimal(target), Value::Decimal(decimal)) => {
-                let outcome =
-                    evaluate_decimal(DecimalOperation::Round(&decimal), target, machine.exec.bounds(), machine.exec.builder());
+                let outcome = evaluate_decimal(
+                    DecimalOperation::Round(&decimal),
+                    target,
+                    machine.exec.bounds(),
+                    machine.exec.builder(),
+                );
                 return finish_decimal(machine, node, outcome);
             }
             (ValueType::Integer | ValueType::Int(_), Value::Decimal(decimal)) => {
@@ -560,12 +562,19 @@ fn convert_scalar(
                 else {
                     return Err(fault("convert-quantity-unit-unresolved"));
                 };
-                let outcome = convert_quantity(source, unit, &QuantityTarget::Exact, machine.exec.bounds(), machine.exec.builder())
-                    .map_err(|_| fault("convert-quantity-ill-typed"))?;
+                let outcome = convert_quantity(
+                    source,
+                    unit,
+                    &QuantityTarget::Exact,
+                    machine.exec.bounds(),
+                    machine.exec.builder(),
+                )
+                .map_err(|_| fault("convert-quantity-ill-typed"))?;
                 let outcome = match outcome {
                     Outcome::Completed(conversion) => match conversion.value() {
                         ConvertedValue::Exact(exact) => {
-                            match exact.checked_copy(machine.exec.bounds(), machine.exec.builder()) {
+                            match exact.checked_copy(machine.exec.bounds(), machine.exec.builder())
+                            {
                                 Ok(magnitude) => Outcome::Completed(Value::Quantity(
                                     Quantity::new(magnitude, id.clone()),
                                 )),
@@ -695,8 +704,12 @@ pub(crate) fn step(
             let operands = machine.pop_many(1)?;
             match &operands[0] {
                 Value::Decimal(source) => {
-                    let outcome =
-                        evaluate_decimal(DecimalOperation::Round(source), target, machine.exec.bounds(), machine.exec.builder());
+                    let outcome = evaluate_decimal(
+                        DecimalOperation::Round(source),
+                        target,
+                        machine.exec.bounds(),
+                        machine.exec.builder(),
+                    );
                     finish_decimal(machine, node, outcome)
                 }
                 Value::Integer(n) => integer_to_decimal(machine, node, n, target),
@@ -712,11 +725,8 @@ pub(crate) fn step(
                     if integral {
                         integer_to_decimal(machine, node, source.numerator(), target)
                     } else {
-                        let numerator = or_stop!(
-                            machine,
-                            node,
-                            decimal_of(source.numerator(), machine.exec)
-                        );
+                        let numerator =
+                            or_stop!(machine, node, decimal_of(source.numerator(), machine.exec));
                         let denominator = or_stop!(
                             machine,
                             node,
@@ -726,7 +736,7 @@ pub(crate) fn step(
                             DecimalOperation::Divide(&numerator, &denominator),
                             target,
                             machine.exec.bounds(),
-                machine.exec.builder(),
+                            machine.exec.builder(),
                         );
                         finish_decimal(machine, node, outcome)
                     }
@@ -762,7 +772,12 @@ pub(crate) fn step(
         }
         NodeKind::IeeeToRational(_, domain) => {
             let operands = machine.pop_many(1)?;
-            let outcome = ieee_to_exact(float(&operands[0])?, domain, machine.exec.bounds(), machine.exec.builder());
+            let outcome = ieee_to_exact(
+                float(&operands[0])?,
+                domain,
+                machine.exec.bounds(),
+                machine.exec.builder(),
+            );
             let outcome = match outcome {
                 Outcome::Completed(exact) => {
                     if let Some(loss) = exact.loss() {

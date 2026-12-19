@@ -8,7 +8,9 @@ use core::fmt;
 use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use ix_trace_rs::implements;
 
-use filament_exact::{Bounds, EffectiveId, Identifier, NodeKey, Origin, Stop, StorageBudget, ValueType};
+use filament_exact::{
+    Bounds, EffectiveId, Identifier, NodeKey, Origin, Stop, StorageBudget, ValueType,
+};
 use filament_semantic_value::declaration::TypeEnvironment;
 
 use crate::key::DeclarationKey;

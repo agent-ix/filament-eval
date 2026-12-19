@@ -26,6 +26,10 @@ use super::population::PopulationDomain;
 
 /// An admitted temporal interval.
 #[derive(Debug, Eq, Hash, PartialEq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "bounded numbers are held inline; boxing them costs an allocation per node"
+)]
 pub enum CheckedInterval {
     /// A discrete step interval.
     Steps(TemporalInterval),
@@ -510,8 +514,13 @@ impl TimedPropertyForm {
             .filter(|node| matches!(node, FormulaNode::Unary { .. } | FormulaNode::Binary { .. }))
             .all(|node| timed_interval(node).is_some_and(TimedInterval::is_bounded));
         if activation == Activation::Origin && only_interval_operators {
-            let mut horizon = Rational::from_parts(&Integer::zero(), &Integer::one(), bounds, storage)?;
-            for upper in nodes.iter().filter_map(timed_interval).filter_map(TimedInterval::upper) {
+            let mut horizon =
+                Rational::from_parts(&Integer::zero(), &Integer::one(), bounds, storage)?;
+            for upper in nodes
+                .iter()
+                .filter_map(timed_interval)
+                .filter_map(TimedInterval::upper)
+            {
                 horizon = match evaluate_rational_arithmetic(
                     RationalArithmetic::Add(&horizon, upper),
                     None,
@@ -724,7 +733,9 @@ impl CheckedTemporalClause {
         storage: &StorageBudget,
     ) -> Result<Self, Stop> {
         let timed_form = if time_bound {
-            Some(TimedPropertyForm::of(&formula, activation, bounds, storage)?)
+            Some(TimedPropertyForm::of(
+                &formula, activation, bounds, storage,
+            )?)
         } else {
             None
         };

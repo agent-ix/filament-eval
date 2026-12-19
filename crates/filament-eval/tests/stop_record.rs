@@ -5,12 +5,13 @@ mod support;
 
 use filament_eval::{Evaluation, Registry, SessionLimits, MAX_STACK_FRAMES};
 use ix_trace_rs::trace;
-use support::{
-    bounds, count, exec, int, native_nested_over, recursive_undefined, Toy,
-};
+use support::{bounds, count, exec, int, native_nested_over, recursive_undefined, Toy};
 
 fn record_of(evaluation: &Evaluation) -> &filament_eval::StopRecord {
-    evaluation.stop.as_deref().expect("a stopped evaluation carries a record")
+    evaluation
+        .stop
+        .as_deref()
+        .expect("a stopped evaluation carries a record")
 }
 
 #[trace("TC-009", "FR-020-AC-5")]
@@ -67,7 +68,13 @@ fn the_frame_stack_returns_to_its_starting_height_after_a_terminal_result() {
     let mut registry = Registry::new(Toy::default());
     // A completed application leaves nothing behind.
     registry
-        .begin_call(count(), vec![int(3)], SessionLimits::default(), &(), &mut run)
+        .begin_call(
+            count(),
+            vec![int(3)],
+            SessionLimits::default(),
+            &(),
+            &mut run,
+        )
         .expect("admitted")
         .run()
         .expect("completes");
@@ -96,7 +103,13 @@ fn the_frame_stack_returns_to_its_starting_height_when_a_session_is_dropped() {
     let mut registry = Registry::new(Toy::default());
     {
         let mut session = registry
-            .begin_call(count(), vec![int(5)], SessionLimits::default(), &(), &mut run)
+            .begin_call(
+                count(),
+                vec![int(5)],
+                SessionLimits::default(),
+                &(),
+                &mut run,
+            )
             .expect("admitted");
         for _ in 0..4 {
             match session.step() {
@@ -118,7 +131,11 @@ fn the_frame_stack_returns_to_its_starting_height_when_a_session_is_dropped() {
         .run()
         .expect("an undefined body is an evaluation");
     let record = record_of(&stopped);
-    assert_eq!(record.frames.len(), 3, "no frame of the dropped session remains");
+    assert_eq!(
+        record.frames.len(),
+        3,
+        "no frame of the dropped session remains"
+    );
     assert_eq!(record.depth, 2);
 }
 

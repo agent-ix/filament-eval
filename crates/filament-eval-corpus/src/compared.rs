@@ -7,11 +7,10 @@ use std::collections::BTreeSet;
 use filament_eval::{CallFailure, Evaluation, FamilyOutcome, FamilyResult};
 use filament_exact::{
     Bounds, Cancel, Needed, Outcome, SemanticStop, Stop, StorageBudget, StorageClass, Undefined,
-    ValueLimits, Value as Kernel,
+    Value as Kernel, ValueLimits,
 };
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner, OperationClauseKind};
 use filament_semantic_value::loss::{LocatedLoss, ValueLoss};
-use ix_trace_rs::implements;
 use serde_json::{Map, Value};
 
 use crate::encode::{dec, is_canonical_u64, jcs, token};

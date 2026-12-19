@@ -14,9 +14,9 @@ use filament_exact::{
 };
 use filament_semantic_value::catalog::InternalFault;
 
-use crate::exec::Exec;
 use super::dispatch::{control_kinds, integer_kinds, later_family_kinds, record_kinds};
 use super::machine::{fault, map_outcome, Flow, Machine};
+use crate::exec::Exec;
 
 /// Whether this family evaluates `kind`.
 pub(crate) fn handles(kind: &NodeKind) -> bool {
@@ -90,8 +90,12 @@ pub(crate) fn step(
                 Arithmetic::Subtract => IntegerArithmetic::Subtract(left, right),
                 Arithmetic::Multiply => IntegerArithmetic::Multiply(left, right),
             };
-            let outcome =
-                evaluate_integer_arithmetic(operation, bound(node.value_type()), machine.exec.bounds(), machine.exec.builder());
+            let outcome = evaluate_integer_arithmetic(
+                operation,
+                bound(node.value_type()),
+                machine.exec.bounds(),
+                machine.exec.builder(),
+            );
             Ok(machine.finish(node, map_outcome(outcome, Value::Integer)))
         }
         NodeKind::Negate(_) => {
@@ -101,7 +105,7 @@ pub(crate) fn step(
                 IntegerArithmetic::Negate(operand),
                 bound(node.value_type()),
                 machine.exec.bounds(),
- machine.exec.builder(),
+                machine.exec.builder(),
             );
             Ok(machine.finish(node, map_outcome(outcome, Value::Integer)))
         }
@@ -127,7 +131,7 @@ pub(crate) fn step(
                     divisor,
                     &domain,
                     machine.exec.bounds(),
- machine.exec.builder(),
+                    machine.exec.builder(),
                 ),
                 (IntegerDivisionOperator::Rem, Some(law)) => divide(
                     law.profile(),
@@ -136,7 +140,7 @@ pub(crate) fn step(
                     divisor,
                     &domain,
                     machine.exec.bounds(),
- machine.exec.builder(),
+                    machine.exec.builder(),
                 ),
                 (IntegerDivisionOperator::Div | IntegerDivisionOperator::Rem, None) => {
                     return Err(fault("division-without-admitted-law"));
@@ -152,7 +156,7 @@ pub(crate) fn step(
                         *operator,
                         OrderedOperands::Integers(left, right),
                         machine.exec.bounds(),
- machine.exec.builder(),
+                        machine.exec.builder(),
                     )
                 }
                 (OrderedKind::Rationals, Value::Rational(left), Value::Rational(right)) => {
@@ -160,7 +164,7 @@ pub(crate) fn step(
                         *operator,
                         OrderedOperands::Rationals(left, right),
                         machine.exec.bounds(),
- machine.exec.builder(),
+                        machine.exec.builder(),
                     )
                 }
                 (OrderedKind::Decimals, Value::Decimal(left), Value::Decimal(right)) => {
@@ -168,7 +172,7 @@ pub(crate) fn step(
                         *operator,
                         OrderedOperands::Decimals(left, right),
                         machine.exec.bounds(),
- machine.exec.builder(),
+                        machine.exec.builder(),
                     )
                 }
                 _ => return Err(fault("order-operands-do-not-match-kind")),
@@ -182,7 +186,7 @@ pub(crate) fn step(
                 &operands[0],
                 &operands[1],
                 machine.exec.bounds(),
- machine.exec.builder(),
+                machine.exec.builder(),
             );
             Ok(machine.finish(node, map_outcome(outcome, Value::Boolean)))
         }

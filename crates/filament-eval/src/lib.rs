@@ -39,8 +39,8 @@ mod body;
 pub mod bytes;
 mod cause;
 mod closure;
-mod copy_value;
 pub mod collection;
+mod copy_value;
 mod exec;
 mod integer;
 pub mod interp;
@@ -61,9 +61,7 @@ pub use cause::{
     StepIdentityProjectRefusal, StepIdentityProjectRefused, StepReadNoProtocolPosition,
 };
 pub use closure::{BindFailure, CheckedClosure, RequestRefusal};
-pub use exec::{
-    Exec, FrameRecord, StopAtStep, StopRecord, StorageLimits, MAX_STACK_FRAMES,
-};
+pub use exec::{Exec, FrameRecord, StopAtStep, StopRecord, StorageLimits, MAX_STACK_FRAMES};
 pub use filament_semantic_value::admission::ObservationAdmission;
 pub use integer::modulo;
 pub use interp::structured::project_step_identity;

@@ -28,7 +28,13 @@ fn run(pending_bytes: u64, depth: u64) -> (Result<Evaluation, CallFailure>, u64)
     );
     let mut registry = Registry::new(Toy::default());
     let result = registry
-        .begin_call(count(), vec![int(depth)], SessionLimits::default(), &(), &mut exec)
+        .begin_call(
+            count(),
+            vec![int(depth)],
+            SessionLimits::default(),
+            &(),
+            &mut exec,
+        )
         .and_then(filament_eval::Session::run);
     (result, exec.pending().live())
 }
@@ -119,7 +125,13 @@ fn a_dropped_mid_run_session_leaves_no_live_bytes() {
     let mut registry = Registry::new(Toy::default());
     {
         let mut session = registry
-            .begin_call(count(), vec![int(8)], SessionLimits::default(), &(), &mut exec)
+            .begin_call(
+                count(),
+                vec![int(8)],
+                SessionLimits::default(),
+                &(),
+                &mut exec,
+            )
             .expect("admitted");
         for _ in 0..6 {
             match session.step() {

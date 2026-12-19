@@ -185,8 +185,7 @@ pub fn remove_one(
             )));
         }
         let mut repeated = false;
-        if let (CollectionKind::Bag, Some(previous)) = (source.collection_type().kind(), previous)
-        {
+        if let (CollectionKind::Bag, Some(previous)) = (source.collection_type().kind(), previous) {
             match compare_keys(previous, member, exec.bounds(), exec.builder()) {
                 Ok(order) => repeated = order == Some(Ordering::Equal),
                 Err(stop) => return Ok(RemovalOutcome::Kernel(Outcome::Stopped(stop))),

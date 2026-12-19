@@ -6,15 +6,11 @@
 //! both, and clone and equality of a write, follow that nest from a heap
 //! stack.
 
-use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::convert::Infallible;
 use core::fmt;
-use core::marker::PhantomData;
-use core::ops::ControlFlow;
 
-use filament_walk::{drop_children, walk, Children, Walk};
+use filament_walk::drop_children;
 use ix_trace_rs::implements;
 
 use super::{CheckedClockFamily, CheckedClockGuardPart, CheckedClockWritten};

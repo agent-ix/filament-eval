@@ -7,14 +7,11 @@
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
-use core::convert::Infallible;
 use core::fmt;
-use core::marker::PhantomData;
-use core::ops::ControlFlow;
 
 use filament_exact::NodeKey;
 use filament_semantic_value::provenance::OccurrenceKey;
-use filament_walk::{drop_children, walk, Children, Walk};
+use filament_walk::drop_children;
 use ix_trace_rs::implements;
 
 use crate::debug_nest::{debug_nest, DebugField, DebugNode};
@@ -115,8 +112,6 @@ impl CheckedPredicate {
     pub fn reads_clock(&self) -> bool {
         self.clock.is_some()
     }
-
-
 }
 
 impl StatePredicate for CheckedPredicate {

@@ -13,10 +13,10 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
 
 use crate::body::{BodyFailure, Transition};
-use crate::exec::Exec;
-use crate::origins::OriginScope;
 use crate::closure::{BindFailure, CheckedClosure, RequestRefusal};
+use crate::exec::Exec;
 use crate::live_context::LiveContext;
+use crate::origins::OriginScope;
 use crate::result::{CallFailure, Evaluation};
 use crate::signature::Signature;
 
@@ -265,9 +265,7 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
             }),
             InterpInput::Clause(request) => {
                 let task = clause::bind(&self.units, request)?;
-                let slots = task
-                    .frame(parameters, exec)
-                    .map_err(BindFailure::Stopped)?;
+                let slots = task.frame(parameters, exec).map_err(BindFailure::Stopped)?;
                 let state = State {
                     work: alloc::vec![Work {
                         node: task.root(),
@@ -304,12 +302,7 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
                     .functions
                     .function_state(*function)
                     .ok_or_else(|| fault("function-outside-closure"))?;
-                (
-                    function.body().body(),
-                    view,
-                    None,
-                    OriginScope::Unit(*unit),
-                )
+                (function.body().body(), view, None, OriginScope::Unit(*unit))
             }
             Source::Expression(checked) => {
                 expression = Arc::clone(checked);

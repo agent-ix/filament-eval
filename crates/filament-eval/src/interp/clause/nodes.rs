@@ -170,7 +170,12 @@ pub(super) fn step(
                 return Err(fault("population-objects-not-a-collection"));
             };
             let occurrences = members.into_iter().map(Value::Reference).collect();
-            let outcome = form(collection_type, occurrences, machine.exec.bounds(), machine.exec.builder());
+            let outcome = form(
+                collection_type,
+                occurrences,
+                machine.exec.bounds(),
+                machine.exec.builder(),
+            );
             Ok(machine.finish(node, outcome))
         }
         NodeKind::History {

@@ -138,7 +138,7 @@ fn population_objects_forms_the_members_in_the_environment_order() {
 #[test]
 #[trace("FR-017-AC-4")]
 fn population_objects_is_the_same_on_ten_runs() {
-    let members = vec![reference("a"), reference("b"), reference("c")];
+    let members = [reference("a"), reference("b"), reference("c")];
     let mut runs = Vec::new();
     for _ in 0..10 {
         let environment = Arc::new(StubEnvironment::default().own_population(
@@ -323,7 +323,7 @@ fn population_objects_reports_the_read_before_the_formation_stops() {
 fn history_expression(object: &ObjectReference) -> (Arc<CheckedExpression>, usize) {
     let mut body = Body::new();
     let operand = body.literal(
-        Value::Reference(copy_reference(&object)),
+        Value::Reference(copy_reference(object)),
         ValueType::Reference(object_type()),
     );
     let node = body.add(

@@ -15,9 +15,7 @@ use filament_checked::model::task::ClockOp;
 use filament_checked::model::timed::{CheckedClockConstraint, ClockId};
 use filament_checked::node::CheckedLiteral;
 use filament_checked::{CheckedBody, NodeKind};
-use filament_exact::{
-    NodeKey, Value, ValueType,
-};
+use filament_exact::{NodeKey, Value, ValueType};
 use filament_semantic_value::location::OperationClauseKind;
 use filament_semantic_value::provenance::OccurrenceKey;
 use ix_trace_rs::trace;
@@ -27,10 +25,7 @@ fn node(name: &str) -> NodeKey {
 }
 
 fn claim() -> OccurrenceKey {
-    OccurrenceKey::new(
-        node("claim"),
-        common::origin("claim", 0),
-    )
+    OccurrenceKey::new(node("claim"), common::origin("claim", 0))
 }
 
 fn body() -> CheckedBody {

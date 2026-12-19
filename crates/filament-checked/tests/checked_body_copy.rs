@@ -205,18 +205,21 @@ fn the_admitting_bound_grows_with_the_arena_and_the_argument_lists() {
         "the bound {arena} covers {NODES} copied nodes"
     );
     let zero: NodeId = construct::node_id(0);
-    let wide = body(vec![
-        literal(at("f")),
-        (
-            NodeKind::Call {
-                function: 0,
-                arguments: vec![zero; ARGUMENTS],
-            },
-            ValueType::Boolean,
-            at("f"),
-        ),
-    ]);
-    let narrow = body(vec![literal(at("f")), literal(at("f"))]);
+    let call = |arguments| {
+        body(vec![
+            literal(at("f")),
+            (
+                NodeKind::Call {
+                    function: 0,
+                    arguments,
+                },
+                ValueType::Boolean,
+                at("f"),
+            ),
+        ])
+    };
+    let wide = call(vec![zero; ARGUMENTS]);
+    let narrow = call(vec![]);
     let wide_bound = admitting_bound(|s| wide.checked_copy(&bounds, s));
     let narrow_bound = admitting_bound(|s| narrow.checked_copy(&bounds, s));
     assert!(

@@ -16,11 +16,11 @@ use filament_checked::node::{Arithmetic, Visit};
 use filament_checked::NodeKind;
 use filament_eval::{CallFailure, Evaluation, UnsupportedCause};
 use filament_exact::{
-    CollectionKind, Integer, OrderingOperator, Outcome, Refusal, SemanticStop, Stop, Undefined,
-    Value, ValueType,
+    Bounds, Cancel, CollectionKind, Integer, LimitKind, Needed, OrderingOperator, Outcome, Refusal,
+    SemanticStop, Stop, Undefined, Value, ValueLimits, ValueType,
 };
 use ix_trace_rs::trace;
-use term::{big, copy_type, evaluate, expression, int_type, Body, Package};
+use term::{big, bounds, copy_type, evaluate, expression, int_type, storage, Body, Package};
 
 use coll::{
     collection_of, collection_result, contains, drop_first, flatten, fold, integers, literal,
@@ -751,8 +751,8 @@ fn bytes_length_and_concat_read_octets() {
     let result = run(
         body,
         vec![
-            (ValueType::Bytes, Value::Bytes(vec![0x00, 0xff])),
-            (ValueType::Bytes, Value::Bytes(vec![0x01])),
+            (ValueType::Bytes, bytes(&[0x00, 0xff])),
+            (ValueType::Bytes, bytes(&[0x01])),
         ],
     );
     assert_eq!(int_result(&result.expect("evaluates")), Some(big(3)));
@@ -764,14 +764,84 @@ fn bytes_length_and_concat_read_octets() {
     let result = run(
         body,
         vec![
-            (ValueType::Bytes, Value::Bytes(vec![0x00, 0xff])),
-            (ValueType::Bytes, Value::Bytes(vec![0x01])),
+            (ValueType::Bytes, bytes(&[0x00, 0xff])),
+            (ValueType::Bytes, bytes(&[0x01])),
         ],
     );
     assert!(matches!(
         result.expect("evaluates").outcome,
         filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(Value::Bytes(bytes)))
-            if bytes == [0x00, 0xff, 0x01]
+            if bytes.as_slice() == [0x00, 0xff, 0x01]
+    ));
+}
+
+/// Evaluate `left ++ right` with at most `limit` text-input bytes per value.
+fn concat_under_limit(limit: u64, left: &[u8], right: &[u8]) -> Evaluation {
+    let mut body = Body::new();
+    let left_node = body.local(0, ValueType::Bytes);
+    let right_node = body.local(1, ValueType::Bytes);
+    body.add(
+        NodeKind::BytesConcat(left_node, right_node),
+        ValueType::Bytes,
+    );
+    let bounds = Bounds::new(
+        ValueLimits {
+            text_input_bytes: limit,
+            ..term::limits()
+        },
+        Cancel::new(),
+    );
+    let (types, values): (Vec<_>, Vec<_>) = [
+        (ValueType::Bytes, bytes(left)),
+        (ValueType::Bytes, bytes(right)),
+    ]
+    .into_iter()
+    .unzip();
+    term::evaluate_under(
+        &bounds,
+        &package(),
+        expression(types, body.finish()),
+        values,
+    )
+    .expect("evaluates")
+}
+
+#[test]
+#[trace("FR-015-AC-10")]
+fn bytes_concat_over_the_text_limit_stops_with_the_needed_length() {
+    let evaluation = concat_under_limit(4, &[0, 1, 2], &[3, 4]);
+    assert!(matches!(
+        evaluation.outcome,
+        filament_eval::FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::TextInputBytes,
+            bound: 4,
+            needed: Needed::Exact(5),
+        }))
+    ));
+}
+
+#[test]
+#[trace("FR-015-AC-10")]
+fn bytes_concat_that_exactly_fits_the_text_limit_completes() {
+    let evaluation = concat_under_limit(4, &[0, 1], &[2, 3]);
+    assert!(matches!(
+        evaluation.outcome,
+        filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(Value::Bytes(joined)))
+            if joined.as_slice() == [0, 1, 2, 3]
+    ));
+}
+
+#[test]
+#[trace("FR-015-AC-10")]
+fn bytes_concat_one_byte_over_the_text_limit_stops() {
+    let evaluation = concat_under_limit(3, &[0, 1], &[2, 3]);
+    assert!(matches!(
+        evaluation.outcome,
+        filament_eval::FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::TextInputBytes,
+            bound: 3,
+            needed: Needed::Exact(4),
+        }))
     ));
 }
 
@@ -839,4 +909,8 @@ fn map_conversion_and_only_stay_typed_unsupported() {
         )],
     );
     assert_eq!(form, "query");
+}
+
+fn bytes(octets: &[u8]) -> Value {
+    Value::bytes(octets, &bounds(), &storage()).expect("the fixture bytes are admitted")
 }

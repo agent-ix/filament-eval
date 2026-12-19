@@ -15,7 +15,6 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
 use ix_trace_rs::implements;
 
-use crate::copy_value::copy_value;
 use crate::exec::Exec;
 use crate::interp::machine::fault;
 use crate::origins::OriginScope;
@@ -187,7 +186,7 @@ impl ClauseTask {
                 .iter()
                 .map(|slot| {
                     slot.as_ref()
-                        .map(|value| copy_value(value, exec.entry_bounds(), exec.builder()))
+                        .map(|value| value.checked_copy(exec.entry_bounds(), exec.builder()))
                         .transpose()
                 })
                 .collect::<Result<Vec<_>, Stop>>()?,

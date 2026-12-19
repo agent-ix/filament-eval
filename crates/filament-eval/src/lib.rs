@@ -40,7 +40,6 @@ pub mod bytes;
 mod cause;
 mod closure;
 pub mod collection;
-mod copy_value;
 mod exec;
 mod integer;
 pub mod interp;

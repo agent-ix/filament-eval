@@ -4,8 +4,8 @@
 use filament_eval::{CallFailure, Evaluation, FamilyOutcome};
 use filament_eval_corpus::ComparedRecord;
 use filament_exact::{
-    CancelCause, CheckedInvariantCause, Integer, LimitKind, Needed, Outcome, Refusal, SemanticStop,
-    Stop, Undefined, Value,
+    Bounds, Cancel, CancelCause, CheckedInvariantCause, Integer, LimitKind, Needed, Outcome,
+    Refusal, SemanticStop, Stop, StorageBudget, StorageClass, Undefined, Value, ValueLimits,
 };
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
@@ -159,9 +159,23 @@ fn compared_record_forms_for_each_outcome_arm() {
 #[trace("TC-008", "FR-018-AC-5")]
 #[test]
 fn non_boolean_integer_completion_is_unencodable_value() {
-    let run = Ok(evaluation(Outcome::Completed(Value::String(
-        "x".to_owned(),
-    ))));
+    let limit = u64::MAX / 2;
+    let bounds = Bounds::new(
+        ValueLimits {
+            integer_bits: limit,
+            decimal_digits: limit,
+            scale_expansion: limit,
+            text_input_bytes: limit,
+            text_scalars: limit,
+            normalized_scalars: limit,
+            unit_edges: limit,
+            value_occurrences: limit,
+        },
+        Cancel::new(),
+    );
+    let storage = StorageBudget::new(StorageClass::Workspace, limit);
+    let text = Value::string("x", &bounds, &storage).expect("the fixture string is admitted");
+    let run = Ok(evaluation(Outcome::Completed(text)));
     let refused = ComparedRecord::build(&run).expect_err("a string is not encodable");
     assert_eq!(refused.kind, "string");
 }

@@ -12,7 +12,6 @@ use filament_exact::{
 };
 use filament_semantic_value::declaration::{EnvironmentError, EnvironmentFailure, TypeEnvironment};
 
-use crate::copy_value::copy_value;
 use crate::exec::Exec;
 
 /// A failure before the collection kernel produces an evaluation outcome.
@@ -78,7 +77,7 @@ fn copy_all<'v>(
     exec: &Exec<'_>,
 ) -> Result<Vec<Value>, Stop> {
     values
-        .map(|value| copy_value(value, exec.bounds(), exec.builder()))
+        .map(|value| value.checked_copy(exec.bounds(), exec.builder()))
         .collect()
 }
 

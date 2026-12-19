@@ -86,7 +86,7 @@ impl DispatchTable {
 ///
 /// This descriptor records the admitted signature and selected table. It
 /// carries no source, checking, or dispatch behavior.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct DispatchOperation {
     /// The receiver's required static type, by its effective identity.
     pub receiver_type: EffectiveId,

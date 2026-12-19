@@ -6,7 +6,28 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use filament_exact::NodeKey;
-use filament_semantic_value::node_table::structural_hash;
+use core::hash::{Hash, Hasher};
+
+/// The cached structural word a node key writes into a hasher.
+fn structural_hash(key: &NodeKey) -> u64 {
+    struct Word(u64);
+    impl Hasher for Word {
+        fn finish(&self) -> u64 {
+            self.0
+        }
+        fn write(&mut self, bytes: &[u8]) {
+            for byte in bytes {
+                self.0 = self.0.rotate_left(8) ^ u64::from(*byte);
+            }
+        }
+        fn write_u64(&mut self, word: u64) {
+            self.0 ^= word;
+        }
+    }
+    let mut word = Word(0);
+    key.hash(&mut word);
+    word.finish()
+}
 
 /// Table positions by the structural hash of the node key each holds.
 ///

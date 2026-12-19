@@ -179,7 +179,7 @@ impl fmt::Display for TerminalMismatch {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let key = |key: &Option<NodeKey>| {
             key.as_ref()
-                .map_or_else(|| String::from("none"), ToString::to_string)
+                .map_or_else(|| String::from("none"), |key| alloc::format!("{key:?}"))
         };
         write!(
             f,

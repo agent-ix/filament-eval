@@ -10,6 +10,7 @@ use core::cmp::Ordering;
 use core::fmt;
 
 use filament_exact::{
+    Bounds, Stop, StorageBudget,
     ArithmeticOperator, CollectionType, DecimalType, EffectiveId, FieldValue, IntegerInterval,
     MapType, NodeKey, OrderingOperator, RationalDomain, RoundingMode, Value, ValueType,
 };
@@ -221,37 +222,43 @@ pub struct AuthoredBound {
 }
 
 /// A literal admitted by checking. The value is borrowed by a node read.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct CheckedLiteral(pub Value);
 
-impl PartialEq for CheckedLiteral {
-    fn eq(&self, other: &Self) -> bool {
+impl CheckedLiteral {
+    /// Whether both literals are the same value, under the caller's bounds.
+    pub fn equals(
+        &self,
+        other: &Self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop> {
         let mut pending = alloc::vec![(&self.0, &other.0)];
         while let Some((left, right)) = pending.pop() {
             match (left, right) {
                 (Value::Float(a), Value::Float(b)) => {
                     if a.width() != b.width() || a.bits() != b.bits() {
-                        return false;
+                        return Ok(false);
                     }
                 }
                 (Value::Population(a), Value::Population(b)) => {
                     if a != b {
-                        return false;
+                        return Ok(false);
                     }
                 }
                 (Value::Option(a), Value::Option(b)) => {
                     if a.payload_type() != b.payload_type() {
-                        return false;
+                        return Ok(false);
                     }
                     match (a.payload(), b.payload()) {
                         (None, None) => {}
                         (Some(a), Some(b)) => pending.push((a, b)),
-                        _ => return false,
+                        _ => return Ok(false),
                     }
                 }
                 (Value::Composite(a), Value::Composite(b)) => {
                     if a.declaration() != b.declaration() || a.slots().len() != b.slots().len() {
-                        return false;
+                        return Ok(false);
                     }
                     for (a, b) in a.slots().iter().zip(b.slots()) {
                         match (a, b) {
@@ -260,7 +267,7 @@ impl PartialEq for CheckedLiteral {
                             }
                             (FieldValue::Absent, FieldValue::Absent)
                             | (FieldValue::Null, FieldValue::Null) => {}
-                            _ => return false,
+                            _ => return Ok(false),
                         }
                     }
                 }
@@ -268,15 +275,15 @@ impl PartialEq for CheckedLiteral {
                     if a.collection_type() != b.collection_type()
                         || a.elements().len() != b.elements().len()
                     {
-                        return false;
+                        return Ok(false);
                     }
                     pending.extend(a.elements().iter().zip(b.elements()));
                 }
-                (a, b) if filament_exact::compare_keys(a, b) == Some(Ordering::Equal) => {}
-                _ => return false,
+                (a, b) if filament_exact::compare_keys(a, b, bounds, storage)? == Some(Ordering::Equal) => {}
+                _ => return Ok(false),
             }
         }
-        true
+        Ok(true)
     }
 }
 
@@ -327,7 +334,7 @@ pub enum Visit {
 ///
 /// The default child is an arena index. A borrowed read substitutes an
 /// owner-qualified handle and borrows the literal value.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub enum NodeKind<Child = NodeId, Literal = CheckedLiteral> {
     /// A literal value.
     Literal(Literal),
@@ -451,7 +458,7 @@ pub enum NodeKind<Child = NodeId, Literal = CheckedLiteral> {
     /// Checked equality schedule.
     Equality(
         EqualityOperator,
-        alloc::boxed::Box<CheckedEquality>,
+        alloc::sync::Arc<CheckedEquality>,
         Child,
         Child,
     ),
@@ -603,7 +610,7 @@ pub enum NodeKind<Child = NodeId, Literal = CheckedLiteral> {
         operand: Child,
     },
     /// Convert an equality operand's scalar.
-    ConvertScalar(EqualityOperand, Child),
+    ConvertScalar(alloc::sync::Arc<EqualityOperand>, Child),
     /// Convert a Text or String operand to a numeric value.
     ConvertText(ValueType, Child),
     /// Convert an IEEE value to an exact rational.
@@ -791,7 +798,7 @@ pub enum NodeKind<Child = NodeId, Literal = CheckedLiteral> {
 ///
 /// Its fields are private so downstream code can read checked nodes but only
 /// the checker can construct them through the `construct` feature.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct Node {
     kind: NodeKind<NodeId>,
     value_type: ValueType,
@@ -902,7 +909,6 @@ impl fmt::Debug for BodyLookupKey {
 /// Nodes refer to children by arena index, so reading or cloning a deep body
 /// does not recurse through the expression tree. Only the checker constructs
 /// a body; callers can read it through [`CheckedNode`].
-#[derive(Clone)]
 pub struct CheckedBody {
     nodes: Vec<Node>,
     identity: BodyIdentity,
@@ -914,12 +920,6 @@ impl fmt::Debug for CheckedBody {
             .debug_struct("CheckedBody")
             .field("nodes", &self.nodes)
             .finish()
-    }
-}
-
-impl PartialEq for CheckedBody {
-    fn eq(&self, other: &Self) -> bool {
-        self.nodes == other.nodes
     }
 }
 
@@ -1169,14 +1169,23 @@ impl<'a> CheckedNode<'a> {
     }
 
     /// Read this node with each child qualified by the same owning body.
-    pub fn read(self) -> NodeRead<'a, CheckedNode<'a>> {
+    pub fn read(
+        self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<NodeRead<'a, CheckedNode<'a>>, Stop> {
         let node = self.stored();
-        NodeRead::from_stored(&node.kind, &node.value_type, &node.location, |id| {
-            CheckedNode {
+        NodeRead::from_stored(
+            &node.kind,
+            &node.value_type,
+            &node.location,
+            |id| CheckedNode {
                 body: self.body,
                 id: *id,
-            }
-        })
+            },
+            bounds,
+            storage,
+        )
     }
 
     /// The direct operands in evaluation order.
@@ -1235,7 +1244,7 @@ impl<'a> CheckedNode<'a> {
 ///     admitted_only(&read);
 /// }
 /// ```
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct NodeRead<'a, Child> {
     /// The canonical operation, with owner-qualified child handles.
     pub operation: NodeKind<Child, &'a Value>,
@@ -1269,12 +1278,14 @@ impl<'a, Child> NodeRead<'a, Child> {
         value_type: &'a ValueType,
         location: &'a ExpressionLocation,
         child: impl FnMut(&'a NodeId) -> Child,
-    ) -> Self {
-        Self {
-            operation: operation.map_ref(child, |literal| &literal.0),
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        Ok(Self {
+            operation: operation.map_ref(child, |literal| &literal.0, bounds, storage)?,
             value_type,
             location,
-        }
+        })
     }
 }
 
@@ -1286,9 +1297,11 @@ impl<Child, Literal> NodeKind<Child, Literal> {
         &'a self,
         mut child: impl FnMut(&'a Child) -> MappedChild,
         literal: impl FnOnce(&'a Literal) -> MappedLiteral,
-    ) -> NodeKind<MappedChild, MappedLiteral> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<NodeKind<MappedChild, MappedLiteral>, Stop> {
         use NodeKind as K;
-        match self {
+        Ok(match self {
             K::Literal(value) => K::Literal(literal(value)),
             K::ReferenceLiteral {
                 object_type,
@@ -1297,7 +1310,7 @@ impl<Child, Literal> NodeKind<Child, Literal> {
                 object_type: object_type.clone(),
                 identity: identity.clone(),
             },
-            K::Coerce(value, domain) => K::Coerce(child(value), domain.clone()),
+            K::Coerce(value, domain) => K::Coerce(child(value), domain.checked_copy(bounds, storage)?),
             K::Local(slot) => K::Local(*slot),
             K::Let {
                 slot,
@@ -1339,7 +1352,7 @@ impl<Child, Literal> NodeKind<Child, Literal> {
             } => K::Divide {
                 left: child(left),
                 right: child(right),
-                domain: domain.clone(),
+                domain: domain.checked_copy(bounds, storage)?,
             },
             K::Rational {
                 operator,
@@ -1350,9 +1363,9 @@ impl<Child, Literal> NodeKind<Child, Literal> {
                 operator: *operator,
                 left: child(left),
                 right: child(right),
-                domain: domain.clone(),
+                domain: domain.checked_copy(bounds, storage)?,
             },
-            K::RationalNegate(value, domain) => K::RationalNegate(child(value), domain.clone()),
+            K::RationalNegate(value, domain) => K::RationalNegate(child(value), domain.checked_copy(bounds, storage)?),
             K::Decimal {
                 operator,
                 left,
@@ -1362,9 +1375,9 @@ impl<Child, Literal> NodeKind<Child, Literal> {
                 operator: *operator,
                 left: child(left),
                 right: child(right),
-                target: target.clone(),
+                target: target.checked_copy(bounds, storage)?,
             },
-            K::DecimalNegate(value, target) => K::DecimalNegate(child(value), target.clone()),
+            K::DecimalNegate(value, target) => K::DecimalNegate(child(value), target.checked_copy(bounds, storage)?),
             K::Ieee(op, rounding, left, right) => {
                 K::Ieee(*op, *rounding, child(left), child(right))
             }
@@ -1386,7 +1399,7 @@ impl<Child, Literal> NodeKind<Child, Literal> {
             },
             K::QuantityNegate(value) => K::QuantityNegate(child(value)),
             K::QuantityPower(base, exponent) => K::QuantityPower(child(base), child(exponent)),
-            K::ConvertDecimal(value, target) => K::ConvertDecimal(child(value), target.clone()),
+            K::ConvertDecimal(value, target) => K::ConvertDecimal(child(value), target.checked_copy(bounds, storage)?),
             K::Order(op, kind, left, right) => K::Order(*op, *kind, child(left), child(right)),
             K::Equality(op, checked, left, right) => {
                 K::Equality(*op, checked.clone(), child(left), child(right))
@@ -1525,23 +1538,23 @@ impl<Child, Literal> NodeKind<Child, Literal> {
                 collection_type,
                 elements,
             } => K::Collection {
-                collection_type: collection_type.clone(),
+                collection_type: collection_type.checked_copy(bounds, storage)?,
                 elements: elements.iter().map(&mut child).collect(),
             },
             K::Map { map_type, entries } => K::Map {
-                map_type: map_type.clone(),
+                map_type: map_type.checked_copy(bounds, storage)?,
                 entries: entries
                     .iter()
                     .map(|(key, value)| (child(key), child(value)))
                     .collect(),
             },
             K::ConvertCollection { target, operand } => K::ConvertCollection {
-                target: target.clone(),
+                target: target.checked_copy(bounds, storage)?,
                 operand: child(operand),
             },
             K::ConvertScalar(target, value) => K::ConvertScalar(target.clone(), child(value)),
-            K::ConvertText(target, value) => K::ConvertText(target.clone(), child(value)),
-            K::IeeeToRational(value, domain) => K::IeeeToRational(child(value), domain.clone()),
+            K::ConvertText(target, value) => K::ConvertText(target.checked_copy(bounds, storage)?, child(value)),
+            K::IeeeToRational(value, domain) => K::IeeeToRational(child(value), domain.checked_copy(bounds, storage)?),
             K::Query {
                 visit,
                 slot,
@@ -1704,7 +1717,7 @@ impl<Child, Literal> NodeKind<Child, Literal> {
             },
             #[cfg(seam_probe)]
             K::__SeamProbe => K::__SeamProbe,
-        }
+        })
     }
 }
 

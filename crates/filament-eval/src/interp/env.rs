@@ -131,7 +131,7 @@ pub trait ValueEnvironment {
 /// The environment `filament-eval` provides over an SV [`ObjectClosure`]
 /// alone: no population recorded, no relationship extents, no witnessed
 /// range, no population size and no read report.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct ClosureEnvironment {
     closure: ObjectClosure,
     unresolved: bool,

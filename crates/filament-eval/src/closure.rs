@@ -56,12 +56,12 @@ pub trait CheckedClosure {
     /// The saved state of one interpreted frame, between transitions.
     type Task: Send;
 
-    /// The admitted signature of `callable`, or `None` when the identity is
-    /// not in this closure.
+    /// Whether `expected` is the admitted signature of `callable`, or `None`
+    /// when the identity is not in this closure.
     ///
     /// Only callables a caller may apply by identity are admitted; a
     /// synthesized candidate body that no checked call can name is not.
-    fn signature(&self, callable: &NodeKey) -> Option<Signature>;
+    fn admits_signature(&self, callable: &NodeKey, expected: &Signature) -> Option<bool>;
 
     /// The checked body root location of `callable` in its declaring package,
     /// or `None` if the admitted callable has no such location.
@@ -147,7 +147,8 @@ pub trait CheckedClosure {
         expression: &Self::Expression,
         parameters: Vec<Value>,
         environment: &Self::Environment,
-    ) -> Result<Self::Task, InternalFault>;
+        exec: &Exec<'_>,
+    ) -> Result<Self::Task, BindFailure>;
 
     /// Advance an interpreted frame by one finite transition under the
     /// application's live-occurrence count and limit.
@@ -171,4 +172,19 @@ pub trait CheckedClosure {
         environment: &Self::Environment,
         exec: &mut Exec<'_>,
     ) -> Result<Transition, BodyFailure>;
+}
+
+/// Why binding an admitted entry to its first frame failed.
+#[derive(Debug)]
+pub enum BindFailure {
+    /// A broken invariant.
+    Fault(InternalFault),
+    /// A kernel stop while copying the entry's values into the frame.
+    Stopped(Stop),
+}
+
+impl From<InternalFault> for BindFailure {
+    fn from(fault: InternalFault) -> Self {
+        Self::Fault(fault)
+    }
 }

@@ -39,6 +39,7 @@ mod body;
 pub mod bytes;
 mod cause;
 mod closure;
+mod copy_value;
 pub mod collection;
 mod exec;
 mod integer;
@@ -59,7 +60,7 @@ pub use cause::{
     PreconditionFailure, ProtocolReferenceUnsupported, ReferenceUnresolved, StateModelUndefined,
     StepIdentityProjectRefusal, StepIdentityProjectRefused, StepReadNoProtocolPosition,
 };
-pub use closure::{CheckedClosure, RequestRefusal};
+pub use closure::{BindFailure, CheckedClosure, RequestRefusal};
 pub use exec::{
     Exec, FrameRecord, StopAtStep, StopRecord, StorageLimits, MAX_STACK_FRAMES,
 };

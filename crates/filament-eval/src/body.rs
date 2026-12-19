@@ -92,7 +92,7 @@ pub fn settle_environment(error: EnvironmentError) -> Result<Stop, BodyFailure> 
 /// The scheduler validates the request, admits its frame, runs the callee, and
 /// delivers the callee's [`Evaluation`] to that body as [`Resume::Child`]
 /// exactly once.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ChildRequest {
     /// The exact admitted callee, by its kernel node key.
     pub callee: NodeKey,

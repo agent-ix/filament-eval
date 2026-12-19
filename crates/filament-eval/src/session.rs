@@ -15,7 +15,7 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
 
 use crate::body::{settle, Body, BodyFailure, ChildRequest, Resume, Transition};
-use crate::closure::{CheckedClosure, RequestRefusal};
+use crate::closure::{BindFailure, CheckedClosure, RequestRefusal};
 use crate::exec::{Exec, FrameRecord};
 use crate::live_context::{live_need, LiveContext};
 use crate::registry::Bindings;
@@ -344,9 +344,16 @@ impl<'a, 'e, C: CheckedClosure> Session<'a, 'e, C> {
                     Ok(lease) => lease,
                     Err(stop) => return self.entry_stop(stop, None, None),
                 };
-                let task =
-                    self.closure
-                        .bind_expression(&expression, parameters, self.environment)?;
+                let task = match self.closure.bind_expression(
+                    &expression,
+                    parameters,
+                    self.environment,
+                    self.exec,
+                ) {
+                    Ok(task) => task,
+                    Err(BindFailure::Stopped(stop)) => return self.entry_stop(stop, None, None),
+                    Err(BindFailure::Fault(fault)) => return Err(fault.into()),
+                };
                 self.push(
                     Frame {
                         engine: Engine::Interpreted(task),

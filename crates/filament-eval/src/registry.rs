@@ -102,11 +102,11 @@ impl<C: CheckedClosure> Registry<C> {
         let State::Open(bindings) = &mut self.state else {
             return Admission::RegistrySealed;
         };
-        match self.closure.signature(&callable) {
+        match self.closure.admits_signature(&callable, signature) {
             None => Admission::CallableNotAdmitted,
-            Some(admitted) if admitted != *signature => Admission::SignatureMismatch,
-            Some(_) if bindings.contains_key(&callable) => Admission::DuplicateBinding,
-            Some(_) => {
+            Some(false) => Admission::SignatureMismatch,
+            Some(true) if bindings.contains_key(&callable) => Admission::DuplicateBinding,
+            Some(true) => {
                 bindings.insert(callable, Arc::new(factory));
                 Admission::Accepted
             }

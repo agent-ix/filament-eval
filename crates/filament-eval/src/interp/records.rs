@@ -59,14 +59,19 @@ pub(crate) fn step(
                 .count();
             let mut values = machine.pop_many(present)?.into_iter();
             let types = machine.unit.scope.types();
-            let declared = match types.composite(declaration.clone()) {
-                Some(declaration) => match declaration.shape() {
+            let declared = match types.composite(
+                declaration,
+                machine.exec.bounds(),
+                machine.exec.builder(),
+            ) {
+                Err(stop) => return Ok(machine.finish(node, Outcome::Stopped(stop))),
+                Ok(Some(declaration)) => match declaration.shape() {
                     CompositeShape::Record(fields) => fields,
                     CompositeShape::Tuple(_) | CompositeShape::Union(_) => {
                         return Err(fault("record-declaration-not-a-record"));
                     }
                 },
-                None => return Err(fault("record-declaration-unknown")),
+                Ok(None) => return Err(fault("record-declaration-unknown")),
             };
             if declared.len() != slots.len() {
                 return Err(fault("record-slots-differ-from-declaration"));
@@ -97,13 +102,18 @@ pub(crate) fn step(
             let ValueType::Option(payload_type) = node.value_type() else {
                 return Err(fault("option-some-not-option-typed"));
             };
-            match OptionValue::present((**payload_type).clone(), payload) {
-                Ok(option) => {
-                    machine.push(option);
-                    Ok(Flow::Continue)
-                }
-                Err(_) => Err(fault("option-construction-refused")),
-            }
+            let payload_type =
+                match payload_type.checked_copy(machine.exec.bounds(), machine.exec.builder()) {
+                    Ok(copy) => copy,
+                    Err(stop) => return Ok(machine.finish(node, Outcome::Stopped(stop))),
+                };
+            let option = OptionValue::construct(
+                payload_type,
+                Some(payload),
+                machine.exec.bounds(),
+                machine.exec.builder(),
+            );
+            Ok(machine.finish(node, option))
         }
         _ => Err(fault("unreachable-family")),
     }

@@ -8,10 +8,11 @@ use ix_trace_rs::implements;
 
 use filament_exact::{
     compare_keys, form_grouped, member_equal, CardinalityBound, CollectionKind, CollectionType,
-    CollectionValue, EmptyCardinalityBound, IllTyped, IllTypedCause, Outcome, Value,
+    CollectionValue, EmptyCardinalityBound, IllTyped, IllTypedCause, Outcome, Stop, Value,
 };
 use filament_semantic_value::declaration::{EnvironmentError, EnvironmentFailure, TypeEnvironment};
 
+use crate::copy_value::copy_value;
 use crate::exec::Exec;
 
 /// A failure before the collection kernel produces an evaluation outcome.
@@ -39,11 +40,18 @@ pub enum RemovalOutcome {
     Incomplete(UnavailableObservation),
 }
 
+/// Why a removal result type could not be formed.
+enum ResultTypeFailure {
+    Bound(EmptyCardinalityBound),
+    Stopped(Stop),
+}
+
 #[implements("FR-003-AC-4")]
 fn result_type(
     source: &CollectionType,
     shrink_maximum: bool,
-) -> Result<CollectionType, EmptyCardinalityBound> {
+    exec: &Exec<'_>,
+) -> Result<CollectionType, ResultTypeFailure> {
     let bound = source
         .bound()
         .map(|bound| {
@@ -56,12 +64,22 @@ fn result_type(
                 },
             )
         })
-        .transpose()?;
-    Ok(CollectionType::new(
-        source.kind(),
-        source.element().clone(),
-        bound,
-    ))
+        .transpose()
+        .map_err(ResultTypeFailure::Bound)?;
+    let element = source
+        .element()
+        .checked_copy(exec.bounds(), exec.builder())
+        .map_err(ResultTypeFailure::Stopped)?;
+    Ok(CollectionType::new(source.kind(), element, bound))
+}
+
+fn copy_all<'v>(
+    values: impl Iterator<Item = &'v Value>,
+    exec: &Exec<'_>,
+) -> Result<Vec<Value>, Stop> {
+    values
+        .map(|value| copy_value(value, exec.bounds(), exec.builder()))
+        .collect()
 }
 
 /// Drop the first occurrence of a sequence or ordered set.
@@ -90,10 +108,18 @@ pub fn drop_first(
             .into());
         }
     }
-    let target = result_type(source.collection_type(), true)?;
+    let target = match result_type(source.collection_type(), true, exec) {
+        Ok(target) => target,
+        Err(ResultTypeFailure::Bound(bound)) => return Err(bound.into()),
+        Err(ResultTypeFailure::Stopped(stop)) => return Ok(Outcome::Stopped(stop)),
+    };
+    let survivors = match copy_all(source.elements().iter().skip(1), exec) {
+        Ok(survivors) => survivors,
+        Err(stop) => return Ok(Outcome::Stopped(stop)),
+    };
     Ok(form_grouped(
         &target,
-        source.elements().iter().skip(1).cloned().collect(),
+        survivors,
         exec.bounds(),
         exec.builder(),
     ))
@@ -143,7 +169,13 @@ pub fn remove_one(
         }
         .into());
     }
-    let target = result_type(source.collection_type(), false)?;
+    let target = match result_type(source.collection_type(), false, exec) {
+        Ok(target) => target,
+        Err(ResultTypeFailure::Bound(bound)) => return Err(bound.into()),
+        Err(ResultTypeFailure::Stopped(stop)) => {
+            return Ok(RemovalOutcome::Kernel(Outcome::Stopped(stop)));
+        }
+    };
     let mut removed = None;
     let mut previous = None;
     for (index, member) in source.elements().iter().enumerate() {
@@ -173,13 +205,18 @@ pub fn remove_one(
             Outcome::Stopped(stop) => return Ok(RemovalOutcome::Kernel(Outcome::Stopped(stop))),
         }
     }
-    let survivors: Vec<_> = source
-        .elements()
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| Some(*index) != removed)
-        .map(|(_, value)| value.clone())
-        .collect();
+    let survivors = match copy_all(
+        source
+            .elements()
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| Some(*index) != removed)
+            .map(|(_, value)| value),
+        exec,
+    ) {
+        Ok(survivors) => survivors,
+        Err(stop) => return Ok(RemovalOutcome::Kernel(Outcome::Stopped(stop))),
+    };
     Ok(RemovalOutcome::Kernel(form_grouped(
         &target,
         survivors,

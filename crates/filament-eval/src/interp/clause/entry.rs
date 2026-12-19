@@ -169,7 +169,7 @@ fn first_unhandled_from<'a>(
 /// A broken invariant.
 pub(crate) fn bind(
     _units: &[UnitView<'_>],
-    request: &ClauseRequest,
+    request: &Arc<ClauseRequest>,
 ) -> Result<ClauseTask, InternalFault> {
     Ok(ClauseTask::of(request))
 }

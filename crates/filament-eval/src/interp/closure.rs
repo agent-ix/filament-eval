@@ -15,7 +15,7 @@ use filament_semantic_value::location::ExpressionLocation;
 use crate::body::{BodyFailure, Transition};
 use crate::exec::Exec;
 use crate::origins::OriginScope;
-use crate::closure::{CheckedClosure, RequestRefusal};
+use crate::closure::{BindFailure, CheckedClosure, RequestRefusal};
 use crate::live_context::LiveContext;
 use crate::result::{CallFailure, Evaluation};
 use crate::signature::Signature;
@@ -105,7 +105,7 @@ impl<'g, E: ValueEnvironment> FunctionClosure<'g, E> {
     fn located(&self, callable: &NodeKey) -> Result<&Located, CallFailure> {
         self.callables
             .callable(callable)
-            .ok_or_else(|| InputRefusal::UnknownFunction(alloc::format!("{callable}")).into())
+            .ok_or_else(|| InputRefusal::UnknownFunction(alloc::format!("{callable:?}")).into())
     }
 
     fn state_of(
@@ -124,7 +124,7 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
     type Environment = E;
     type Task = Task;
 
-    fn signature(&self, callable: &NodeKey) -> Option<Signature> {
+    fn admits_signature(&self, callable: &NodeKey, expected: &Signature) -> Option<bool> {
         let located = self.callables.callable(callable)?;
         let state = self.state_of(located).ok()?;
         let function = self
@@ -133,14 +133,15 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
             .functions
             .functions()
             .get(located.function)?;
-        Some(Signature::new(
-            state
-                .parameters()
-                .iter()
-                .map(|(_, ty)| ty.clone())
-                .collect::<Vec<_>>(),
-            function.result().clone(),
-        ))
+        let parameters = state.parameters();
+        Some(
+            parameters.len() == expected.parameters().len()
+                && parameters
+                    .iter()
+                    .zip(expected.parameters())
+                    .all(|((_, declared), given)| declared == given)
+                && function.result() == expected.result(),
+        )
     }
 
     fn root_call_site(&self, callable: &NodeKey) -> Option<ExpressionLocation> {
@@ -153,7 +154,7 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
         callable: &NodeKey,
         arguments: &[Value],
         environment: &E,
-        _exec: &Exec<'_>,
+        exec: &Exec<'_>,
     ) -> Result<(), CallFailure> {
         let located = self.located(callable)?;
         if let Some(first) = self.unhandled.get(callable) {
@@ -165,6 +166,7 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
             state.parameters(),
             arguments,
             environment,
+            exec,
         )
     }
 
@@ -220,6 +222,7 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
                     checked.parameters(),
                     parameters,
                     environment,
+                    exec,
                 )
             }
             InterpInput::Clause(request) => {
@@ -253,7 +256,8 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
         expression: &InterpInput,
         parameters: Vec<Value>,
         _environment: &E,
-    ) -> Result<Task, InternalFault> {
+        exec: &Exec<'_>,
+    ) -> Result<Task, BindFailure> {
         match expression {
             InterpInput::Checked(checked) => Ok(Task {
                 source: Source::Expression(Arc::clone(checked)),
@@ -261,12 +265,15 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
             }),
             InterpInput::Clause(request) => {
                 let task = clause::bind(&self.units, request)?;
+                let slots = task
+                    .frame(parameters, exec)
+                    .map_err(BindFailure::Stopped)?;
                 let state = State {
                     work: alloc::vec![Work {
                         node: task.root(),
                         phase: 0,
                     }],
-                    slots: task.frame(parameters),
+                    slots,
                     ..State::default()
                 };
                 Ok(Task {
@@ -338,7 +345,7 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
 /// The first frame of a body: `arguments` in the first slots, `root` entered.
 fn frame(slots: usize, arguments: Vec<Value>, root: filament_checked::node::NodeId) -> State {
     let mut bound: Vec<Option<Value>> = Vec::new();
-    bound.resize(slots.max(arguments.len()), None);
+    bound.resize_with(slots.max(arguments.len()), || None);
     for (slot, argument) in bound.iter_mut().zip(arguments) {
         *slot = Some(argument);
     }

@@ -31,7 +31,7 @@ use filament_semantic_value::incomplete::UnavailableObservation;
 use crate::collection::{drop_first, remove_one, RemovalOutcome};
 use crate::result::{FamilyOutcome, FamilyResult};
 
-use super::machine::{fault, map_outcome, stop, undefined, Flow, Machine, Stop};
+use super::machine::{copied, fault, map_outcome, stop, undefined, Flow, Machine, Stop};
 
 /// The first phase of a fold's visit loop: phase `LOOP + k` continues after the
 /// step of occurrence `k` has completed.
@@ -299,7 +299,7 @@ pub(crate) fn step(
                             UnavailableObservation::new(inner_position),
                         ));
                     }
-                    occurrences.push(element.clone());
+                    occurrences.push(copied!(machine, node, element));
                 }
             }
             let outcome = form(
@@ -469,7 +469,8 @@ fn query(
     if let Some(flow) = visit_occurrence(node, visited, element) {
         return Ok(flow);
     }
-    machine.bind_slot(*slot, Some(element.clone()))?;
+    let copy = copied!(machine, node, element);
+    machine.bind_slot(*slot, Some(copy))?;
     machine.schedule_operands(node.id(), next(phase)?, &[node.at(*body)]);
     Ok(Flow::Continue)
 }
@@ -646,8 +647,13 @@ fn finish_query(
                 .iter()
                 .zip(&keep)
                 .filter(|(_, keep)| matches!(keep, Value::Boolean(true)))
-                .map(|(element, _)| element.clone())
+                .map(|(element, _)| element)
                 .collect::<Vec<_>>();
+            let mut copies = Vec::with_capacity(survivors.len());
+            for element in survivors {
+                copies.push(copied!(machine, node, element));
+            }
+            let survivors = copies;
             let outcome = form_grouped(
                 collection_type_of(node)?,
                 survivors,
@@ -773,11 +779,13 @@ fn fold_visits(
         }
         if identity.is_none() && visited == 0 {
             // `reduce`: the first occurrence initializes the accumulator.
-            machine.bind_slot(*accumulator, Some(element.clone()))?;
+            let copy = copied!(machine, node, element);
+            machine.bind_slot(*accumulator, Some(copy))?;
             visited += 1;
             continue;
         }
-        machine.bind_slot(*binder, Some(element.clone()))?;
+        let copy = copied!(machine, node, element);
+        machine.bind_slot(*binder, Some(copy))?;
         let continuation = LOOP
             .checked_add(u32::try_from(visited).map_err(|_| fault("phase-outside-u32"))?)
             .ok_or_else(|| fault("phase-outside-u32"))?;
@@ -796,11 +804,10 @@ fn finish_fold(
 ) -> Result<Flow, InternalFault> {
     machine.pop()?;
     if visited == 0 && !has_identity {
-        return Ok(stop(node, Outcome::Undefined(Undefined::EmptyReduction)));
+        return Ok(stop(node, undefined(Undefined::EmptyReduction)));
     }
     let result = machine.read_slot(accumulator)?;
-    machine.push(result);
-    Ok(Flow::Continue)
+    Ok(machine.finish(node, result))
 }
 
 // --- shared helpers ---------------------------------------------------------

@@ -51,13 +51,12 @@ pub(crate) fn step(
 ) -> Result<Flow, InternalFault> {
     match node.kind() {
         NodeKind::Literal(literal) => {
-            machine.push(literal.0.clone());
-            Ok(Flow::Continue)
+            let copy = machine.copy(&literal.0);
+            Ok(machine.finish(node, copy))
         }
         NodeKind::Local(slot) => {
             let value = machine.read_slot(*slot)?;
-            machine.push(value);
-            Ok(Flow::Continue)
+            Ok(machine.finish(node, value))
         }
         NodeKind::Coerce(operand, interval) => match phase {
             0 => {

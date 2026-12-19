@@ -7,7 +7,7 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use filament_exact::{CancelCause, NodeKey, Outcome, Value};
+use filament_exact::{CancelCause, NodeKey, Outcome, Stop, Value};
 use filament_semantic_value::admission::AdmissionRecord;
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::{CatalogCoded, Category, InternalFault, UndefinedCoded};
@@ -162,7 +162,7 @@ pub enum CallAdmissionFailure {
 /// checked-package admission failures, evaluator invariant faults, typed
 /// body-side FSV failures, and failures before or outside an outcome as
 /// distinct shapes.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, Eq, PartialEq, thiserror::Error)]
 pub enum CallFailure {
     /// An argument refused at admission, before any S6a evaluation runs.
     #[error(transparent)]
@@ -194,12 +194,12 @@ pub enum CallFailure {
     /// An argument's membership in its parameter type was not decided because
     /// the type environment's admission worklist could not reserve storage.
     /// It is `resource_exhausted`, never a wrong-value-kind refusal.
-    #[error("admission of argument {parameter} decided nothing: {failure:?}")]
+    #[error("admission of argument {parameter} decided nothing: {stop:?}")]
     Storage {
         /// The parameter index.
         parameter: usize,
-        /// The kernel's storage failure.
-        failure: EnvironmentFailure,
+        /// The kernel stop of the admission worklist.
+        stop: Stop,
     },
     /// A supplied-value phase stopped before any call at a helper ceiling, a
     /// failed reservation or an unrepresentable size (FR-277), with its phase

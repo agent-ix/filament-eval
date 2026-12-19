@@ -23,6 +23,7 @@ use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::loss::LocatedLoss;
 
 use crate::body::{settle, BodyFailure, ChildRequest, Transition};
+use crate::copy_value::copy_value;
 use crate::exec::Exec;
 use crate::origins::{checked_location, OriginScope};
 use crate::result::{Evaluation, FamilyOutcome};
@@ -218,13 +219,27 @@ impl Machine<'_, '_> {
     /// # Errors
     ///
     /// A broken invariant when the slot is outside the frame or unbound.
-    pub(crate) fn read_slot(&self, slot: usize) -> Result<Value, InternalFault> {
-        self.state
+    pub(crate) fn read_slot(&self, slot: usize) -> Result<Outcome<Value>, InternalFault> {
+        let value = self
+            .state
             .slots
             .get(slot)
             .and_then(Option::as_ref)
-            .cloned()
-            .ok_or_else(|| fault("unbound-slot"))
+            .ok_or_else(|| fault("unbound-slot"))?;
+        Ok(self.copy(value))
+    }
+
+    /// An owned copy of `value` under this application's bounds and storage.
+    pub(crate) fn copy(&self, value: &Value) -> Outcome<Value> {
+        match self.duplicate(value) {
+            Ok(copy) => Outcome::Completed(copy),
+            Err(stop) => Outcome::Stopped(stop),
+        }
+    }
+
+    /// An owned copy of `value`, or the kernel stop that denied it.
+    pub(crate) fn duplicate(&self, value: &Value) -> Result<Value, KernelStop> {
+        copy_value(value, self.exec.bounds(), self.exec.builder())
     }
 
     /// Bind local `slot` to `value`, returning what it held before.
@@ -336,7 +351,13 @@ pub(crate) fn run(
         match flow {
             Flow::Continue => {}
             Flow::Call(request) => {
-                let site = checked_location(machine.exec.origins(), machine.scope, node);
+                let site = checked_location(
+                    machine.exec.origins(),
+                    machine.scope,
+                    node,
+                    machine.exec.bounds(),
+                    machine.exec.builder(),
+                );
                 machine.exec.set_call_site(site);
                 return Ok(Transition::Call(request));
             }
@@ -347,12 +368,18 @@ pub(crate) fn run(
                     }
                     other => other,
                 };
-                let at = checked_location(machine.exec.origins(), machine.scope, node);
+                let at = checked_location(
+                    machine.exec.origins(),
+                    machine.scope,
+                    node,
+                    machine.exec.bounds(),
+                    machine.exec.builder(),
+                );
                 return Ok(Transition::Done(Evaluation {
                     outcome,
                     location: Some(location),
                     losses: Vec::new(),
-                    stop: Some(Box::new(machine.exec.stop_record(at))),
+                    stop: Some(alloc::boxed::Box::new(machine.exec.stop_record(at))),
                     peak_live_occurrences: 0,
                 }));
             }
@@ -388,3 +415,37 @@ fn dispatch_at(
 fn stopped(node: CheckedNode<'_>, reason: KernelStop) -> Flow {
     stop(node, Outcome::Stopped(reason))
 }
+
+/// An owned copy of a value, or the frame ends with the stop that denied it.
+macro_rules! copied {
+    ($machine:expr, $node:expr, $value:expr) => {
+        match $machine.duplicate($value) {
+            Ok(copy) => copy,
+            Err(stop) => return Ok($machine.finish($node, Outcome::Stopped(stop))),
+        }
+    };
+}
+pub(crate) use copied;
+
+/// The value of a kernel call that may stop, or the frame ends with that stop.
+/// For a function that returns `Result<Flow, InternalFault>`.
+macro_rules! or_stop {
+    ($machine:expr, $node:expr, $call:expr) => {
+        match $call {
+            Ok(value) => value,
+            Err(stop) => return Ok($machine.finish($node, Outcome::Stopped(stop))),
+        }
+    };
+}
+pub(crate) use or_stop;
+
+/// As [`or_stop`], for a function that returns a bare [`Flow`].
+macro_rules! or_stop_flow {
+    ($machine:expr, $node:expr, $call:expr) => {
+        match $call {
+            Ok(value) => value,
+            Err(stop) => return $machine.finish($node, Outcome::Stopped(stop)),
+        }
+    };
+}
+pub(crate) use or_stop_flow;

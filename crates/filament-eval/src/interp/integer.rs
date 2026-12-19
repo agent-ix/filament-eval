@@ -10,10 +10,11 @@ use filament_checked::node::{Arithmetic, CheckedNode, IntegerDivisionOperator, O
 use filament_checked::NodeKind;
 use filament_exact::{
     divide, evaluate_integer_arithmetic, order_numbers, DivisionMember, Integer, IntegerArithmetic,
-    IntegerDomain, IntegerInterval, OrderedOperands, Value, ValueType,
+    IntegerDomain, IntegerInterval, OrderedOperands, Outcome, Stop, Value, ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
 
+use crate::exec::Exec;
 use super::dispatch::{control_kinds, integer_kinds, later_family_kinds, record_kinds};
 use super::machine::{fault, map_outcome, Flow, Machine};
 
@@ -49,10 +50,13 @@ fn bound(value_type: &ValueType) -> Option<&IntegerInterval> {
     }
 }
 
-fn domain(value_type: &ValueType) -> IntegerDomain {
-    bound(value_type).map_or(IntegerDomain::Mathematical, |interval| {
-        IntegerDomain::Bounded(interval.clone())
-    })
+fn domain(value_type: &ValueType, exec: &Exec<'_>) -> Result<IntegerDomain, Stop> {
+    match bound(value_type) {
+        None => Ok(IntegerDomain::Mathematical),
+        Some(interval) => Ok(IntegerDomain::Bounded(
+            interval.checked_copy(exec.bounds(), exec.builder())?,
+        )),
+    }
 }
 
 fn integer(value: &Value) -> Result<&Integer, InternalFault> {
@@ -108,7 +112,10 @@ pub(crate) fn step(
         } => {
             let operands = machine.pop_many(2)?;
             let (dividend, divisor) = (integer(&operands[0])?, integer(&operands[1])?);
-            let domain = domain(node.value_type());
+            let domain = match domain(node.value_type(), machine.exec) {
+                Ok(domain) => domain,
+                Err(stop) => return Ok(machine.finish(node, Outcome::Stopped(stop))),
+            };
             let outcome = match (operator, selection) {
                 (IntegerDivisionOperator::Mod, _) => {
                     crate::integer::modulo(dividend, divisor, &domain, machine.exec)

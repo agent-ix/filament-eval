@@ -21,7 +21,6 @@ use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::loss::LocatedLoss;
 
 use crate::body::{settle, BodyFailure, ChildRequest, Transition};
-use crate::copy_value::copy_value;
 use crate::exec::Exec;
 use crate::origins::{checked_location, OriginScope};
 use crate::result::{Evaluation, FamilyOutcome};
@@ -240,7 +239,7 @@ impl Machine<'_, '_> {
 
     /// An owned copy of `value`, or the kernel stop that denied it.
     pub(crate) fn duplicate(&self, value: &Value) -> Result<Value, KernelStop> {
-        copy_value(value, self.exec.bounds(), self.exec.builder())
+        value.checked_copy(self.exec.bounds(), self.exec.builder())
     }
 
     /// Bind local `slot` to `value`, returning what it held before.

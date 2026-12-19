@@ -31,7 +31,7 @@ use filament_semantic_value::incomplete::UnavailableObservation;
 use crate::collection::{drop_first, remove_one, RemovalOutcome};
 use crate::result::{FamilyOutcome, FamilyResult};
 
-use super::machine::{copied, fault, map_outcome, stop, undefined, Flow, Machine, Stop};
+use super::machine::{copied, fault, map_outcome, or_stop, stop, undefined, Flow, Machine, Stop};
 
 /// The first phase of a fold's visit loop: phase `LOOP + k` continues after the
 /// step of occurrence `k` has completed.
@@ -326,7 +326,12 @@ pub(crate) fn step(
             };
             match crate::bytes::concat(&left, &right) {
                 Ok(bytes) => {
-                    machine.push(Value::Bytes(bytes));
+                    let joined = or_stop!(
+                        machine,
+                        node,
+                        Value::bytes(&bytes, machine.exec.bounds(), machine.exec.builder())
+                    );
+                    machine.push(joined);
                     Ok(Flow::Continue)
                 }
                 Err(_) => Err(fault("bytes-concat-exceeds-capacity")),

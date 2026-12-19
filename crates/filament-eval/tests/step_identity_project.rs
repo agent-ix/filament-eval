@@ -35,7 +35,9 @@ fn identity(kind: &str, bytes: Vec<u8>) -> (Value, ValueType) {
     let key = NodeKey::construct("fixture".into(), path, 0, &bounds(), &storage()).unwrap();
     let Outcome::Completed(value) = from_admitted_slots(
         key,
-        Box::new([FieldValue::Present(Value::Bytes(bytes))]),
+        Box::new([FieldValue::Present(
+            Value::bytes(&bytes, &bounds(), &storage()).unwrap(),
+        )]),
         &bounds(),
         &storage(),
     ) else {
@@ -138,7 +140,7 @@ fn the_message_of_a_valid_delivery_is_the_message_identity_bytes() {
             };
             assert_eq!(got.declaration(), want.declaration());
             let bytes = |slots: &[FieldValue]| match slots {
-                [FieldValue::Present(Value::Bytes(bytes))] => bytes.clone(),
+                [FieldValue::Present(Value::Bytes(bytes))] => bytes.as_slice().to_vec(),
                 other => panic!("not one bytes slot: {other:?}"),
             };
             assert_eq!(bytes(got.slots()), bytes(want.slots()));
@@ -225,7 +227,7 @@ fn an_admitted_delivery_larger_than_64k_projects_both_members() {
     let [FieldValue::Present(Value::Bytes(bytes))] = message.slots() else {
         panic!("not a message identity's bytes slot");
     };
-    assert_eq!(*bytes, expected);
+    assert_eq!(bytes.as_slice(), expected.as_slice());
 }
 
 #[trace("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9")]

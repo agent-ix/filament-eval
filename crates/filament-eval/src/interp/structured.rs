@@ -222,9 +222,13 @@ pub fn project_step_identity(
             };
             let encoded = filament_canonical::to_vec(&message, Limits::new(admitted_bytes))
                 .map_err(|_| malformed())?;
+            let encoded = match Value::bytes(&encoded, exec.bounds(), exec.builder()) {
+                Ok(encoded) => encoded,
+                Err(stop) => return Ok(Outcome::Stopped(stop)),
+            };
             Ok(filament_exact::from_admitted_slots(
                 key.clone(),
-                Box::new([FieldValue::Present(Value::Bytes(encoded))]),
+                Box::new([FieldValue::Present(encoded)]),
                 exec.bounds(),
                 exec.builder(),
             ))

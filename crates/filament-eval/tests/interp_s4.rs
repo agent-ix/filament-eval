@@ -20,7 +20,7 @@ use filament_exact::{
     Value, ValueType,
 };
 use ix_trace_rs::trace;
-use term::{big, copy_type, evaluate, expression, int_type, Body, Package};
+use term::{big, bounds, copy_type, evaluate, expression, int_type, storage, Body, Package};
 
 use coll::{
     collection_of, collection_result, contains, drop_first, flatten, fold, integers, literal,
@@ -751,8 +751,8 @@ fn bytes_length_and_concat_read_octets() {
     let result = run(
         body,
         vec![
-            (ValueType::Bytes, Value::Bytes(vec![0x00, 0xff])),
-            (ValueType::Bytes, Value::Bytes(vec![0x01])),
+            (ValueType::Bytes, bytes(&[0x00, 0xff])),
+            (ValueType::Bytes, bytes(&[0x01])),
         ],
     );
     assert_eq!(int_result(&result.expect("evaluates")), Some(big(3)));
@@ -764,14 +764,14 @@ fn bytes_length_and_concat_read_octets() {
     let result = run(
         body,
         vec![
-            (ValueType::Bytes, Value::Bytes(vec![0x00, 0xff])),
-            (ValueType::Bytes, Value::Bytes(vec![0x01])),
+            (ValueType::Bytes, bytes(&[0x00, 0xff])),
+            (ValueType::Bytes, bytes(&[0x01])),
         ],
     );
     assert!(matches!(
         result.expect("evaluates").outcome,
         filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(Value::Bytes(bytes)))
-            if bytes == [0x00, 0xff, 0x01]
+            if bytes.as_slice() == [0x00, 0xff, 0x01]
     ));
 }
 
@@ -839,4 +839,8 @@ fn map_conversion_and_only_stay_typed_unsupported() {
         )],
     );
     assert_eq!(form, "query");
+}
+
+fn bytes(octets: &[u8]) -> Value {
+    Value::bytes(octets, &bounds(), &storage()).expect("the fixture bytes are admitted")
 }

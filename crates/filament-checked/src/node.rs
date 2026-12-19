@@ -27,6 +27,7 @@ use crate::model::protocol::ProtocolNodeId;
 
 mod children;
 mod collection_loss;
+mod copy;
 pub use children::{CheckedChildren, NodeChildIds};
 pub use collection_loss::{CollectionLoss, CollectionProperty};
 

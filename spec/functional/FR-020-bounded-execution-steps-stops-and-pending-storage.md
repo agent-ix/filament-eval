@@ -105,6 +105,7 @@ the same stop may depend on its value.
 | FR-020-AC-6 | `BodyFailure` matches exhaustively on `FsvEnvironment`, `Allocation`, `Capacity` and `Fault`; `settle` maps `Physical::Allocation` and `Capacity` to `Err` and leaves `WorkspaceLimit`, `Cancelled`, `ValueLimit` and `Semantic` located stops; a host body whose environment call observes a cancel yields a located `Stopped(Cancelled)`, not a `CallFailure`. | Test (TC-009) |
 | FR-020-AC-7 | `size_of::<Evaluation>()` is at most the bound the test states. | Test (TC-009) |
 | FR-020-AC-8 | For each of `OperationTable`, `DispatchOperation` and `FormedUnits`, `checked_copy` equals its source; every storage bound below the need is a `WorkspaceLimit` that leaves zero live bytes; the admitting bound of N parts is at least N times that of one part; a cancelled handle yields `Stopped(Cancelled)` with its cause. | Test (TC-009) |
+| FR-020-AC-9 | `CheckedBody::checked_copy` equals its source node for node and shares its identity; every storage bound below the need is a `WorkspaceLimit` that leaves zero live bytes; the admitting bound covers the arena, the node names and the node locations held together, so it grows with the node count; a cancelled handle yields `Stopped(Cancelled)` with its cause. | Test (TC-009) |
 
 ## Dependencies
 

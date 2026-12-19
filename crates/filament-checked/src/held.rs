@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The bytes one bounded copy holds at once.
+//!
+//! The [`Held`] lease covers the containers, strings and arenas a copy builds
+//! itself. A nested kernel copy (a value, a type, an interval) keeps its own
+//! lease on the same budget for as long as it lives, so the live total is the
+//! sum of both and nothing is charged twice.
 
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::mem::size_of;
-use filament_exact::{Bounds, Needed, PhysicalStop, Stop, StorageBudget, StorageLease, ValueType};
+use filament_exact::{
+    Bounds, Needed, PhysicalStop, Stop, StorageBudget, StorageLease, Value, ValueType,
+};
 use ix_trace_rs::implements;
 
-/// One lease that covers every byte a copy has made so far, so the live
-/// total is their sum. Dropping it at the end of the operation releases them.
+/// One lease that covers every container and string byte a copy has made so
+/// far, so the live total of those is their sum. Dropping it at the end of the operation releases them.
 pub(crate) struct Held<'a> {
     bounds: &'a Bounds,
     storage: &'a StorageBudget,
@@ -81,5 +88,26 @@ impl<'a> Held<'a> {
 
     pub(crate) fn value_type(&self, ty: &ValueType) -> Result<ValueType, Stop> {
         ty.checked_copy(self.bounds, self.storage)
+    }
+
+    /// A copy of `values`, its room reserved first.
+    pub(crate) fn slice<T: Copy>(&mut self, values: &[T]) -> Result<Vec<T>, Stop> {
+        let mut copy = self.vector(values.len())?;
+        copy.extend_from_slice(values);
+        Ok(copy)
+    }
+
+    /// A copy of `value`. Its bytes live in the copy's own lease, taken from
+    /// the same storage budget, for as long as the copy lives.
+    pub(crate) fn value(&self, value: &Value) -> Result<Value, Stop> {
+        value.checked_copy(self.bounds, self.storage)
+    }
+
+    pub(crate) fn bounds(&self) -> &'a Bounds {
+        self.bounds
+    }
+
+    pub(crate) fn storage(&self) -> &'a StorageBudget {
+        self.storage
     }
 }

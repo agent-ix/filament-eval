@@ -7,8 +7,6 @@ use filament_exact::accounting_v2::Cursor;
 use filament_exact::{NodeKey, Value};
 use filament_semantic_value::catalog::InternalFault;
 
-use crate::LiveContext;
-use crate::SessionLimits;
 use crate::body::{
     BodyFactory, BodyFailure, ContinuationFootprint, QualifiedContinuation, Transition,
 };
@@ -16,6 +14,8 @@ use crate::interp::clause::ReadMap;
 use crate::origins::{CheckedOrigin, CheckedOrigins};
 use crate::result::{CallFailure, Evaluation};
 use crate::signature::Signature;
+use crate::LiveContext;
+use crate::SessionLimits;
 use filament_semantic_value::declaration::EnvironmentFailure;
 
 /// Saved-state bounds derived from the admitted checked body's reference
@@ -175,15 +175,24 @@ pub trait CheckedClosure {
 
     /// The proved maximum saved footprint for the shipped task created for
     /// `callable`, with capacity derived from the checked body and its
-    /// reference cursor. Missing or unproved declarations refuse preflight.
-    fn continuation_footprint(&self, _callable: &NodeKey) -> Option<ContinuationFootprint> {
+    /// reference cursor and the actual session limits. Missing or unproved
+    /// declarations refuse preflight.
+    fn continuation_footprint(
+        &self,
+        _callable: &NodeKey,
+        _reference: &ReferenceCursorBounds,
+        _limits: SessionLimits,
+    ) -> Option<ContinuationFootprint> {
         None
     }
 
-    /// The declared maximum saved footprint for an expression-root task.
+    /// The declared maximum saved footprint for an expression-root task,
+    /// derived from its reference cursor and actual session limits.
     fn expression_continuation_footprint(
         &self,
         _expression: &Self::Expression,
+        _reference: &ReferenceCursorBounds,
+        _limits: SessionLimits,
     ) -> Option<ContinuationFootprint> {
         None
     }
@@ -297,6 +306,8 @@ pub trait CheckedClosure {
         environment: &Self::Environment,
         cursor: &mut Cursor<'_>,
         origin: &CheckedOrigin,
+        reference: &ReferenceCursorBounds,
+        limits: SessionLimits,
         origins: &dyn CheckedOrigins,
     ) -> Result<Transition, BodyFailure>;
 }

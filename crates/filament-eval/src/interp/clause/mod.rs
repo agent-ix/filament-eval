@@ -20,13 +20,13 @@ pub use causes::{
     HistoryUnresolved, NamedPopulationIncomplete, ProtocolClauseSnapshot, ProtocolClauseUnsupported,
 };
 pub use contract::{ClauseEnvironment, PopulationRead, Side};
-pub use request::{ClauseBody, ClauseForm, ClauseRequest, ReadMap, Regime};
+pub use request::{ClauseBody, ClauseForm, ClauseRequest, ClauseRequestFootprint, ReadMap, Regime};
 
 pub(crate) use entry::{admit, bind};
 pub(crate) use state::{ClauseState, ClauseTask};
 
-use filament_checked::NodeKind;
 use filament_checked::node::CheckedNode;
+use filament_checked::NodeKind;
 use filament_semantic_value::catalog::InternalFault;
 
 use super::machine::{Flow, Machine};

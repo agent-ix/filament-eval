@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use filament_eval::accounting::{checked_event, grant, settlement_event, AccountingStop};
 use filament_eval::{
     Admission, Body, BodyFactory, BodyFailure, CheckedOrigin, CheckedOrigins, Evaluation,
-    LiveContext, Registry, Resume, SessionLimits, Transition,
+    LiveContext, ReferenceCursorBounds, Registry, Resume, SessionLimits, Transition,
 };
 use filament_exact::accounting_v2::{
     Counter, Cursor, EventDescriptor, EventKind, EventLocus, GrantRequest, PaidSnapshot,
@@ -64,7 +64,11 @@ impl TestBodyFactory {
 }
 
 impl BodyFactory for TestBodyFactory {
-    fn continuation_footprint(&self) -> Option<filament_eval::ContinuationFootprint> {
+    fn continuation_footprint(
+        &self,
+        _: &ReferenceCursorBounds,
+        _: SessionLimits,
+    ) -> Option<filament_eval::ContinuationFootprint> {
         Some(support::footprint::<TestBody>(
             2,
             self.pending_arity(),
@@ -121,6 +125,8 @@ impl Body for TestBody {
         cursor: &mut Cursor<'_>,
         _origin: &CheckedOrigin,
         origins: &dyn CheckedOrigins,
+        _reference: &ReferenceCursorBounds,
+        _limits: SessionLimits,
     ) -> Result<Transition, BodyFailure> {
         self.record(context);
         match (self.action.as_ref(), input) {

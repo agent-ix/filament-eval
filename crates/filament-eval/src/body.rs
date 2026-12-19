@@ -14,10 +14,11 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{EnvironmentFailure, EnvironmentLimitKind};
 use filament_semantic_value::loss::LocatedLoss;
 
-use crate::LiveContext;
 use crate::accounting::AccountingStop;
+use crate::closure::ReferenceCursorBounds;
 use crate::origins::{CheckedOrigin, CheckedOrigins};
 use crate::result::Evaluation;
+use crate::{LiveContext, SessionLimits};
 
 /// A failure returned by a checked body while it is producing one transition.
 ///
@@ -392,6 +393,8 @@ pub trait Body: Any + Send {
     /// `origin` is the checker-minted root record for this body, and `origins`
     /// is its checker-minted occurrence map. Use them to resolve checked
     /// expression locations; do not construct Exact origins in a body.
+    /// `reference` and `limits` are the bounds used to qualify this body's
+    /// retained continuation.
     ///
     /// # Errors
     ///
@@ -403,6 +406,8 @@ pub trait Body: Any + Send {
         cursor: &mut Cursor<'_>,
         origin: &CheckedOrigin,
         origins: &dyn CheckedOrigins,
+        reference: &ReferenceCursorBounds,
+        limits: SessionLimits,
     ) -> Result<Transition, BodyFailure>;
 }
 
@@ -429,8 +434,14 @@ pub trait BodyFactory: Any + Send + Sync {
 
     /// The maximum saved footprint of every body this factory can produce.
     /// The adapter returns `None` if its bounds are missing or unproved,
-    /// which refuses preflight before the factory is invoked.
-    fn continuation_footprint(&self) -> Option<ContinuationFootprint> {
+    /// which refuses preflight before the factory is invoked. The checked
+    /// reference-cursor bounds and session limits are supplied so the
+    /// declaration can be derived for the actual invocation envelope.
+    fn continuation_footprint(
+        &self,
+        _reference: &ReferenceCursorBounds,
+        _limits: SessionLimits,
+    ) -> Option<ContinuationFootprint> {
         None
     }
 }

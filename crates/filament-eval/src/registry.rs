@@ -19,7 +19,7 @@ use crate::closure::{CheckedClosure, ContinuationVerifier, ReferenceCursorBounds
 use crate::interp::clause::ReadMap;
 use crate::origins::CheckedOrigins;
 use crate::result::CallFailure;
-use crate::session::{Entry, Session, SessionLimits, frame_bytes};
+use crate::session::{frame_bytes, Entry, Session, SessionLimits};
 use crate::signature::Signature;
 
 /// The bindings a sealed registry holds, shared by every session that uses it.
@@ -178,16 +178,10 @@ impl<C: CheckedClosure> Registry<C> {
         };
         let reference = self
             .closure
-            .callable_reference_bounds(callable, origins, limits);
-        if factory.is_none() && reference.is_none() {
-            return Err(unproved());
-        }
+            .callable_reference_bounds(callable, origins, limits)
+            .ok_or_else(unproved)?;
         let read_map = self.closure.callable_read_map(callable);
-        if reference
-            .as_ref()
-            .map_or(0, |bounds| bounds.read_map_entries)
-            != read_map.map_or(0, ReadMap::len)
-        {
+        if reference.read_map_entries != read_map.map_or(0, ReadMap::len) {
             return Err(unproved());
         }
         if let Some(map) = read_map {
@@ -208,22 +202,24 @@ impl<C: CheckedClosure> Registry<C> {
                     &self.closure,
                     callable,
                     factory,
-                    reference.as_ref(),
+                    Some(&reference),
                     read_map,
                     limits,
                 )
             })
             .ok_or_else(unproved)?;
         let declaration = match factory {
-            Some(factory) => factory.continuation_footprint(),
-            None => self.closure.continuation_footprint(callable),
+            Some(factory) => factory.continuation_footprint(&reference, limits),
+            None => self
+                .closure
+                .continuation_footprint(callable, &reference, limits),
         }
         .ok_or_else(unproved)?;
         validate_qualification::<C>(
             proof,
             &declaration,
             factory,
-            reference.as_ref(),
+            Some(&reference),
             slots,
             limits,
         )
@@ -374,7 +370,7 @@ impl<C: CheckedClosure> Registry<C> {
             .ok_or(CallFailure::ExpressionContinuationFootprint)?;
         let declaration = self
             .closure
-            .expression_continuation_footprint(&expression)
+            .expression_continuation_footprint(&expression, &reference, limits)
             .ok_or(CallFailure::ExpressionContinuationFootprint)?;
         validate_qualification::<C>(
             proof,

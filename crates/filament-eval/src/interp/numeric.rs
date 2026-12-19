@@ -12,19 +12,19 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::convert::Infallible;
 
-use filament_checked::node::CheckedNode;
 use filament_checked::NodeKind;
+use filament_checked::node::CheckedNode;
 use filament_exact::accounting_v2::EventDescriptor;
 use filament_exact::{
-    compare_ieee_v2, decimal_to_rational_v2_with_funding, decimal_type_contains_v2_with_funding,
-    evaluate_decimal_v2, evaluate_ieee_v2, evaluate_rational_arithmetic_v2,
-    ieee_to_rational_unretained_v2_grants, ieee_to_rational_unretained_v2_with_funding,
-    integer_to_decimal_unretained_v2_with_funding, rational_to_decimal_unretained_v2_with_funding,
-    round_decimal_unretained_v2_with_funding, ArithmeticOperator, Decimal, DecimalOperation,
-    DecimalResult, DecimalType, DecimalV2Error, IeeeComparison, IeeeOperation, IeeeRationalV2Error,
-    IeeeResult, IeeeV2Error, IeeeValue, Integer, IntegerReserveError, Outcome, Rational,
-    RationalArithmetic, RationalArithmeticV2Error, RationalDomain, RationalReserveError,
-    RationalV2Error, RoundingMode, V2Funded, Value, ValueFundingRequest, ValueType,
+    ArithmeticOperator, Decimal, DecimalOperation, DecimalResult, DecimalType, DecimalV2Error,
+    IeeeComparison, IeeeOperation, IeeeRationalV2Error, IeeeResult, IeeeV2Error, IeeeValue,
+    Integer, IntegerReserveError, Outcome, Rational, RationalArithmetic, RationalArithmeticV2Error,
+    RationalDomain, RationalReserveError, RationalV2Error, RoundingMode, V2Funded, Value,
+    ValueFundingRequest, ValueType, compare_ieee_v2, decimal_to_rational_v2_with_funding,
+    decimal_type_contains_v2_with_funding, evaluate_decimal_v2, evaluate_ieee_v2,
+    evaluate_rational_arithmetic_v2, ieee_to_rational_unretained_v2_grants,
+    ieee_to_rational_unretained_v2_with_funding, integer_to_decimal_unretained_v2_with_funding,
+    rational_to_decimal_unretained_v2_with_funding, round_decimal_unretained_v2_with_funding,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::loss::{LocatedLoss, ValueLoss};
@@ -32,7 +32,7 @@ use filament_semantic_value::quantity::{
     QuantityOperation, QuantityTarget, UnitQuantity, UnitTable,
 };
 
-use super::machine::{fault, map_outcome, Flow, Machine, Permit};
+use super::machine::{Flow, Machine, Permit, fault, map_outcome};
 
 /// Whether this family evaluates `kind`.
 pub(crate) fn handles(kind: &NodeKind) -> bool {
@@ -204,7 +204,7 @@ fn rational(value: &Value) -> Result<&Rational, InternalFault> {
     }
 }
 
-fn rational_v2_error(
+pub(super) fn rational_v2_error(
     machine: &mut Machine<'_, '_>,
     error: RationalArithmeticV2Error,
 ) -> Result<Flow, InternalFault> {
@@ -252,7 +252,7 @@ fn rational_v2_error(
     }
 }
 
-fn rational_order_error(
+pub(super) fn rational_order_error(
     machine: &mut Machine<'_, '_>,
     error: RationalV2Error,
 ) -> Result<Flow, InternalFault> {
@@ -289,7 +289,7 @@ fn rational_order_error(
     }
 }
 
-fn rational_pow_error(
+pub(super) fn rational_pow_error(
     machine: &mut Machine<'_, '_>,
     error: filament_exact::RationalPowV2Error,
 ) -> Result<Flow, InternalFault> {
@@ -408,7 +408,7 @@ fn decimal_v2(
     }
 }
 
-fn decimal_v2_error(
+pub(super) fn decimal_v2_error(
     machine: &mut Machine<'_, '_>,
     error: DecimalV2Error,
 ) -> Result<Flow, InternalFault> {
@@ -490,7 +490,7 @@ fn reserve_failure(error: IntegerReserveError) -> Result<Flow, InternalFault> {
     }
 }
 
-fn value_funding_failure(
+pub(super) fn value_funding_failure(
     error: filament_exact::ValueFundingError<core::convert::Infallible>,
 ) -> Result<Flow, InternalFault> {
     match error {
@@ -503,6 +503,69 @@ fn value_funding_failure(
                 requested,
             }))
         }
+    }
+}
+
+pub(super) fn value_copy_error(
+    machine: &mut Machine<'_, '_>,
+    error: filament_exact::ValueCopyV2Error,
+) -> Result<Flow, InternalFault> {
+    use filament_exact::ValueCopyV2Error as Copy;
+    match error {
+        Copy::Preflight(stop) => Ok(Flow::AccountingStop(Box::new(
+            super::machine::stop_from_preflight(stop, machine.cursor),
+        ))),
+        Copy::Admission(result) => {
+            admission_flow(machine, result, "value-copy-admission-unexpectedly-granted")
+        }
+        Copy::CancellationObserved => {
+            cancellation_flow(machine, "value-copy-cancellation-without-cursor-record")
+        }
+        Copy::SizeOverflow => Ok(capacity_failure(usize::MAX)),
+        Copy::Physical(error) => value_funding_failure(error),
+        Copy::ReservationDenied => Err(fault("value-copy-permit-denied")),
+    }
+}
+
+pub(super) fn text_compare_error(
+    machine: &mut Machine<'_, '_>,
+    error: filament_exact::TextCompareV2Error,
+) -> Result<Flow, InternalFault> {
+    use filament_exact::TextCompareV2Error as Text;
+    match error {
+        Text::Preflight(stop) => Ok(Flow::AccountingStop(Box::new(
+            super::machine::stop_from_preflight(stop, machine.cursor),
+        ))),
+        Text::Admission(result) => {
+            admission_flow(machine, result, "text-admission-unexpectedly-granted")
+        }
+        Text::CancellationObserved => {
+            cancellation_flow(machine, "text-cancellation-without-cursor-record")
+        }
+        Text::SizeOverflow => Ok(capacity_failure(usize::MAX)),
+        Text::IllTyped(_) => Err(fault("checked-equality-text-schedule-mismatch")),
+    }
+}
+
+pub(super) fn integer_seam_error(
+    machine: &mut Machine<'_, '_>,
+    error: filament_exact::IntegerSeamV2Error,
+) -> Result<Flow, InternalFault> {
+    use filament_exact::IntegerSeamV2Error as Seam;
+    match error {
+        Seam::Preflight(stop) => Ok(Flow::AccountingStop(Box::new(
+            super::machine::stop_from_preflight(stop, machine.cursor),
+        ))),
+        Seam::Admission(result) => admission_flow(
+            machine,
+            result,
+            "integer-seam-admission-unexpectedly-granted",
+        ),
+        Seam::CancellationObserved => {
+            cancellation_flow(machine, "integer-seam-cancellation-without-cursor-record")
+        }
+        Seam::Kernel(error) => reserve_failure(error),
+        Seam::SizeOverflow => Ok(capacity_failure(usize::MAX)),
     }
 }
 
@@ -562,7 +625,7 @@ fn division_v2_error(
     }
 }
 
-fn order_numbers_v2_error(
+pub(super) fn order_numbers_v2_error(
     machine: &mut Machine<'_, '_>,
     error: filament_exact::OrderNumbersV2Error,
 ) -> Result<Flow, InternalFault> {
@@ -771,7 +834,10 @@ fn ieee_comparison(
     }
 }
 
-fn ieee_stop(machine: &mut Machine<'_, '_>, error: IeeeV2Error) -> Result<Flow, InternalFault> {
+pub(super) fn ieee_stop(
+    machine: &mut Machine<'_, '_>,
+    error: IeeeV2Error,
+) -> Result<Flow, InternalFault> {
     let stop = match error {
         IeeeV2Error::Preflight(stopped) => {
             super::machine::stop_from_preflight(stopped, machine.cursor)

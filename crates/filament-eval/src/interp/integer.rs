@@ -13,15 +13,17 @@ use filament_exact::accounting_v2::EventDescriptor;
 use filament_exact::{
     DivisionMember, DivisionV2Error, EqualityV2Error, IdentityCopyError, Integer,
     IntegerArithmetic, IntegerDomain, IntegerInterval, IntegerReserveError, IntegerV2Error,
-    Outcome, RationalReserveError, RationalV2Error, Refusal, Value,
-    ValueType, evaluate_integer_arithmetic_v2, evaluate_integer_division_v2,
-    evaluate_integer_modulo_v2, evaluate_integer_negate_v2, evaluate_integer_ordering_v2,
-    planned_equality_v2,
+    Outcome, RationalReserveError, RationalV2Error, Refusal, Value, ValueType,
+    evaluate_integer_arithmetic_v2, evaluate_integer_division_v2, evaluate_integer_modulo_v2,
+    evaluate_integer_negate_v2, evaluate_integer_ordering_v2,
 };
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::declaration::{CheckedExactError, CheckedValueError};
 
 use super::dispatch::{control_kinds, integer_kinds, later_family_kinds, record_kinds};
-use super::machine::{Flow, Machine, Permit, fault, stop, stop_from_admission, stop_from_preflight};
+use super::machine::{
+    Flow, Machine, Permit, fault, stop, stop_from_admission, stop_from_preflight,
+};
 
 enum KernelError {
     Integer(IntegerV2Error),
@@ -246,15 +248,60 @@ pub(crate) fn step(
                 stream_ordinal: ordinal,
                 ..continuation.clone()
             };
-            match planned_equality_v2(&operands[0], &operands[1], machine.cursor, pending_for) {
-                Ok(equal) => {
-                    machine.push(Value::Boolean(equal));
-                    Ok(Flow::Continue)
+            let NodeKind::Equality(_, checked, ..) = node.kind() else {
+                return Err(fault("equality-kind-mismatch"));
+            };
+            match checked.evaluate(
+                machine.unit.scope.types(),
+                &operands[0],
+                &operands[1],
+                machine.cursor,
+                &pending_for,
+            ) {
+                Ok(outcome) => {
+                    Ok(machine.finish(node, super::machine::map_outcome(outcome, Value::Boolean)))
                 }
-                Err(error) => equality_error(machine, node, error),
+                Err(error) => checked_equality_error(machine, node, error),
             }
         }
         _ => Err(fault("unreachable-family")),
+    }
+}
+
+fn checked_equality_error(
+    machine: &mut Machine<'_, '_>,
+    node: CheckedNode<'_>,
+    error: CheckedValueError<core::convert::Infallible>,
+) -> Result<Flow, InternalFault> {
+    match error {
+        CheckedValueError::Accounting(stop) => {
+            Ok(Flow::AccountingStop(alloc::boxed::Box::new(stop.into())))
+        }
+        CheckedValueError::Semantic(stop) => {
+            let outcome = filament_semantic_value::stop::outcome_from_stop::<bool>(Err(stop));
+            Ok(machine.finish(node, super::machine::map_outcome(outcome, Value::Boolean)))
+        }
+        CheckedValueError::Native(error) => super::numeric::value_funding_failure(error),
+        CheckedValueError::Exact { error, .. } => match error {
+            CheckedExactError::Equality(error) => equality_error(machine, node, error),
+            CheckedExactError::Ieee(error) => super::numeric::ieee_stop(machine, error),
+            CheckedExactError::Decimal(error) => super::numeric::decimal_v2_error(machine, error),
+            CheckedExactError::Text(error) => super::numeric::text_compare_error(machine, error),
+            CheckedExactError::RationalArithmetic(error) => {
+                super::numeric::rational_v2_error(machine, error)
+            }
+            CheckedExactError::RationalPower(error) => {
+                super::numeric::rational_pow_error(machine, error)
+            }
+            CheckedExactError::RationalOrder(error) => rational_order_error(machine, error),
+            CheckedExactError::NumericOrder(error) => {
+                super::numeric::order_numbers_v2_error(machine, error)
+            }
+            CheckedExactError::ValueCopy(error) => super::numeric::value_copy_error(machine, error),
+            CheckedExactError::IntegerSeam(error) => {
+                super::numeric::integer_seam_error(machine, error)
+            }
+        },
     }
 }
 

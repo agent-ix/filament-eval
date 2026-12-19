@@ -30,8 +30,7 @@ use filament_semantic_value::declaration::{
 };
 use ix_trace_rs::trace;
 use term::{
-    call, evaluate, expression, function, int, int_type, interval, key, on_small_stack, Body,
-    Package,
+    call, evaluate, expression, function, int, int_type, interval, key, on_stack, Body, Package,
 };
 
 fn list_key() -> filament_exact::NodeKey {
@@ -120,23 +119,15 @@ fn length(value: &Value) -> usize {
     count
 }
 
+/// The kernel's record constructor walks the value it admits, so building an
+/// n-deep list costs n squared: 100,000 records take minutes in a debug build.
+/// A 3,000-deep list on a 256 KiB stack still proves the build does not recurse
+/// natively: the same stack builds a 6,000-deep list, so its need does not grow with depth.
 #[test]
 #[trace("FR-015-AC-5")]
-fn record_list_2000_built_by_recursion_on_512kib() {
-    build_list_on_small_stack(2_000);
-}
-
-/// The kernel's record constructor walks the whole value it admits, so
-/// building an n-deep list is quadratic; this depth takes minutes in debug.
-#[test]
-#[ignore = "kernel record construction is quadratic in list depth"]
-#[trace("FR-015-AC-5")]
-fn record_list_100000_built_by_recursion_on_512kib() {
-    build_list_on_small_stack(100_000);
-}
-
-fn build_list_on_small_stack(depth: i64) {
-    on_small_stack(move || {
+fn record_list_3000_built_by_recursion_on_256kib() {
+    let depth = 3_000;
+    on_stack(256 * 1024, move || {
         let package = Package::with_types(vec![build_function()], types());
         let result = call(&package, &key(1), vec![int(depth)]);
         let evaluation = result.expect("the list builds");

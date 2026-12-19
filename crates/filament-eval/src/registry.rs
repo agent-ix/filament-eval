@@ -150,8 +150,8 @@ impl<C: CheckedClosure> Registry<C> {
 
     /// Begin the evaluation of `expression` with the completed `parameters`.
     ///
-    /// An expression root incurs no call charge unless it reaches an
-    /// application. Otherwise as [`Self::begin_call`].
+    /// An expression root makes no call, so it is not tested against the
+    /// live-occurrence limit until it reaches an application. Otherwise as [`Self::begin_call`].
     ///
     /// # Errors
     ///

@@ -43,4 +43,6 @@ the replay of a recorded stop.
 
 ## Status
 
-Implemented in `crates/filament-eval/tests/{replay,pending_storage,stop_record,layout_sizes}.rs`.
+Every step has tests. Step 1 to 3: `replay.rs`. Step 4: `pending_storage.rs` (suspended frames, operands, loss lists, live bytes after a body failure and a dropped session) and `stop_location.rs` (a denied delivery). Step 5: `stop_record.rs` and `stop_location.rs` (real origin tables, replay equality of the checked location). Step 6: `body_failure.rs`. Step 7: `layout_sizes.rs`.
+
+One gap: the three rounded-decimal tests of FR-015-AC-9 in `interp_s3.rs` are ignored until the kernel exports an owned decimal loss.

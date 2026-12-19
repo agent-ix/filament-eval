@@ -60,6 +60,9 @@ pub(crate) struct State {
     /// The frame's storage on the pending budget: the high-water of its
     /// logical bytes, released with the frame.
     pub(crate) lease: Option<StorageLease>,
+    /// The node whose source application the frame is suspended on, so a
+    /// storage denial while its result is delivered stops at that node.
+    pub(crate) call_node: Option<NodeId>,
 }
 
 impl State {
@@ -324,6 +327,19 @@ pub(crate) fn run(
                 machine.state.losses.extend(losses);
             }
         }
+        // A denied delivery ends the frame at the node that made the call,
+        // whether or not any work is left.
+        if let Some(reason) = machine.denied.take() {
+            let Some(call) = machine.state.call_node.take() else {
+                return Err(fault("delivery-without-call-node").into());
+            };
+            let node = machine.body.node(call);
+            let Flow::Stop(ended) = stopped(node, reason) else {
+                return Err(fault("stopped-flow-expected").into());
+            };
+            return end_frame(machine, node, ended);
+        }
+        machine.state.call_node = None;
     }
     let body = machine.body;
     loop {
@@ -353,36 +369,46 @@ pub(crate) fn run(
                     machine.exec.origins(),
                     machine.scope,
                     node,
-                    machine.exec.bounds(),
+                    machine.exec.entry_bounds(),
                     machine.exec.builder(),
                 );
                 machine.exec.set_call_site(site);
+                machine.state.call_node = Some(work.node);
                 return Ok(Transition::Call(request));
             }
-            Flow::Stop(Stop { outcome, location }) => {
-                let outcome = match outcome {
-                    FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => {
-                        FamilyOutcome::Evaluated(Outcome::Stopped(settle(stop)?))
-                    }
-                    other => other,
-                };
-                let at = checked_location(
-                    machine.exec.origins(),
-                    machine.scope,
-                    node,
-                    machine.exec.bounds(),
-                    machine.exec.builder(),
-                );
-                return Ok(Transition::Done(Evaluation {
-                    outcome,
-                    location: Some(location),
-                    losses: Vec::new(),
-                    stop: Some(alloc::boxed::Box::new(machine.exec.stop_record(at))),
-                    peak_live_occurrences: 0,
-                }));
-            }
+            Flow::Stop(ended) => return end_frame(machine, node, ended),
         }
     }
+}
+
+/// End the frame at `node` with its stop and the stop record. The checked
+/// location is resolved under the entry bounds: a tripped cancel must not
+/// hide the location of the stop it caused.
+fn end_frame(
+    machine: &mut Machine<'_, '_>,
+    node: CheckedNode<'_>,
+    Stop { outcome, location }: Stop,
+) -> Result<Transition, BodyFailure> {
+    let outcome = match outcome {
+        FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => {
+            FamilyOutcome::Evaluated(Outcome::Stopped(settle(stop)?))
+        }
+        other => other,
+    };
+    let at = checked_location(
+        machine.exec.origins(),
+        machine.scope,
+        node,
+        machine.exec.entry_bounds(),
+        machine.exec.builder(),
+    );
+    Ok(Transition::Done(Evaluation {
+        outcome,
+        location: Some(location),
+        losses: Vec::new(),
+        stop: Some(alloc::boxed::Box::new(machine.exec.stop_record(at))),
+        peak_live_occurrences: 0,
+    }))
 }
 
 /// One dispatch of `node`: take its number, stop at it when a replay asks to,

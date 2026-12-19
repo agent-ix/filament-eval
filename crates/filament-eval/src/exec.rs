@@ -215,6 +215,11 @@ impl<'e> Exec<'e> {
         self.frames.pop();
     }
 
+    /// Make `step` the dispatch stops are attributed to again.
+    pub(crate) fn set_current_step(&mut self, step: u64) {
+        self.steps.current = step;
+    }
+
     pub(crate) fn frame_height(&self) -> usize {
         self.frames.len()
     }
@@ -226,6 +231,14 @@ impl<'e> Exec<'e> {
     /// Record the frames the frame at stack `index` holds open.
     pub(crate) fn set_carried(&mut self, index: usize, carried: u64) {
         if let Some(entry) = self.frames.get_mut(index) {
+            entry.carried = carried;
+        }
+    }
+
+    /// Record the frames the innermost frame holds open, as a nested session
+    /// begins inside its transition.
+    pub(crate) fn set_top_carried(&mut self, carried: u64) {
+        if let Some(entry) = self.frames.last_mut() {
             entry.carried = carried;
         }
     }

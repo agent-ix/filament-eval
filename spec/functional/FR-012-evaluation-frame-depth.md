@@ -39,10 +39,14 @@ re-running the call.
    body, counts one level, and so does every frame a body opens inside one
    transition (FR-013 item 4).
 2. A body does not return a depth. The frames a body holds open inside one
-   transition are the open frames of its `LiveContext`; the session records
-   them against the body's frame in the shared frame stack when the transition
-   ends, so a body that originates a non-completed outcome while it holds a
-   frame open is reported one level deeper per such frame.
+   transition are the open frames of its `LiveContext`. The depth counts them
+   at the moment the stop arises: a stop the body originates at a refused
+   `open` counts the frames it held at that refusal, though it closes them
+   before it returns, and a nested session begun inside the transition
+   (`LiveContext::nested`) carries them as `held_frames`, so its stops count
+   the outer body's open frames above the selected frame. A transition that
+   ends without a stop records them against the body's frame for the next
+   one.
 3. The depth is read from the frame stack the one `Exec` owns (FR-020) at the
    moment the stop arises: the frames above the selected frame, each held-open
    frame of every frame included. The session never adds to a delivered

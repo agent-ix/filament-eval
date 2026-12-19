@@ -16,6 +16,7 @@ use filament_semantic_value::declaration::{
     DeclarationCause, EnvironmentError, EnvironmentFailure, EnvironmentLimit, EnvironmentLimitKind,
     InvalidDeclaration,
 };
+use ix_trace_rs::trace;
 use support::{bounds, exec, host_a, int, int_signature, Toy};
 
 #[derive(Clone)]
@@ -190,6 +191,7 @@ fn a_false_completed_value_is_not_a_body_failure_or_declaration_refusal() {
 }
 
 #[test]
+#[trace("TC-009", "FR-020-AC-6")]
 /// Trace: FR-401-AC-13.
 fn settle_routes_physical_denials_to_failures_and_every_other_stop_to_an_outcome() {
     let cancelled = Stop::Cancelled {
@@ -237,6 +239,7 @@ fn settle_routes_physical_denials_to_failures_and_every_other_stop_to_an_outcome
 }
 
 #[test]
+#[trace("TC-009", "FR-020-AC-6")]
 /// Trace: FR-401-AC-13.
 fn settle_environment_keeps_a_failure_and_settles_a_stop() {
     let limit = EnvironmentFailure::Limit(EnvironmentLimit::new(
@@ -268,4 +271,104 @@ fn settle_environment_keeps_a_failure_and_settles_a_stop() {
         ))),
         Err(BodyFailure::Allocation { requested_bytes: 7 })
     );
+}
+
+/// A host body whose environment call ends in `error`: the body routes it as
+/// the contract says, through [`settle_environment`].
+struct EnvironmentCall(fn() -> EnvironmentError);
+
+struct EnvironmentCallBody(fn() -> EnvironmentError);
+
+impl BodyFactory for EnvironmentCall {
+    fn begin(&self) -> Box<dyn Body> {
+        Box::new(EnvironmentCallBody(self.0))
+    }
+}
+
+impl Body for EnvironmentCallBody {
+    fn resume(
+        &mut self,
+        _input: Resume,
+        _context: &mut LiveContext,
+        _exec: &mut Exec<'_>,
+    ) -> Result<Transition, BodyFailure> {
+        let stop = settle_environment((self.0)())?;
+        Ok(Transition::Done(Evaluation {
+            outcome: FamilyOutcome::Evaluated(Outcome::Stopped(stop)),
+            location: Some(support::site()),
+            losses: Vec::new(),
+            stop: None,
+            peak_live_occurrences: 0,
+        }))
+    }
+}
+
+fn run_environment_call(error: fn() -> EnvironmentError) -> Result<Evaluation, CallFailure> {
+    let mut registry = register(EnvironmentCall(error));
+    let b = bounds();
+    let mut exec = exec(&b);
+    registry
+        .begin_call(
+            host_a(),
+            vec![int(1)],
+            SessionLimits::default(),
+            &(),
+            &mut exec,
+        )
+        .expect("the callable arguments are admitted")
+        .run()
+}
+
+#[test]
+#[trace("TC-009", "FR-020-AC-6")]
+fn an_environment_call_that_observes_a_cancel_ends_as_a_located_cancelled_evaluation() {
+    for cause in [CancelCause::Requested, CancelCause::Deadline] {
+        let result = run_environment_call(match cause {
+            CancelCause::Requested => || {
+                EnvironmentError::Stopped(Stop::Cancelled {
+                    cause: CancelCause::Requested,
+                })
+            },
+            _ => || {
+                EnvironmentError::Stopped(Stop::Cancelled {
+                    cause: CancelCause::Deadline,
+                })
+            },
+        });
+        let evaluation = result.expect("a cancelled environment call is an evaluation");
+        match &evaluation.outcome {
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled { cause: found })) => {
+                assert_eq!(*found, cause, "the observed cause is unchanged");
+            }
+            other => panic!("expected a cancelled stop, got {other:?}"),
+        }
+        assert_eq!(evaluation.location, Some(support::site()));
+        let record = evaluation.stop.expect("the session attaches a stop record");
+        assert_eq!(record.steps, 1, "the resume that made the call");
+    }
+}
+
+#[test]
+#[trace("TC-009", "FR-020-AC-6")]
+fn an_environment_failure_is_a_call_failure_and_a_physical_stop_is_not_an_outcome() {
+    let failure = run_environment_call(|| {
+        EnvironmentError::Failure(EnvironmentFailure::Limit(EnvironmentLimit::new(
+            EnvironmentLimitKind::AncestorSteps,
+            2,
+            3,
+        )))
+    });
+    assert!(matches!(
+        failure,
+        Err(CallFailure::Body(body)) if matches!(*body, BodyFailure::FsvEnvironment { .. })
+    ));
+    let allocation = run_environment_call(|| {
+        EnvironmentError::Stopped(Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes: 5,
+        }))
+    });
+    assert!(matches!(
+        allocation,
+        Err(CallFailure::Body(body)) if *body == BodyFailure::Allocation { requested_bytes: 5 }
+    ));
 }

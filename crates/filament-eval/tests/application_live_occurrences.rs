@@ -226,6 +226,7 @@ fn limit(live_occurrences: u64, held: u64) -> SessionLimits {
     SessionLimits {
         live_occurrences,
         held,
+        held_frames: 0,
     }
 }
 
@@ -270,7 +271,13 @@ fn direct_context_opens_closes_and_reports_nested_peaks() {
         .open(&Integer::from(4_u64))
         .expect("second frame fits");
     assert_eq!((context.live(), context.peak()), (8, 8));
-    assert_eq!(context.nested(), limit(10, 8));
+    assert_eq!(
+        context.nested(),
+        SessionLimits {
+            held_frames: 2,
+            ..limit(10, 8)
+        }
+    );
 
     let refused = context
         .open(&Integer::from(4_u64))
@@ -613,6 +620,7 @@ fn interpreted_and_registry_paths_agree_for_three_occurrence_child_frames() {
         live_stop_of(&registry_stopped)
     );
     assert_eq!(depth(&registry_stopped), 1);
+    assert_eq!(depth(&native_stopped), 1);
     assert_eq!(native_stopped.location, registry_stopped.location);
     assert_eq!(
         native_stopped.peak_live_occurrences,

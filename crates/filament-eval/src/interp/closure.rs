@@ -351,5 +351,6 @@ fn frame(slots: usize, arguments: Vec<Value>, root: filament_checked::node::Node
         slots: bound,
         losses: Vec::new(),
         lease: None,
+        call_node: None,
     }
 }

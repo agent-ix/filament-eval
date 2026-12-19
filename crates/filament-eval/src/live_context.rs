@@ -18,6 +18,8 @@ pub struct LiveContext {
     peak: u64,
     open_frames: u64,
     open_occurrences: u64,
+    /// The frames held open when an `open` was last refused.
+    refused_at: Option<u64>,
 }
 
 impl LiveContext {
@@ -33,6 +35,7 @@ impl LiveContext {
             peak: 0,
             open_frames: 0,
             open_occurrences: 0,
+            refused_at: None,
         }
     }
 
@@ -61,6 +64,14 @@ impl LiveContext {
     /// adding it would exceed the limit or overflow, the context is unchanged
     /// and the live-occurrence stop is returned.
     pub fn open(&mut self, occurrences: &Integer) -> Result<u64, Stop> {
+        let opened = self.try_open(occurrences);
+        if opened.is_err() {
+            self.refused_at = Some(self.open_frames);
+        }
+        opened
+    }
+
+    fn try_open(&mut self, occurrences: &Integer) -> Result<u64, Stop> {
         let Some(occurrences_u64) = occurrences.to_u64() else {
             return Err(self.incomplete(occurrences));
         };
@@ -109,6 +120,7 @@ impl LiveContext {
         SessionLimits {
             live_occurrences: self.limit,
             held: self.live,
+            held_frames: self.open_frames,
         }
     }
 
@@ -129,11 +141,21 @@ impl LiveContext {
             peak: live,
             open_frames,
             open_occurrences,
+            refused_at: None,
         }
     }
 
     pub(crate) const fn open_frames(&self) -> u64 {
         self.open_frames
+    }
+
+    /// The frames held open when the stop arose: those held at the last
+    /// refused `open`, else those held now.
+    pub(crate) const fn frames_at_stop(&self) -> u64 {
+        match self.refused_at {
+            Some(frames) => frames,
+            None => self.open_frames,
+        }
     }
 
     pub(crate) const fn open_occurrences(&self) -> u64 {

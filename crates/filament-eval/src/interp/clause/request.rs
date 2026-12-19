@@ -14,7 +14,7 @@ use filament_semantic_value::location::ExpressionLocation;
 
 use super::contract::ClauseEnvironment;
 
-/// The regime selects the read and charge rules of field reads: `Clause` is
+/// The regime selects the read rules of field reads: `Clause` is
 /// the regime of FR-107's `ProtocolClause` family, `Value` the regime of the
 /// bodies the reference evaluates outside it.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]

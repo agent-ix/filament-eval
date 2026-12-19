@@ -9,7 +9,7 @@ relationships:
 
 ## Description
 
-Check FR-012's `Evaluation.frame_depth` for completed, nested, recursive and
+Check FR-012's `StopRecord.depth` for completed, nested, recursive and
 session-produced outcomes through the toy closure.
 
 ## Test Procedure
@@ -30,4 +30,4 @@ for the completed `d(0)` and 1 for the expression root. Step 4 reports 0 and 2.
 
 ## Status
 
-Ignored stubs in `crates/filament-eval/tests/frame_depth.rs`.
+Implemented in `crates/filament-eval/tests/frame_depth.rs`.

@@ -28,7 +28,7 @@ use crate::unsupported::UnsupportedEntry;
 /// ADR-013 O-16: a family's own evaluation-time result. `Refused`, category
 /// `refusal`, holds a family-owned refusal cause; `Undefined`, category
 /// `undefined`, holds a family-owned undefined cause. `Incomplete` holds a
-/// semantic incomplete cause, independently of a kernel charge. All are trait objects,
+/// semantic incomplete cause, independently of a kernel stop. All are trait objects,
 /// not a shared enum: each family owns its own cause enum and no shared enum
 /// lists every family's causes (FR-090 Behavior).
 ///
@@ -41,7 +41,7 @@ pub enum FamilyResult {
     Refused(Box<dyn CatalogCoded>),
     /// Category `undefined`.
     Undefined(Box<dyn UndefinedCoded>),
-    /// Category `incomplete`, without a fabricated kernel meter record. The
+    /// Category `incomplete`, without a kernel stop. The
     /// shared cause retains its occurrence index when the source identifies one.
     Incomplete(Box<dyn IncompleteCoded>),
 }
@@ -135,8 +135,7 @@ pub enum CallAdmissionLocus {
 }
 
 /// The original input-path diagnostic and checked-package locus of a call
-/// admission failure. Admission failures occur before S6a and do not charge
-/// the meter.
+/// admission failure. Admission failures occur before S6a, before any dispatch.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CallAdmissionRecord {
     /// The shared diagnostic, including catalog pair, named fields, path and
@@ -186,9 +185,9 @@ pub enum CallFailure {
     #[error(transparent)]
     Body(Box<BodyFailure>),
     /// The caller's [`filament_exact::Cancel`] handle was cancelled during a
-    /// supplied-value run at `Begin`, before any charge (ADR-029 LC-3, FR-276). A charge
-    /// the handle denies during an application is an `Incomplete` result, not
-    /// this failure (FR-262). It returns no value.
+    /// supplied-value run at `Begin`, before any dispatch (ADR-029 LC-3, FR-276). A cancel
+    /// observed at a dispatch of an application is `Outcome::Stopped` with
+    /// [`Stop::Cancelled`], not this failure (FR-020). It returns no value.
     #[error("the call was cancelled: {0:?}")]
     Cancelled(CancelCause),
     /// An argument's membership in its parameter type was not decided because
@@ -203,7 +202,7 @@ pub enum CallFailure {
     },
     /// A supplied-value phase stopped before any call at a helper ceiling, a
     /// failed reservation or an unrepresentable size (FR-277), with its phase
-    /// context. No evaluation ran and nothing was charged to the meter.
+    /// context. No evaluation ran.
     /// Invalid input and cancellation keep [`Self::Input`] and
     /// [`Self::Cancelled`].
     #[error("supplied-value {phase} stopped before the call: {cause:?}", phase = .0.context.phase.as_str(), cause = .0.cause)]

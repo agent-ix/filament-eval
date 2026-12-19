@@ -39,6 +39,9 @@ pub struct SessionLimits {
     /// The count already held by an enclosing application when this session
     /// begins (FR-013). Use zero for an independent application.
     pub held: u64,
+    /// The frames the enclosing application's body holds open in the transition
+    /// that begins this session (FR-012). Use zero for an independent application.
+    pub held_frames: u64,
 }
 
 impl Default for SessionLimits {
@@ -46,6 +49,7 @@ impl Default for SessionLimits {
         Self {
             live_occurrences: DEFAULT_LIVE_OCCURRENCES,
             held: 0,
+            held_frames: 0,
         }
     }
 }
@@ -146,6 +150,7 @@ impl<'a, 'e, C: CheckedClosure> Session<'a, 'e, C> {
         exec: &'a mut Exec<'e>,
     ) -> Self {
         let base = exec.frame_height();
+        exec.set_top_carried(limits.held_frames);
         Self {
             closure,
             bindings,
@@ -236,7 +241,13 @@ impl<'a, 'e, C: CheckedClosure> Session<'a, 'e, C> {
                     .advance(task, delivered, &mut context, self.environment, self.exec)?
             }
             Engine::Host(body) => match self.exec.begin_dispatch() {
-                Ok(_) => body.resume(input, &mut context, self.exec)?,
+                Ok(step) => {
+                    let next = body.resume(input, &mut context, self.exec)?;
+                    // A nested session inside the resume advanced the counter;
+                    // a stop the body raises itself belongs to this resume.
+                    self.exec.set_current_step(step);
+                    next
+                }
                 // A stopped child unwinds through its callers unchanged: the
                 // first stop keeps its record.
                 Err(_) if matches!(&input, Resume::Child(child) if !is_completed(child)) => {
@@ -270,6 +281,9 @@ impl<'a, 'e, C: CheckedClosure> Session<'a, 'e, C> {
             }
             Transition::Done(mut evaluation) => {
                 if !is_completed(&evaluation) && evaluation.stop.is_none() {
+                    // The frames the body held open when its stop arose, not
+                    // those it closed before returning.
+                    self.exec.set_carried(index, context.frames_at_stop());
                     let site = self.exec.innermost_site();
                     evaluation.stop = Some(Box::new(self.exec.stop_record(site)));
                 }
@@ -323,12 +337,12 @@ impl<'a, 'e, C: CheckedClosure> Session<'a, 'e, C> {
                     Err(RequestRefusal::Environment(failure)) => {
                         return Err(BodyFailure::FsvEnvironment { failure }.into());
                     }
-                    Err(RequestRefusal::Stopped { parameter, stop }) => {
-                        return match settle(stop.clone()) {
+                    Err(RequestRefusal::Stopped { stop, .. }) => {
+                        return match settle(stop) {
                             Ok(stop) => {
                                 Ok(Some(located(self.exec, stop, Some(site), site_location)))
                             }
-                            Err(_) => Err(CallFailure::Storage { parameter, stop }),
+                            Err(failure) => Err(failure.into()),
                         };
                     }
                 }

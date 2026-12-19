@@ -31,6 +31,25 @@ fn count_three_completes() {
     assert_eq!(completed_int(&evaluation), Some(term::big(3)));
 }
 
+/// `count(3)` makes four applications: the root and one per source
+/// application. Each application holds the same live occurrences, and all four
+/// are open at the deepest point, so the peak is four times `count(0)`'s, the
+/// one-application peak.
+#[test]
+#[trace("FR-015-AC-3")]
+fn count_three_makes_four_applications() {
+    let package = count_package();
+    let peak = |n: i64| {
+        call(&package, &key(1), vec![int(n)])
+            .expect("count runs")
+            .peak_live_occurrences
+    };
+    let one_application = peak(0);
+    assert!(one_application > 0, "an application holds live occurrences");
+    assert_eq!(peak(1), 2 * one_application);
+    assert_eq!(peak(3), 4 * one_application);
+}
+
 #[test]
 #[trace("FR-016-AC-1")]
 fn registry_admission_table() {

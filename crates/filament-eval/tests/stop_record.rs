@@ -139,10 +139,8 @@ fn the_frame_stack_returns_to_its_starting_height_when_a_session_is_dropped() {
     assert_eq!(record.depth, 2);
 }
 
-/// The outer frames are listed. The frames the outer body holds open inside
-/// the transition that begins the nested session are recorded at the end of
-/// that transition, so they are not yet in the depth of this stop (open item
-/// on IR-1747).
+/// The outer frames are listed, and the depth counts the frame the outer body
+/// holds open inside the transition that begins the nested session.
 #[trace("TC-009", "FR-020-AC-5")]
 #[test]
 fn a_stop_inside_a_nested_session_lists_the_outer_frames() {
@@ -156,6 +154,7 @@ fn a_stop_inside_a_nested_session_lists_the_outer_frames() {
             SessionLimits {
                 live_occurrences: 10,
                 held: 0,
+                held_frames: 0,
             },
             &(),
             &mut run,
@@ -166,4 +165,8 @@ fn a_stop_inside_a_nested_session_lists_the_outer_frames() {
     let record = record_of(&stopped);
     let outermost = record.frames.last().expect("the outer frame is listed");
     assert_eq!(outermost.callee.as_ref(), Some(&native_nested_over()));
+    assert_eq!(
+        record.depth, 1,
+        "the outer body's open frame is above the selected frame"
+    );
 }

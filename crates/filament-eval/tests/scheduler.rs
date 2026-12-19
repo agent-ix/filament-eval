@@ -137,6 +137,7 @@ fn a_hundred_thousand_deep_call_runs_on_a_small_stack_and_stops_at_its_live_limi
     let limit = |live_occurrences| SessionLimits {
         live_occurrences,
         held: 0,
+        held_frames: 0,
     };
     let outcome = thread::Builder::new()
         .stack_size(512 * 1024)

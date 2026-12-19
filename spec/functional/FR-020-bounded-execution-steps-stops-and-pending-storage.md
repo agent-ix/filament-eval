@@ -57,7 +57,9 @@ the same stop may depend on its value.
    origin tables do not resolve it. `frames` is the innermost 128 frames of
    the execution's frame stack, each with the callee `NodeKey` and the call
    site `Location` (`None` for a host-body site), resolved when the machine
-   yields the call. `depth` is the number of call frames open above the selected
+   yields the call. `location` for a stop in a host-body dispatch, which
+   has no node, is the call site that entered the body (`None` when that site
+   is unresolved or is the root call). `depth` is the number of call frames open above the selected
    application's own frame (FR-012), the frames a body holds open inside a
    transition and the outer sessions' frames included. `callee` is `None` for
    an expression root. `steps` is `n`. A session SHALL truncate the frame stack to its

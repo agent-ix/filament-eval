@@ -25,6 +25,7 @@ fn limit(live_occurrences: u64) -> SessionLimits {
     SessionLimits {
         live_occurrences,
         held: 0,
+        held_frames: 0,
     }
 }
 

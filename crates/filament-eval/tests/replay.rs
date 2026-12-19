@@ -20,8 +20,8 @@ use filament_eval::{
 use filament_exact::{Cancel, CancelCause, NodeKey, Outcome, Stop};
 use ix_trace_rs::trace;
 use support::{
-    bounds, bounds_with, count, exec, host_a, int, int_signature, root_site, site, Counts, Finish,
-    Relay, Toy,
+    bounds, bounds_with, count, exec, host_a, int, int_signature, ranged, root_site, site, Counts,
+    Echo, Finish, Relay, Toy,
 };
 
 /// What a tripping body does.
@@ -36,6 +36,10 @@ enum Mode {
     /// Requests itself `depth` times in tail position and trips at the last
     /// request: the cancel is observed at the next callee's first dispatch.
     TailRecursive { depth: usize },
+    /// Runs a nested application to its end, then ends with a stop of its own
+    /// in the same resume: the stop belongs to this resume, not to the nested
+    /// application's last dispatch.
+    SelfStopAfterNested,
 }
 
 struct Tripper {
@@ -74,12 +78,50 @@ impl Body for TripperBody {
     fn resume(
         &mut self,
         input: Resume,
-        _context: &mut LiveContext,
-        _exec: &mut Exec<'_>,
+        context: &mut LiveContext,
+        exec: &mut Exec<'_>,
     ) -> Result<Transition, BodyFailure> {
         self.resumed += 1;
         self.counts.record_resume();
         match (self.mode, input) {
+            (Mode::SelfStopAfterNested, Resume::Start(_)) => {
+                let mut inner = Registry::new(Toy::default());
+                assert_eq!(
+                    inner.register(ranged(), &int_signature(), Echo),
+                    Admission::Accepted
+                );
+                let nested = inner
+                    .begin_call(ranged(), vec![int(1)], context.nested(), &(), exec)
+                    .map_err(|_| {
+                        BodyFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
+                            "test",
+                            "nested-not-admitted",
+                        ))
+                    })?
+                    .run()
+                    .map_err(|_| {
+                        BodyFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
+                            "test",
+                            "nested-failed",
+                        ))
+                    })?;
+                context.reach(nested.peak_live_occurrences);
+                if !matches!(
+                    nested.outcome,
+                    FamilyOutcome::Evaluated(Outcome::Completed(_))
+                ) {
+                    return Ok(Transition::Done(nested));
+                }
+                Ok(Transition::Done(Evaluation {
+                    outcome: FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled {
+                        cause: self.cause,
+                    })),
+                    location: Some(root_site(&host_a())),
+                    losses: Vec::new(),
+                    stop: None,
+                    peak_live_occurrences: 0,
+                }))
+            }
             (Mode::Nested, Resume::Start(_)) => {
                 self.cancel.cancel(self.cause);
                 Ok(Transition::Call(ChildRequest {
@@ -225,6 +267,12 @@ fn a_cancel_in_a_resumed_parent_replays_to_an_equal_stop_record() {
 #[test]
 fn a_cancel_in_a_tail_call_replays_to_an_equal_stop_record() {
     assert_replays(Mode::TailRecursive { depth: 3 }, CancelCause::Requested);
+}
+
+#[trace("TC-009", "FR-020-AC-1")]
+#[test]
+fn a_host_stop_after_a_nested_session_replays_at_its_own_resume() {
+    assert_replays(Mode::SelfStopAfterNested, CancelCause::Requested);
 }
 
 #[trace("TC-009", "FR-020-AC-3")]

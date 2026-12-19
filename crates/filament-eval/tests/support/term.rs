@@ -438,8 +438,13 @@ pub fn evaluate(
 
 /// Run `body` on a thread with a 512 KiB stack.
 pub fn on_small_stack<T: Send + 'static>(body: impl FnOnce() -> T + Send + 'static) -> T {
+    on_stack(512 * 1024, body)
+}
+
+/// Run `body` on a thread with a stack of `bytes`.
+pub fn on_stack<T: Send + 'static>(bytes: usize, body: impl FnOnce() -> T + Send + 'static) -> T {
     std::thread::Builder::new()
-        .stack_size(512 * 1024)
+        .stack_size(bytes)
         .spawn(body)
         .expect("a thread spawns")
         .join()

@@ -5,8 +5,9 @@
 //! and a heap value stack, one `machine::Task` per application, and a source
 //! application is returned to the FR-262 scheduler as a child request, so no
 //! step recurses on the native stack in proportion to input depth and there is
-//! no depth ceiling. The only bound is the `work_units` fuel of the one meter
-//! and the session's live-occurrence limit.
+//! no depth ceiling. The bounds are the session's live-occurrence limit, the value limits and
+//! storage budgets of the execution, and its cancellation, observed at each
+//! dispatch (FR-020).
 //!
 //! The nodes are split into families; `dispatch` holds the one exhaustive
 //! match over every checked node kind and delegates to the family that

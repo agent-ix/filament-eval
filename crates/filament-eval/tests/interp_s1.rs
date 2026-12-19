@@ -7,12 +7,11 @@
 #[path = "support/term.rs"]
 mod term;
 
-use std::num::NonZeroU64;
-
 use filament_checked::node::{Arithmetic, Connective, IntegerDivisionOperator};
-use filament_eval::{FamilyOutcome, StopAtStep};
+use filament_eval::FamilyOutcome;
 use filament_exact::{
-    Cancel, CancelCause, DivisionProfile, Outcome, SemanticStop, Stop, Value, ValueType,
+    Cancel, CancelCause, DivisionProfile, Needed, Outcome, PhysicalStop, SemanticStop, Stop,
+    StorageClass, Value, ValueType,
 };
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use ix_trace_rs::trace;
@@ -21,34 +20,97 @@ use term::{
     on_small_stack, Body, Package,
 };
 
-/// `count(100000)` on a 512 KiB thread completes with 100000, and a stop
-/// injected part-way through the run stops it as cancelled. No depth bound
-/// exists to refuse it.
+/// `count(depth)` with `pending_bytes` of pending storage; the result and the
+/// pending bytes still live afterwards.
+fn count_under(
+    package: &Package,
+    depth: u64,
+    pending_bytes: u64,
+) -> (
+    Result<filament_eval::Evaluation, filament_eval::CallFailure>,
+    u64,
+) {
+    let b = bounds();
+    let mut e = filament_eval::Exec::new(
+        &b,
+        &term::NO_ORIGINS,
+        filament_eval::StorageLimits {
+            pending_bytes,
+            ..filament_eval::StorageLimits::default()
+        },
+    );
+    let result = call_with(package, &key(1), vec![int(depth as i64)], &mut e);
+    (result, e.pending().live())
+}
+
+fn completes_with(
+    result: &Result<filament_eval::Evaluation, filament_eval::CallFailure>,
+    depth: i64,
+) -> bool {
+    matches!(result, Ok(evaluation) if completed_int(evaluation) == Some(term::big(depth)))
+}
+
+/// `count(100000)` on a 512 KiB thread completes with 100000: no depth bound
+/// exists to refuse it. Under a pending-storage limit at its measured need it
+/// completes, and one byte below the need it stops with a pending-storage
+/// `WorkspaceLimit` that names `bound + 1`.
 #[test]
 #[trace("FR-015-AC-2")]
-fn count_100000_on_512kib_completes_and_stops_when_cancelled() {
+fn count_100000_on_512kib_completes_and_stops_one_byte_below_its_pending_need() {
     on_small_stack(|| {
         let package = Package::new(vec![count_function(key(1), 1_000_000)]);
         let result = call(&package, &key(1), vec![int(100_000)]);
         let evaluation = result.expect("count(100000) runs");
         assert_eq!(completed_int(&evaluation), Some(term::big(100_000)));
 
-        let b = bounds();
-        let mut e = exec(&b).stopping_at(StopAtStep {
-            step: NonZeroU64::new(50_000).unwrap(),
-            cause: CancelCause::Requested,
-        });
-        let result = call_with(&package, &key(1), vec![int(100_000)], &mut e);
-        let evaluation = result.expect("a stop is a result");
+        // The least bound under which `count(depth)` completes, by bisection.
+        let measure = |depth: u64| {
+            let completes =
+                |bytes: u64| completes_with(&count_under(&package, depth, bytes).0, depth as i64);
+            let (mut low, mut high) = (0_u64, 1_u64 << 32);
+            assert!(completes(high), "completes when roomy");
+            while low < high {
+                let middle = low + (high - low) / 2;
+                if completes(middle) {
+                    high = middle;
+                } else {
+                    low = middle + 1;
+                }
+            }
+            low
+        };
+        // Every frame holds the same storage, so the need of the 100000-deep
+        // run follows from two shallow measurements; both bounds around it
+        // are then checked on the real run.
+        let (shallow, deeper) = (measure(100), measure(200));
+        let per_frame = (deeper - shallow) / 100;
+        assert!(per_frame > 0, "each suspended frame holds pending storage");
+        let need = shallow + per_frame * (100_000 - 100);
+
+        let (at, live) = count_under(&package, 100_000, need);
+        assert!(
+            completes_with(&at, 100_000),
+            "completes at the need {need}: {at:?}"
+        );
+        assert_eq!(live, 0, "no live bytes after completion");
+
+        let (below, live) = count_under(&package, 100_000, need - 1);
+        let stopped = below.expect("a denial is an evaluation");
         assert!(
             matches!(
-                &evaluation.outcome,
-                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled {
-                    cause: CancelCause::Requested
-                }))
+                &stopped.outcome,
+                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Physical(
+                    PhysicalStop::WorkspaceLimit {
+                        class: StorageClass::Pending,
+                        bound,
+                        requested: Needed::Exact(requested),
+                    }
+                ))) if *bound == need - 1 && *requested == need
             ),
-            "expected a cancelled stop, got {evaluation:?}"
+            "expected a pending-storage stop one byte below {need}, got {stopped:?}"
         );
+        assert!(stopped.location.is_some(), "the denial is located");
+        assert_eq!(live, 0, "no live bytes after the stop");
     });
 }
 
@@ -291,10 +353,63 @@ fn child_stop_location_and_depth() {
     );
     assert_eq!(evaluation.stop.as_ref().expect("a stop record").depth, 2);
 }
+
+/// `pair(1 div 0, 2 div 0)`: both arguments are undefined at different nodes,
+/// and the stop is at the first argument's division, which is evaluated before
+/// the second. Evaluating right to left would stop at the second.
+fn first_undefined_argument_stops_first() {
+    let mut pair = Body::new();
+    let a = pair.local(0, ValueType::Integer);
+    let b = pair.local(1, ValueType::Integer);
+    pair.arithmetic(Arithmetic::Subtract, a, b);
+    let pair = function(
+        key(2),
+        "pair",
+        vec![ValueType::Integer, ValueType::Integer],
+        ValueType::Integer,
+        pair.finish(),
+    );
+    let mut root = Body::new();
+    let first = undefined_division(&mut root);
+    let two = root.int(2);
+    let zero = root.int(0);
+    let second = root.division(
+        IntegerDivisionOperator::Div,
+        DivisionProfile::Truncating,
+        two,
+        zero,
+    );
+    assert_ne!(first.index(), second.index());
+    let first_index = first.index();
+    root.call(1, vec![first, second]);
+    let root = function(
+        key(1),
+        "root",
+        Vec::new(),
+        ValueType::Integer,
+        root.finish(),
+    );
+    let package = Package::new(vec![root, pair]);
+    let evaluation = call(&package, &key(1), Vec::new()).expect("an undefined result");
+    assert!(matches!(
+        evaluation.outcome,
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(_))))
+    ));
+    assert_eq!(
+        evaluation.location,
+        Some(ExpressionLocation::at(
+            ExpressionOwner::Expression,
+            &[first_index]
+        )),
+        "the first argument's division is the node that stopped"
+    );
+}
+
 #[test]
 #[trace("FR-015-AC-3")]
 fn argument_order_and_short_circuit_values() {
     two_argument_call_value();
+    first_undefined_argument_stops_first();
     short_circuit_skips_right_operand();
 }
 

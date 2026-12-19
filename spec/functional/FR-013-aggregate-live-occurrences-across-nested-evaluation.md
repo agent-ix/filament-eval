@@ -51,7 +51,7 @@ frame for one transition, and the frame counts its in-transition calls in
 that same context. The context also gives a nested session its starting
 count and collects every peak. A stop raised inside a transition ends the
 application exactly like a stop the session raises itself. The registry path
-and the native path then return the same `Incomplete`, the same `location`
+and the native path then return the same stop, the same `location`
 and the same `frame_depth`.
 
 ## Behavior
@@ -69,7 +69,7 @@ and the same `frame_depth`.
    no application; whatever a body counts in it bounds only that direct call.
 2. `CheckedClosure::advance` SHALL take `context: &mut LiveContext` after
    `delivered`, and `Body::resume` SHALL take `context: &mut LiveContext`
-   after `input`: `resume(&mut self, input, context, meter)`. Before each
+   after `input`: `resume(&mut self, input, context, exec)`. Before each
    advance or resume, the session SHALL make a fresh context whose `live` is
    the session's live count (FR-011, `held` included) with the frame being
    advanced included, whose `limit` is `SessionLimits::live_occurrences` and
@@ -97,21 +97,21 @@ and the same `frame_depth`.
    crate is pre-release, and no compatibility signature is kept.
 3. `Session::live_occurrences(&self) -> u64` SHALL return the session's
    current live count, and `Session::limits(&self) -> SessionLimits` the
-   limits bound at Begin. Both are reads; neither charges the meter nor
+   limits bound at Begin. Both are reads; neither touches the `Exec` nor
    changes the session.
 
 ### How nested calls add
 
 4. A frame that evaluates an application inside one transition, instead of
-   returning it as `Transition::Call`, SHALL charge its `function.call` and
+   returning it as `Transition::Call`, SHALL
    then call `LiveContext::open(&mut self, occurrences: &Integer) ->
-   Result<u64, Incomplete>` with the new frame's occurrences (FR-011 item 3)
+   Result<u64, Stop>` with the new frame's occurrences (FR-011 item 3)
    before binding. `open` SHALL test `live` plus the occurrences against
    `limit` with checked arithmetic. When the test passes, it adds them to
    `live`, raises `peak` to `live` and returns them as a `u64`. When it fails,
-   it changes nothing and returns `Incomplete { limit_kind:
-   LimitKind::LiveOccurrences, limit, consumed: live, next_charge:
-   occurrences, charge_point: ChargePoint::FunctionCall }`.
+   it changes nothing and returns `Stop::ValueLimit { limit:
+   LimitKind::LiveOccurrences, bound: limit, needed:
+   Needed::Exact(live + occurrences) }`.
    `LiveContext::close(&mut self, occurrences: u64)` SHALL subtract a returned
    frame's occurrences. Frames opened inside a transition therefore add to and
    leave the same count as the session's own frames.
@@ -144,15 +144,15 @@ and the same `frame_depth`.
 
 ### Where a live-occurrence stop ends the application
 
-8. A frame that receives `Err(Incomplete)` from `open` SHALL return
+8. A frame that receives `Err(Stop)` from `open` SHALL return
    `Transition::Done` with the located `Evaluation` of FR-011 item 7, carrying
-   that `Incomplete`, located at the refused call's site with no losses. Its
+   that stop, located at the refused call's site with no losses. Its
    `frame_depth` is the number of frames the frame holds open inside the
    transition at that call (FR-012 item 2). A frame that receives a
-   live-occurrence `Incomplete` as the result of a nested session SHALL return
+   live-occurrence stop as the result of a nested session SHALL return
    it the same way.
 9. When a frame returns `Transition::Done` whose outcome is
-   `Outcome::Incomplete` with `limit_kind: LimitKind::LiveOccurrences`, the
+   `Outcome::Stopped(Stop::ValueLimit { limit: LimitKind::LiveOccurrences, .. })`, the
    session SHALL end the application with that evaluation, exactly as it
    ends one at a stop it raises itself (FR-011 item 7). No caller frame is
    resumed with it, and suspended frames are released without executing
@@ -164,10 +164,10 @@ and the same `frame_depth`.
 
 ### What does not change
 
-10. The stop is incomplete, never a refusal, a `CallFailure` or an
+10. The stop is a stop, never a refusal, a `CallFailure` or an
    `InternalFault` (FR-011 item 8). A frame whose calls are all returned as
    `Transition::Call` (requests the session counts) never calls `open`, and
-   its context's `peak` stays at `live`. The order at a call stays charge,
+   its context's `peak` stays at `live`. The order at a call stays
    occurrence test, binding.
 
 ## Acceptance Criteria
@@ -181,14 +181,14 @@ inside one transition.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-013-AC-1 | With `P` = 3, `C` = 4, `N` = 4 and `live_occurrences` 10, the registry path admits `C` at the session (count 7), stops at `N` inside `C`'s transition and ends the application. The terminal outcome is `Incomplete { limit_kind: LiveOccurrences, limit: 10, consumed: 7, next_charge: 4, charge_point: FunctionCall }`, located at `C`'s call of `N`, with `frame_depth` 1. The host body `P` is resumed once (with `Resume::Start`) and never with the child's evaluation. The native path with the same frames ends with an equal `Incomplete`, `location` and `frame_depth` 1. In both, the meter has spent three `function.call` units and `N` is not bound. | Test (TC-005) |
-| FR-013-AC-2 | With `P` = 3, `C` = 3, `N` = 4 and `live_occurrences` 10, the registry path and the native path both complete with equal values and `peak_live_occurrences` 10; with `live_occurrences` 9 both stop at `N` with `consumed` 6 and `next_charge` 4. | Test (TC-005) |
+| FR-013-AC-1 | With `P` = 3, `C` = 4, `N` = 4 and `live_occurrences` 10, the registry path admits `C` at the session (count 7), stops at `N` inside `C`'s transition and ends the application. The terminal outcome is `Stopped(ValueLimit { limit: LiveOccurrences, bound: 10, needed: Exact(11) })`, located at `C`'s call of `N`, with `frame_depth` 1. The host body `P` is resumed once (with `Resume::Start`) and never with the child's evaluation. The native path with the same frames ends with an equal stop, `location` and `frame_depth` 1. In both, `N` is not bound. | Test (TC-005) |
+| FR-013-AC-2 | With `P` = 3, `C` = 3, `N` = 4 and `live_occurrences` 10, the registry path and the native path both complete with equal values and `peak_live_occurrences` 10; with `live_occurrences` 9 both stop at `N` with `needed` Exact(10) against `bound` 9. | Test (TC-005) |
 | FR-013-AC-3 | Under the registry path of AC-2, `P`'s resume sees `live` 3, and `C`'s advance sees `live` 6 and `limit` 10. A host body that requests `C` twice in sequence sees `live` 6 at each of `C`'s advances, because the first `C` was popped. During the session, `Session::live_occurrences` reads 3 after `P` is pushed, and `Session::limits` returns the limits given at Begin. | Test (TC-005) |
-| FR-013-AC-4 | A session begun inside `C`'s transition in the registry path of AC-2 with `nested()` (`live_occurrences` 10, `held` 6) holds 10 and completes when its root binds a frame of 4. With a root frame of 5 it stops at its root call with `consumed` 6 and `next_charge` 5, and that stop ends the outer application. In the native path, where `P` (3) holds `C` (4) open inside its transition, `nested()` gives `held` 7, not 3: a nested root frame of 3 completes at 10, and one of 4 stops with `consumed` 7. A host body `P` (3) that begins a session with `nested()` gives `held` 3. A session begun with `SessionLimits::default()` has `held` 0, and FR-011-AC-1's results are unchanged. | Test (TC-005) |
-| FR-013-AC-5 | An interpreted root `P` (3) under `live_occurrences` 20 opens `C` (4) and `N` (4) inside its transition, closes both, and then returns `Transition::Call` for `D` (2) on a meter that grants three `function.call` charges. The application ends `Incomplete` at `D`'s `function.call` with `peak_live_occurrences` 11. A host body whose nested session reaches a peak of 9 under `nested()` reports, through `reach`, a terminal peak of 9. | Test (TC-005) |
+| FR-013-AC-4 | A session begun inside `C`'s transition in the registry path of AC-2 with `nested()` (`live_occurrences` 10, `held` 6) holds 10 and completes when its root binds a frame of 4. With a root frame of 5 it stops at its root call with `needed` Exact(11) against `bound` 10, and that stop ends the outer application. In the native path, where `P` (3) holds `C` (4) open inside its transition, `nested()` gives `held` 7, not 3: a nested root frame of 3 completes at 10, and one of 4 stops with `needed` Exact(11). A host body `P` (3) that begins a session with `nested()` gives `held` 3. A session begun with `SessionLimits::default()` has `held` 0, and FR-011-AC-1's results are unchanged. | Test (TC-005) |
+| FR-013-AC-5 | An interpreted root `P` (3) under `live_occurrences` 20 opens `C` (4) and `N` (4) inside its transition, closes both, and then returns `Transition::Call` for `D` (2) and completes with `peak_live_occurrences` 11. A host body whose nested session reaches a peak of 9 under `nested()` reports, through `reach`, a terminal peak of 9. | Test (TC-005) |
 | FR-013-AC-6 | No stop of AC-1, AC-2, AC-4, AC-5 or AC-7 is a `CallFailure`, a refusal or an `InternalFault`, and each outcome is identical under the std and the no-std build. | Test (TC-005) |
-| FR-013-AC-7 | An interpreted root `P` (3) under `live_occurrences` 20 opens `C` (4) and `N` (4) inside its transition and returns `Transition::Call` for `D` (2) with both still open. `Session::live_occurrences` reads 11 before `D` is entered, `D` is admitted at a count of 13, and `D`'s advance sees `live` 13. After `D` returns, `P`'s next context has `live` 11; `P` closes both frames and completes with `peak_live_occurrences` 13. Under `live_occurrences` 12, `D` stops with `consumed` 11, `next_charge` 2 and `frame_depth` 2, and the application ends. | Test (TC-005) |
-| FR-013-AC-8 | `LiveContext::new(10)` has `live` 0, `peak` 0 and `limit` 10. A host body resumed directly with it, outside any session, that opens frames of 4 and 4 gets `Ok` for both (`live` 8, `peak` 8). A third `open` of 4 returns `Incomplete { limit_kind: LiveOccurrences, limit: 10, consumed: 8, next_charge: 4, charge_point: FunctionCall }` and leaves `live` 8. | Test (TC-005) |
+| FR-013-AC-7 | An interpreted root `P` (3) under `live_occurrences` 20 opens `C` (4) and `N` (4) inside its transition and returns `Transition::Call` for `D` (2) with both still open. `Session::live_occurrences` reads 11 before `D` is entered, `D` is admitted at a count of 13, and `D`'s advance sees `live` 13. After `D` returns, `P`'s next context has `live` 11; `P` closes both frames and completes with `peak_live_occurrences` 13. Under `live_occurrences` 12, `D` stops with `needed` Exact(13) against `bound` 12 and `frame_depth` 2, and the application ends. | Test (TC-005) |
+| FR-013-AC-8 | `LiveContext::new(10)` has `live` 0, `peak` 0 and `limit` 10. A host body resumed directly with it, outside any session, that opens frames of 4 and 4 gets `Ok` for both (`live` 8, `peak` 8). A third `open` of 4 returns `Stop::ValueLimit { limit: LiveOccurrences, bound: 10, needed: Exact(12) }` and leaves `live` 8. | Test (TC-005) |
 
 ## Dependencies
 
@@ -198,5 +198,5 @@ inside one transition.
 - FSL NFR-130 states the bound over every call frame in progress. FSL FR-485
   passes the caller's `SessionLimits` through `ApplicationRegistry::begin_call`,
   and FSL's std reference adapter counts its task stack through `LiveContext`.
-- `filament-exact` owns `LimitKind::LiveOccurrences`, `Incomplete`,
-  `ChargePoint::FunctionCall`, `Integer` and `occ`.
+- `filament-exact` owns `LimitKind::LiveOccurrences`, `Stop`, `Needed`,
+  `Integer` and `occ`.

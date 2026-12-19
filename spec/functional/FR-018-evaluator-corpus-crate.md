@@ -20,15 +20,14 @@ the crate itself is verified to do, with no evaluator of its own.
 ## Behavior
 
 1. **Crate.** `filament-eval-corpus` is a `std` crate that forbids unsafe code
-   and evaluates nothing. Its feature `charge-log` enables
-   `filament-exact/test-support` and nothing else.
+   and evaluates nothing. It has no feature flags.
 2. **Record.** `CaseRecord::line()` is the record's `quire-canonical` text
    followed by `\n`; `load(dir)` returns every record of a bundle unchanged or
    one `LoadRefusal` for the whole bundle, in the order FSL FR-402 gives. A
    missing bundle is a typed refusal, never an empty result.
 3. **Compared record.** `ComparedRecord` is built from a run's
-   `Result<Evaluation, CallFailure>` and its meter, is encoded as JCS bytes
-   `{result, consumed, charges}`, and compares equal exactly when its bytes
+   `Result<Evaluation, CallFailure>`, is encoded as JCS bytes
+   `{result}`, and compares equal exactly when its bytes
    are equal. A completion that is neither `Boolean` nor `Integer` is
    `unencodable_value`.
 4. **Runner.** `run_differential` takes the standard side and the `no_std`
@@ -49,14 +48,13 @@ the crate itself is verified to do, with no evaluator of its own.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-018-AC-1 | The crate's manifest satisfies FSL FR-402-AC-1: dependencies drawn from `filament-eval`, `filament-semantic-value`, `filament-exact`, `quire-canonical`, `serde` and `serde_json`, no FSL crate, `charge-log` enabling only `filament-exact/test-support`, and the crate forbids unsafe code. | Inspection |
+| FR-018-AC-1 | The crate's manifest satisfies FSL FR-402-AC-1: dependencies drawn from `filament-eval`, `filament-semantic-value`, `filament-exact`, `quire-canonical`, `serde` and `serde_json`, no FSL crate, no feature flags, and the crate forbids unsafe code. | Inspection |
 | FR-018-AC-2 | A `CaseRecord`'s `line()` is its `quire-canonical` text plus `\n`, and `load` of a bundle holding that line returns the record unchanged; every `u64`, `usize` and kernel integer in the line is a canonical decimal string. | Test (TC-008) |
 | FR-018-AC-3 | Each bundle FSL FR-402-AC-4 lists makes `load` refuse with that code, scope, line number and JSON pointer. | Test (TC-008) |
 | FR-018-AC-4 | The compared record of a completed `Boolean`, a completed `Integer`, an incomplete, a refused, an undefined, a located outcome with losses and a `call_failure` of each payload arm has the FSL FR-402 form, in JCS bytes; a family semantic incomplete is `family_incomplete` with its code and cause, and `Admission`, `Body` and `Limit` failures carry no payload member (Behavior item 5). | Test (TC-008) |
 | FR-018-AC-5 | A run that completes with a value that is neither `Boolean` nor `Integer` is refused `unencodable_value` naming the value's kind. | Test (TC-008) |
-| FR-018-AC-6 | `charges` is `null` in a build without `charge-log` and in a run whose charge log was truncated, and is the ordered charge list otherwise. | Test (TC-008) |
 | FR-018-AC-7 | Two compared records that differ report the RFC 6901 pointer of the first differing member in JCS member order with both values, and equal records report none. | Test (TC-008) |
-| FR-018-AC-8 | A test-only `CaseEvaluator` that wraps a correct side and changes one `charges` entry's `sizes` makes `run_differential` report pair `std/no_std`, that case's `case_id`, and the first differing pointer under `/charges`, while every other case is still run; a side that yields no record for a case is reported as a divergence naming that side. A report of zero cases run is not a pass. | Test (TC-008) |
+| FR-018-AC-8 | A test-only `CaseEvaluator` that wraps a correct side and changes one member of its result makes `run_differential` report pair `std/no_std`, that case's `case_id`, and the first differing pointer under `/result`, while every other case is still run; a side that yields no record for a case is reported as a divergence naming that side. A report of zero cases run is not a pass. | Test (TC-008) |
 | FR-018-AC-9 | `load` of a directory with no `cases.jsonl` returns `missing_bundle`, and no differential run starts from it. | Test (TC-008) |
 
 ## Dependencies

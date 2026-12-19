@@ -54,11 +54,12 @@ re-running the call.
    with no further adjustment, so its `frame_depth` counts the frames above the
    selected frame. A live-occurrence stop a frame returns is not
    delivered: it ends the application with the `frame_depth` FR-013 item 9 states.
-4. An outcome the session itself produces at a call site, a denied
-   `function.call` charge or a reached live-occurrence limit (FR-011), arises
-   in the calling frame: its `frame_depth` is the number of call frames open
-   above the selected frame at that moment (0 when the denied call is the root
-   call or a call made by the selected frame's body).
+4. A stop the session itself produces at a call site, a reached
+   live-occurrence limit (FR-011), arises in the calling frame: its
+   `frame_depth` is the number of call frames open above the selected frame at
+   that moment (0 when the stopped call is the root call or a call made by the
+   selected frame's body). The frame stack is the one `Exec` owns (FR-020), so
+   a stop inside a nested session counts the outer frames too.
 5. Addition saturates at `u32::MAX`; a deeper outcome reports `u32::MAX`.
 6. `frame_depth` belongs to the in-process `Evaluation` only; it adds no
    member to any outcome document and does not change `location`, `losses` or
@@ -71,7 +72,7 @@ re-running the call.
 | FR-012-AC-1 | A completed root call's terminal `Evaluation` has `frame_depth` 0, as does a completed child evaluation delivered to its caller. | Test (TC-004) |
 | FR-012-AC-2 | With host body `A` relaying directly to host body `B`, which relays directly to the interpreted `boom` that is undefined at its own body, `begin_call(boom)` returns `frame_depth` 0, `begin_call(B)` 1 and `begin_call(A)` 2, each with the same `location` of `boom`'s undefined site. | Test (TC-004) |
 | FR-012-AC-3 | For a recursive interpreted function `d` that is undefined at one site when its argument is 1 and otherwise calls `d(n - 1)` and propagates, `d(1)`, `d(2)` and `d(3)` return `Undefined` at that same `location` with `frame_depth` 0, 1 and 2, and `d(0)` completes with `frame_depth` 0; an expression root that calls `d(1)` returns `frame_depth` 1. | Test (TC-004) |
-| FR-012-AC-4 | A `function.call` charge denied at the root reports `frame_depth` 0, and one denied at the call the third nested frame makes (the selected frame and two callees open) reports `frame_depth` 2; a live-occurrence stop is reported the same way. | Test (TC-004) |
+| FR-012-AC-4 | A live-occurrence stop at the root call reports `frame_depth` 0, and one at the call the third nested frame makes (the selected frame and two callees open) reports `frame_depth` 2. | Test (TC-004) |
 
 ## Dependencies
 

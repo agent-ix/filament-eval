@@ -104,16 +104,43 @@ fn timed(lower: i64, upper: Option<i64>) -> CheckedInterval {
     )
 }
 
-/// Every owned shape of a clause: the formula and both interval kinds, the
-/// claim maps, fairness, protocol fairness, aggregates with an exact level and
-/// a duration window, and one name at each of the eight sites.
-fn clause_of(
-    sites: &Sites,
+/// How many of each repeated part a clause has.
+#[derive(Clone, Copy)]
+struct Shape {
     captures: usize,
     nodes: usize,
     path: usize,
     protocols: usize,
-) -> CheckedTemporalClause {
+    domains: usize,
+    counts: usize,
+    windows: usize,
+}
+
+impl Shape {
+    const ONE: Self = Self {
+        captures: 1,
+        nodes: 4,
+        path: 1,
+        protocols: 1,
+        domains: 1,
+        counts: 0,
+        windows: 0,
+    };
+}
+
+/// Every owned shape of a clause: the formula and both interval kinds, the
+/// claim maps, fairness, protocol fairness, aggregates with an exact level and
+/// a duration window, and one name at each of the eight sites.
+fn clause_shaped(sites: &Sites, shape: &Shape) -> CheckedTemporalClause {
+    let Shape {
+        captures,
+        nodes,
+        path,
+        protocols,
+        domains,
+        counts,
+        windows,
+    } = *shape;
     let steps = TemporalInterval::new(1, TemporalUpper::Finite(4)).expect("an interval");
     let mut formula_nodes = vec![
         FormulaNode::Holds,
@@ -141,7 +168,9 @@ fn clause_of(
     let arena = construct::checked_formula(formula_nodes, root);
     let declaring = common::effective("acme", "Model");
     let claim = construct::temporal_claim(
-        BTreeMap::from([((0, vec![7; path]), DomainKind::Integer)]),
+        (0..domains)
+            .map(|index| ((index, vec![7; path]), DomainKind::Integer))
+            .collect(),
         true,
         vec![construct::population_domain(declaring.clone(), 1, Some(3))],
         BTreeSet::from([FairnessKind::Strong]),
@@ -149,7 +178,7 @@ fn clause_of(
     );
     let window =
         construct::duration_window(common::rational(1), common::rational(2), node_key("unit"));
-    let aggregates = BTreeMap::from([
+    let mut aggregates = BTreeMap::from([
         (
             1,
             construct::checked_aggregate(
@@ -159,16 +188,24 @@ fn clause_of(
                 ClockOp::Less,
             ),
         ),
-        (
-            2,
+        (2, count_aggregate()),
+    ]);
+    for index in 0..counts {
+        aggregates.insert(10 + index, count_aggregate());
+    }
+    for index in 0..windows {
+        let window =
+            construct::duration_window(common::rational(1), common::rational(2), node_key("unit"));
+        aggregates.insert(
+            1000 + index,
             construct::checked_aggregate(
                 AggregateKind::Count,
-                AggregateWindow::Positions { lower: 0, upper: 3 },
+                AggregateWindow::Duration(Box::new(window)),
                 1,
                 ClockOp::Equal,
             ),
-        ),
-    ]);
+        );
+    }
     construct::checked_temporal_clause(
         sites.name(0),
         TemporalProfile::Timed,
@@ -211,8 +248,17 @@ fn clause_of(
     .expect("a temporal clause")
 }
 
+fn count_aggregate() -> filament_checked::model::temporal::CheckedAggregate {
+    construct::checked_aggregate(
+        AggregateKind::Count,
+        AggregateWindow::Positions { lower: 0, upper: 3 },
+        1,
+        ClockOp::Equal,
+    )
+}
+
 fn clause(sites: &Sites) -> CheckedTemporalClause {
-    clause_of(sites, 1, 4, 1, 1)
+    clause_shaped(sites, &Shape::ONE)
 }
 
 fn conditions(sites: &Sites, first: usize) -> CheckedAggregateConditions {
@@ -356,30 +402,108 @@ fn growth_is_charged<T>(
 #[trace("FR-020-AC-11")]
 #[test]
 fn the_bound_grows_with_each_added_element() {
+    use filament_checked::model::temporal::{CheckedAggregate, DurationWindow};
+    use std::mem::size_of;
     const EXTRA: usize = 32;
-    let long = Sites::at(4, 2000);
+    let (long, short) = (Sites::at(4, 2000), Sites::short());
+    let shaped = |sites: &Sites, shape: Shape| clause_shaped(sites, &shape);
     growth_is_charged(
-        |n| clause_of(&long, n, 4, 1, 1),
+        |n| {
+            shaped(
+                &long,
+                Shape {
+                    captures: n,
+                    ..Shape::ONE
+                },
+            )
+        },
         bound_of_clause,
         EXTRA,
         2000,
     );
-    let short = Sites::short();
     growth_is_charged(
-        |n| clause_of(&short, 1, n + 3, 1, 1),
+        |n| {
+            shaped(
+                &short,
+                Shape {
+                    nodes: n + 3,
+                    ..Shape::ONE
+                },
+            )
+        },
         bound_of_clause,
         EXTRA,
-        std::mem::size_of::<FormulaNode>() as u64,
+        size_of::<FormulaNode>() as u64,
     );
     growth_is_charged(
-        |n| clause_of(&short, 1, 4, n, 1),
+        |n| {
+            shaped(
+                &short,
+                Shape {
+                    path: n,
+                    ..Shape::ONE
+                },
+            )
+        },
         bound_of_clause,
         EXTRA,
-        std::mem::size_of::<u32>() as u64,
+        size_of::<u32>() as u64,
+    );
+    // The entries are built in a vector and then moved into a map, so both
+    // are held at once.
+    growth_is_charged(
+        |n| {
+            shaped(
+                &short,
+                Shape {
+                    domains: n,
+                    ..Shape::ONE
+                },
+            )
+        },
+        bound_of_clause,
+        EXTRA,
+        2 * size_of::<((usize, Vec<u32>), DomainKind)>() as u64,
+    );
+    growth_is_charged(
+        |n| {
+            shaped(
+                &short,
+                Shape {
+                    counts: n,
+                    ..Shape::ONE
+                },
+            )
+        },
+        bound_of_clause,
+        EXTRA,
+        2 * size_of::<(usize, CheckedAggregate)>() as u64,
+    );
+    growth_is_charged(
+        |n| {
+            shaped(
+                &short,
+                Shape {
+                    windows: n,
+                    ..Shape::ONE
+                },
+            )
+        },
+        bound_of_clause,
+        EXTRA,
+        (2 * size_of::<(usize, CheckedAggregate)>() + size_of::<DurationWindow>()) as u64,
     );
     let branch = Sites::at(7, 2000);
     growth_is_charged(
-        |n| clause_of(&branch, 1, 4, 1, n),
+        |n| {
+            shaped(
+                &branch,
+                Shape {
+                    protocols: n,
+                    ..Shape::ONE
+                },
+            )
+        },
         bound_of_clause,
         EXTRA,
         2000,
@@ -390,6 +514,73 @@ fn the_bound_grows_with_each_added_element() {
         bound_of_node,
         EXTRA,
         2000,
+    );
+}
+
+/// A body of one node that owns no bytes of its own.
+fn minimal_body() -> CheckedBody {
+    let node = construct::node(
+        NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
+        ValueType::Boolean,
+        ExpressionLocation::at(ExpressionOwner::Expression, &[0]),
+    );
+    construct::checked_body(construct::body_identity(), vec![node]).expect("a root")
+}
+
+#[trace("FR-020-AC-11")]
+#[test]
+fn the_bound_grows_with_each_added_condition() {
+    use std::mem::size_of;
+    const EXTRA: usize = 32;
+    type Entry = (usize, (CheckedBody, usize));
+    let node = |n: usize| {
+        construct::checked_temporal_clause_node(
+            clause(&Sites::short()),
+            node_key("node"),
+            common::origin("claim", 1),
+            node_key("over"),
+            vec![],
+            (0..n).map(|index| (index, (minimal_body(), 1))).collect(),
+            BTreeMap::new(),
+            None,
+            vec![],
+        )
+    };
+    // Each condition is a vector entry and a map entry held together, and a
+    // body of one node.
+    growth_is_charged(
+        node,
+        bound_of_node,
+        EXTRA,
+        (2 * size_of::<Entry>() + size_of::<filament_checked::node::Node>()) as u64,
+    );
+    let aggregates = |n: usize| {
+        construct::checked_temporal_clause_node(
+            clause(&Sites::short()),
+            node_key("node"),
+            common::origin("claim", 1),
+            node_key("over"),
+            vec![],
+            BTreeMap::new(),
+            (0..n)
+                .map(|index| {
+                    let body = || (minimal_body(), 1);
+                    (
+                        index,
+                        construct::checked_aggregate_conditions(None, None, None, body()),
+                    )
+                })
+                .collect(),
+            None,
+            vec![],
+        )
+    };
+    growth_is_charged(
+        aggregates,
+        bound_of_node,
+        EXTRA,
+        (2 * size_of::<(usize, CheckedAggregateConditions)>()
+            + size_of::<filament_checked::node::Node>()) as u64,
     );
 }
 

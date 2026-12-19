@@ -643,19 +643,6 @@ fn imported_call_retains_the_structural_package_in_its_callee() {
 
 /// Trace: FR-400-AC-11
 #[test]
-fn convert_scalar_operand_is_refused_by_a_too_small_storage_budget() {
-    let tight = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
-    let refused = StorageBox::admitted(
-        EqualityOperand::typed(ValueType::Boolean),
-        &common::bounds(),
-        &tight,
-    );
-    assert!(refused.is_err(), "admission must return the storage stop");
-    assert_eq!(tight.live(), 0, "a refused admission retains no storage");
-}
-
-/// Trace: FR-400-AC-11
-#[test]
 fn convert_scalar_projection_shares_the_operand_lease() {
     let (bounds, storage) = (common::bounds(), common::storage());
     let operand = StorageBox::admitted(

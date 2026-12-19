@@ -591,13 +591,6 @@ fn the_bound_grows_with_each_added_element() {
         EXTRA,
         size_of::<NodeKey>() as u64,
     );
-    let capture_names = Sites::at(NODE_SITES - 2, 2000);
-    growth_is_charged(
-        |n| clause_node_of(&capture_names, 1, 2, n),
-        bound_of_node,
-        EXTRA,
-        (2000 + size_of::<(CheckedBody, usize)>()) as u64,
-    );
 }
 
 /// A body of one node that owns no bytes of its own.
@@ -636,6 +629,26 @@ fn the_bound_grows_with_each_added_condition() {
         bound_of_node,
         EXTRA,
         (2 * size_of::<Entry>() + size_of::<filament_checked::node::Node>()) as u64,
+    );
+    let captures = |n: usize| {
+        construct::checked_temporal_clause_node(
+            clause(&Sites::short()),
+            node_key("node"),
+            common::origin("claim", 1),
+            node_key("over"),
+            vec![],
+            BTreeMap::new(),
+            BTreeMap::new(),
+            None,
+            (0..n).map(|_| (minimal_body(), 1)).collect(),
+        )
+    };
+    // Each capture is a vector slot and a body of one node.
+    growth_is_charged(
+        captures,
+        bound_of_node,
+        EXTRA,
+        (size_of::<(CheckedBody, usize)>() + size_of::<filament_checked::node::Node>()) as u64,
     );
     let aggregates = |n: usize| {
         construct::checked_temporal_clause_node(

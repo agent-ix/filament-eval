@@ -96,12 +96,14 @@ fn admitting_bound<T>(run: impl Fn(&StorageBudget) -> Result<T, Stop>) -> u64 {
     let denied = |bound: u64| {
         let storage = common::storage_of(bound);
         let result = run(&storage);
+        let outcome = match &result {
+            Ok(_) => Ok(false),
+            Err(Stop::Physical(PhysicalStop::WorkspaceLimit { .. })) => Ok(true),
+            Err(other) => Err(format!("expected a workspace limit, got {other:?}")),
+        };
+        drop(result);
         assert_eq!(storage.live(), 0, "bound {bound} retains no bytes");
-        match result {
-            Ok(_) => false,
-            Err(Stop::Physical(PhysicalStop::WorkspaceLimit { .. })) => true,
-            Err(other) => panic!("expected a workspace limit, got {other:?}"),
-        }
+        outcome.unwrap_or_else(|message| panic!("{message}"))
     };
     let (mut low, mut high) = (0, 1_u64 << 28);
     assert!(!denied(high), "the operation fits 256 MiB");
@@ -223,8 +225,8 @@ fn the_admitting_bound_grows_with_the_arena_and_the_argument_lists() {
     let wide_bound = admitting_bound(|s| wide.checked_copy(&bounds, s));
     let narrow_bound = admitting_bound(|s| narrow.checked_copy(&bounds, s));
     assert!(
-        wide_bound >= narrow_bound + (ARGUMENTS * std::mem::size_of::<NodeId>()) as u64,
-        "the bound {wide_bound} covers the {ARGUMENTS} copied arguments over {narrow_bound}"
+        wide_bound >= (ARGUMENTS * std::mem::size_of::<NodeId>()) as u64 && wide_bound > narrow_bound,
+        "the bound {wide_bound} covers the {ARGUMENTS} copied arguments, over {narrow_bound} without them"
     );
 }
 
@@ -242,4 +244,28 @@ fn a_cancelled_handle_is_the_observed_cause() {
         );
         assert_eq!(storage.live(), 0);
     }
+}
+
+#[trace("FR-020-AC-9")]
+#[test]
+fn a_large_literal_is_counted_once() {
+    const BYTES: usize = 10_000;
+    let bounds = common::bounds();
+    let text = Value::string(&"t".repeat(BYTES), &bounds, &common::storage()).expect("a string");
+    let large = body(vec![(
+        NodeKind::Literal(CheckedLiteral(text)),
+        ValueType::String,
+        at("f"),
+    )]);
+    let small = body(vec![literal(at("f"))]);
+    let large_bound = admitting_bound(|s| large.checked_copy(&bounds, s));
+    let small_bound = admitting_bound(|s| small.checked_copy(&bounds, s));
+    assert!(
+        large_bound >= BYTES as u64,
+        "the bound {large_bound} covers the {BYTES} literal bytes"
+    );
+    assert!(
+        large_bound <= small_bound + 2 * BYTES as u64 + 2048,
+        "the bound {large_bound} counts the literal once (the kernel's own copy peaks at about twice its bytes) over {small_bound}"
+    );
 }

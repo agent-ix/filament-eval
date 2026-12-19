@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Bounded copies of a checked body (FR-020-AC-9).
 //!
-//! Every byte the copy makes is reserved on one lease before it is made, so
-//! the live total is the sum of the arena, the node names, the argument lists
-//! and the locations copied so far. Shared handles (node keys, effective
+//! The arena, node names, argument lists and location owners are reserved on
+//! one lease before they are made. Literal values and type descriptors are
+//! copied by the kernel, which keeps their bytes in the copies' own leases. Shared handles (node keys, effective
 //! identities, equality schedules) are retained, not duplicated.
 
 use alloc::string::String;
@@ -38,7 +38,7 @@ impl CheckedBody {
         for node in &self.nodes {
             held.poll()?;
             let kind = copy_kind(&mut held, &node.kind)?;
-            let value_type = held.held_type(&node.value_type)?;
+            let value_type = held.value_type(&node.value_type)?;
             let location = copy_location(&mut held, &node.location)?;
             nodes.push(Node {
                 kind,
@@ -93,32 +93,22 @@ fn bound(held: &mut Held<'_>, bound: &AuthoredBound) -> Result<AuthoredBound, St
 }
 
 fn interval(held: &mut Held<'_>, value: &IntegerInterval) -> Result<IntegerInterval, Stop> {
-    held.descriptor::<IntegerInterval>(&[value.lower(), value.upper()])?;
     value.checked_copy(held.bounds(), held.storage())
 }
 
 fn decimal(held: &mut Held<'_>, value: &DecimalType) -> Result<DecimalType, Stop> {
-    held.descriptor::<DecimalType>(&[value.lower(), value.upper()])?;
     value.checked_copy(held.bounds(), held.storage())
 }
 
 fn domain(held: &mut Held<'_>, value: &RationalDomain) -> Result<RationalDomain, Stop> {
-    held.descriptor::<RationalDomain>(&[
-        value.numerator().lower(),
-        value.numerator().upper(),
-        value.denominator().lower(),
-        value.denominator().upper(),
-    ])?;
     value.checked_copy(held.bounds(), held.storage())
 }
 
 fn collection(held: &mut Held<'_>, value: &CollectionType) -> Result<CollectionType, Stop> {
-    held.descriptor::<CollectionType>(&[])?;
     value.checked_copy(held.bounds(), held.storage())
 }
 
 fn map(held: &mut Held<'_>, value: &MapType) -> Result<MapType, Stop> {
-    held.descriptor::<MapType>(&[])?;
     value.checked_copy(held.bounds(), held.storage())
 }
 
@@ -367,7 +357,7 @@ fn copy_kind(held: &mut Held<'_>, kind: &NodeKind) -> Result<NodeKind, Stop> {
             operand: *operand,
         },
         K::ConvertScalar(target, value) => K::ConvertScalar(target.clone(), *value),
-        K::ConvertText(target, value) => K::ConvertText(held.held_type(target)?, *value),
+        K::ConvertText(target, value) => K::ConvertText(held.value_type(target)?, *value),
         K::IeeeToRational(value, target) => K::IeeeToRational(*value, domain(held, target)?),
         K::Query {
             visit,

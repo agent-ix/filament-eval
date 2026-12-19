@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The bytes one bounded copy holds at once.
+//!
+//! The [`Held`] lease covers the containers, strings and arenas a copy builds
+//! itself. A nested kernel copy (a value, a type, an interval) keeps its own
+//! lease on the same budget for as long as it lives, so the live total is the
+//! sum of both and nothing is charged twice.
 
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::mem::size_of;
 use filament_exact::{
-    Bounds, Integer, Needed, PhysicalStop, Stop, StorageBudget, StorageLease, Value, ValueType,
+    Bounds, Needed, PhysicalStop, Stop, StorageBudget, StorageLease, Value, ValueType,
 };
 use ix_trace_rs::implements;
 
-/// One lease that covers every byte a copy has made so far, so the live
-/// total is their sum. Dropping it at the end of the operation releases them.
+/// One lease that covers every container and string byte a copy has made so
+/// far, so the live total of those is their sum. Dropping it at the end of the operation releases them.
 pub(crate) struct Held<'a> {
     bounds: &'a Bounds,
     storage: &'a StorageBudget,
@@ -92,29 +97,9 @@ impl<'a> Held<'a> {
         Ok(copy)
     }
 
-    /// A copy of `ty` whose descriptor is reserved before it is made and then
-    /// held with the rest of the copy.
-    pub(crate) fn held_type(&mut self, ty: &ValueType) -> Result<ValueType, Stop> {
-        self.grow(size_of::<ValueType>())?;
-        self.value_type(ty)
-    }
-
-    /// Reserve the inline size of a descriptor and the bytes of the integers
-    /// it holds, before the descriptor is copied.
-    pub(crate) fn descriptor<T>(&mut self, integers: &[&Integer]) -> Result<(), Stop> {
-        let mut bytes = size_of::<T>();
-        for integer in integers {
-            let integer =
-                usize::try_from(integer.magnitude_bits().div_ceil(8)).unwrap_or(usize::MAX);
-            bytes = bytes.saturating_add(integer);
-        }
-        self.grow(bytes)
-    }
-
-    /// A copy of `value`, the bytes it retains reserved first.
-    pub(crate) fn value(&mut self, value: &Value) -> Result<Value, Stop> {
-        let retained = value.checked_retained_bytes(self.bounds, self.storage)?;
-        self.grow(retained)?;
+    /// A copy of `value`. Its bytes live in the copy's own lease, taken from
+    /// the same storage budget, for as long as the copy lives.
+    pub(crate) fn value(&self, value: &Value) -> Result<Value, Stop> {
         value.checked_copy(self.bounds, self.storage)
     }
 

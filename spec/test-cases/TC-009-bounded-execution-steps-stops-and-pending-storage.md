@@ -30,6 +30,7 @@ scheduler tests.
 7. Read `size_of::<Evaluation>()`.
 
 8. Copy an operation table, a dispatch operation and formed units with `checked_copy` under a generous bound, under each smaller bound, under bounds for one and for sixteen parts, and under a cancelled handle.
+9. Copy a checked body with `checked_copy` under a generous bound, under each smaller bound, under bounds for many names, location owners, nodes and arguments, for a large literal, and under a cancelled handle.
 
 ## Expected Results
 
@@ -41,7 +42,7 @@ live bytes at each end. Step 5 gives the checked location, 128 frames with the
 full depth, the outer frames of the nested session and the starting height.
 Step 6 gives the four variants, the two `Err` routes and located stops for the
 rest. Step 7 is within the stated bound. No test asserts a step count outside
-the replay of a recorded stop. Step 8 gives equal copies, workspace limits with zero live bytes below the need, an admitting bound for N parts of at least N times one part's, and the observed cancel cause.
+the replay of a recorded stop. Step 8 gives equal copies, workspace limits with zero live bytes below the need, an admitting bound for N parts of at least N times one part's, and the observed cancel cause. Step 9 gives an equal copy with the source identity, workspace limits with zero live bytes below the need, an admitting bound that covers the names, owners, arena and arguments held at once, a large literal counted once, and the observed cancel cause.
 
 ## Status
 

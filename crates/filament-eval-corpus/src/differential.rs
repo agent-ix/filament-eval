@@ -50,7 +50,7 @@ pub struct NoRecord {
 
 /// One side of a differential run: an evaluator over admitted cases.
 pub trait CaseEvaluator {
-    /// Evaluate one admitted case with a fresh meter at its limits.
+    /// Evaluate one admitted case under its limits.
     ///
     /// # Errors
     ///
@@ -200,10 +200,8 @@ fn judge(
         });
     }
     let expected = expected?;
-    let both_logged =
-        !expected.as_value()["charges"].is_null() && !std.as_value()["charges"].is_null();
     expected
-        .difference_on(&std, both_logged)
+        .difference(&std)
         .map(|difference| DivergenceKind::Differs {
             pair: Pair::ExpectedStd,
             difference,

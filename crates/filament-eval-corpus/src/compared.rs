@@ -5,7 +5,10 @@ use core::fmt;
 use std::collections::BTreeSet;
 
 use filament_eval::{CallFailure, Evaluation, FamilyOutcome, FamilyResult};
-use filament_exact::{LimitKind, Meter, Outcome, Undefined, Value as Kernel};
+use filament_exact::{
+    Bounds, Cancel, Needed, Outcome, SemanticStop, Stop, StorageBudget, StorageClass, Undefined,
+    ValueLimits, Value as Kernel,
+};
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner, OperationClauseKind};
 use filament_semantic_value::loss::{LocatedLoss, ValueLoss};
 use ix_trace_rs::implements;
@@ -44,7 +47,7 @@ pub struct Difference {
     pub right: Option<String>,
 }
 
-/// The compared record of one run: `{result, consumed, charges}` as JCS bytes.
+/// The compared record of one run: `{result}` as JCS bytes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ComparedRecord {
     value: Value,
@@ -211,12 +214,76 @@ fn family(result: &FamilyResult) -> Value {
     }
 }
 
+/// Limits that no corpus value reaches, for rendering a completed value.
+fn rendering() -> (Bounds, StorageBudget) {
+    let limits = ValueLimits {
+        integer_bits: u64::MAX,
+        decimal_digits: u64::MAX,
+        scale_expansion: u64::MAX,
+        text_input_bytes: u64::MAX,
+        text_scalars: u64::MAX,
+        normalized_scalars: u64::MAX,
+        unit_edges: u64::MAX,
+        value_occurrences: u64::MAX,
+    };
+    (
+        Bounds::new(limits, Cancel::new()),
+        StorageBudget::new(StorageClass::Workspace, u64::MAX),
+    )
+}
+
+fn needed(needed: &Needed) -> Value {
+    match needed {
+        Needed::Exact(amount) => dec(amount),
+        Needed::AtLeast(amount) => object([("at_least", dec(amount))]),
+        Needed::Unrepresentable => text("unrepresentable"),
+    }
+}
+
+fn stop(stop: &Stop) -> Value {
+    match stop {
+        Stop::ValueLimit {
+            limit,
+            bound,
+            needed: size,
+        } => object([
+            ("arm", text("value_limit")),
+            ("limit_kind", text(limit.as_str())),
+            ("bound", dec(bound)),
+            ("needed", needed(size)),
+        ]),
+        Stop::Cancelled { cause } => object([
+            ("arm", text("cancelled")),
+            ("cause", text(&format!("{cause:?}"))),
+        ]),
+        Stop::Semantic(SemanticStop::Undefined(reason)) => object([
+            ("arm", text("undefined")),
+            ("reason", text(undefined_reason(reason))),
+        ]),
+        Stop::Semantic(SemanticStop::Refused(refusal)) => object([
+            ("arm", text("refused")),
+            ("code", optional(refusal.code())),
+            ("cause", optional(refusal.cause())),
+        ]),
+        other => object([
+            ("arm", text("stopped")),
+            ("detail", text(&format!("{other:?}"))),
+        ]),
+    }
+}
+
 fn outcome(outcome: &FamilyOutcome<Kernel>) -> Result<Value, Unencodable> {
     match outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(value)) => {
             let member = match value {
                 Kernel::Boolean(flag) => object([("boolean", Value::Bool(*flag))]),
-                Kernel::Integer(integer) => object([("integer", dec(integer))]),
+                Kernel::Integer(integer) => {
+                    let (bounds, storage) = rendering();
+                    let digits = integer
+                        .to_decimal_text(&bounds, &storage)
+                        .map_err(|_| Unencodable { kind: "integer" })?;
+                    object([("integer", text(digits.as_str()))])
+                }
                 other => {
                     return Err(Unencodable {
                         kind: value_kind(other),
@@ -225,23 +292,7 @@ fn outcome(outcome: &FamilyOutcome<Kernel>) -> Result<Value, Unencodable> {
             };
             Ok(object([("arm", text("completed")), ("value", member)]))
         }
-        FamilyOutcome::Evaluated(Outcome::Incomplete(record)) => Ok(object([
-            ("arm", text("incomplete")),
-            ("limit_kind", text(record.limit_kind.as_str())),
-            ("charge_point", text(record.charge_point.as_str())),
-            ("limit", dec(record.limit)),
-            ("consumed", dec(record.consumed)),
-            ("next_charge", dec(&record.next_charge)),
-        ])),
-        FamilyOutcome::Evaluated(Outcome::Refused(refusal)) => Ok(object([
-            ("arm", text("refused")),
-            ("code", optional(refusal.code())),
-            ("cause", optional(refusal.cause())),
-        ])),
-        FamilyOutcome::Evaluated(Outcome::Undefined(reason)) => Ok(object([
-            ("arm", text("undefined")),
-            ("reason", text(undefined_reason(reason))),
-        ])),
+        FamilyOutcome::Evaluated(Outcome::Stopped(reason)) => Ok(stop(reason)),
         FamilyOutcome::FamilyEvaluated(result) => Ok(family(result)),
     }
 }
@@ -302,51 +353,6 @@ fn result(result: &Result<Evaluation, CallFailure>) -> Result<Value, Unencodable
         ])),
         Err(error) => Ok(failure(error)),
     }
-}
-
-#[cfg(feature = "charge-log")]
-fn charges(meter: &Meter) -> Value {
-    if meter.charge_log_truncated() {
-        return Value::Null;
-    }
-    let entries = meter
-        .admitted_charges()
-        .iter()
-        .map(|charge| {
-            let sizes = [
-                (LimitKind::IntegerBits, charge.integer_bits),
-                (LimitKind::DecimalDigits, charge.decimal_digits),
-                (LimitKind::ScaleExpansion, charge.scale_expansion),
-                (LimitKind::TextInputBytes, charge.text_input_bytes),
-                (LimitKind::TextScalars, charge.text_scalars),
-                (LimitKind::NormalizedScalars, charge.normalized_scalars),
-                (LimitKind::UnitEdges, charge.unit_edges),
-                (LimitKind::ValueOccurrences, charge.value_occurrences),
-            ]
-            .into_iter()
-            .filter_map(|(kind, amount)| Some((kind.as_str().to_owned(), dec(amount?))))
-            .collect();
-            object([
-                ("point", text(charge.point.as_str())),
-                ("sizes", Value::Object(sizes)),
-            ])
-        })
-        .collect();
-    Value::Array(entries)
-}
-
-#[cfg(not(feature = "charge-log"))]
-fn charges(_meter: &Meter) -> Value {
-    Value::Null
-}
-
-fn consumed(meter: &Meter) -> Value {
-    Value::Object(
-        LimitKind::ALL
-            .into_iter()
-            .map(|kind| (kind.as_str().to_owned(), dec(meter.consumed(kind))))
-            .collect(),
-    )
 }
 
 // ---- form validation -----------------------------------------------------
@@ -454,22 +460,22 @@ fn outcome_ok(value: Option<&Value>) -> bool {
                     _ => false,
                 }
         }
-        "incomplete" => {
-            keys_are(
-                map,
-                &[
-                    "arm",
-                    "limit_kind",
-                    "charge_point",
-                    "limit",
-                    "consumed",
-                    "next_charge",
-                ],
-            ) && texts(map, &["limit_kind", "charge_point"])
-                && ["limit", "consumed", "next_charge"]
-                    .iter()
-                    .all(|name| is_integer_text(map.get(*name)))
+        "value_limit" => {
+            keys_are(map, &["arm", "limit_kind", "bound", "needed"])
+                && texts(map, &["limit_kind"])
+                && is_integer_text(map.get("bound"))
+                && match map.get("needed") {
+                    Some(Value::String(size)) => {
+                        size == "unrepresentable" || is_canonical_u64(size)
+                    }
+                    Some(Value::Object(inner)) => {
+                        keys_are(inner, &["at_least"]) && is_unsigned(inner.get("at_least"))
+                    }
+                    _ => false,
+                }
         }
+        "cancelled" => keys_are(map, &["arm", "cause"]) && texts(map, &["cause"]),
+        "stopped" => keys_are(map, &["arm", "detail"]) && texts(map, &["detail"]),
         "refused" => {
             keys_are(map, &["arm", "code", "cause"])
                 && is_text_or_null(map.get("code"))
@@ -534,44 +540,11 @@ fn result_ok(value: Option<&Value>) -> bool {
     }
 }
 
-fn consumed_ok(value: Option<&Value>) -> bool {
-    let Some(Value::Object(map)) = value else {
-        return false;
-    };
-    map.len() == LimitKind::ALL.len()
-        && LimitKind::ALL
-            .iter()
-            .all(|kind| is_unsigned(map.get(kind.as_str())))
-}
-
-#[implements("FR-018-AC-4", "FR-018-AC-6")]
-fn charges_ok(value: Option<&Value>) -> bool {
-    match value {
-        Some(Value::Null) => true,
-        Some(Value::Array(entries)) => entries.iter().all(|entry| {
-            let Value::Object(map) = entry else {
-                return false;
-            };
-            keys_are(map, &["point", "sizes"])
-                && is_text(map.get("point"))
-                && matches!(map.get("sizes"), Some(Value::Object(sizes))
-                if sizes.iter().all(|(name, amount)| {
-                    LimitKind::from_code(name).is_some_and(|kind| !kind.is_cumulative())
-                        && is_unsigned(Some(amount))
-                }))
-        }),
-        _ => false,
-    }
-}
-
 fn form_ok(value: &Value) -> bool {
     let Value::Object(map) = value else {
         return false;
     };
-    keys_are(map, &["result", "consumed", "charges"])
-        && result_ok(map.get("result"))
-        && consumed_ok(map.get("consumed"))
-        && charges_ok(map.get("charges"))
+    keys_are(map, &["result"]) && result_ok(map.get("result"))
 }
 
 // ---- comparison ----------------------------------------------------------
@@ -629,24 +602,14 @@ fn first_difference(left: &Value, right: &Value, at: &str) -> Option<Difference>
 }
 
 impl ComparedRecord {
-    /// The record of one run: its result and the meter it ran against.
-    ///
-    /// `charges` is the meter's ordered charge log under the `charge-log`
-    /// feature, and `null` without it or when the log was truncated.
+    /// The record of one run.
     ///
     /// # Errors
     ///
     /// [`Unencodable`] when the run completed with a value that is neither
     /// `Boolean` nor `Integer`.
-    pub fn build(
-        run: &Result<Evaluation, CallFailure>,
-        meter: &Meter,
-    ) -> Result<Self, Unencodable> {
-        let value = object([
-            ("result", result(run)?),
-            ("consumed", consumed(meter)),
-            ("charges", charges(meter)),
-        ]);
+    pub fn build(run: &Result<Evaluation, CallFailure>) -> Result<Self, Unencodable> {
+        let value = object([("result", result(run)?)]);
         Self::from_value(value).ok_or(Unencodable {
             kind: "unencodable",
         })
@@ -679,21 +642,5 @@ impl ComparedRecord {
     #[must_use]
     pub fn difference(&self, other: &Self) -> Option<Difference> {
         first_difference(&self.value, &other.value, "")
-    }
-
-    /// As [`Self::difference`] over `result`, `consumed` and, when
-    /// `with_charges`, `charges`: the check of a recorded expectation.
-    #[must_use]
-    pub fn difference_on(&self, other: &Self, with_charges: bool) -> Option<Difference> {
-        let members: &[&str] = if with_charges {
-            &["charges", "consumed", "result"]
-        } else {
-            &["consumed", "result"]
-        };
-        members.iter().find_map(|name| {
-            let a = self.value.get(*name)?;
-            let b = other.value.get(*name)?;
-            first_difference(a, b, &format!("/{name}"))
-        })
     }
 }

@@ -5,11 +5,11 @@
 
 filament-eval is a `no_std` Rust workspace with the checked terms an evaluator reads (`filament-checked`) and the evaluation core that runs them (`filament-eval`).
 
-`filament-eval` begins the application of a checked closure, steps the resulting session one finite transition at a time, and runs registered host bodies next to interpreted code on one heap task stack. Evaluation is bounded by the `work_units` fuel of a single `filament_exact::Meter`, and a session ends with an evaluation or a call failure. `filament-checked` holds the checked node vocabulary, declaration keys and the admitted integer-division law that the evaluator and the checker share.
+`filament-eval` begins the application of a checked closure, steps the resulting session one finite transition at a time, and runs registered host bodies next to interpreted code on one heap task stack. Evaluation runs under one `Exec`: the kernel `Bounds` (value limits and a cancellation handle), the pending and builder storage budgets, a per-dispatch step counter and the frame stack. A session ends with an evaluation or a call failure, and a stopped evaluation carries a `StopRecord` naming the checked location, the frames and the step. `filament-checked` holds the checked node vocabulary, declaration keys and the admitted integer-division law that the evaluator and the checker share.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.svg">
-  <img alt="A Session steps a CheckedClosure one transition at a time. The Registry supplies the resumable host bodies and the closure advances interpreted code. Frames sit on one heap task stack, each step charges a Meter, and a step returns Runnable or a Terminal result." src="docs/images/hero-light.svg">
+  <img alt="A Session steps a CheckedClosure one transition at a time. The Registry supplies the resumable host bodies and the closure advances interpreted code. Frames sit on one heap task stack, each dispatch polls the bounds, and a step returns Runnable or a Terminal result." src="docs/images/hero-light.svg">
 </picture>
 
 ## Getting started
@@ -29,22 +29,22 @@ To work from a clone, install the Rust toolchain pinned in `rust-toolchain.toml`
 An evaluator implements `CheckedClosure` for its checked terms. A caller registers host bodies in a `Registry`, begins a call, and steps the session until it ends:
 
 ```rust
-use filament_eval::{CallFailure, CheckedClosure, Evaluation, Progress, Registry, SessionLimits};
-use filament_exact::{Meter, NodeKey, Value};
+use filament_eval::{CallFailure, CheckedClosure, Evaluation, Exec, Progress, Registry, SessionLimits};
+use filament_exact::{NodeKey, Value};
 
 fn call<C: CheckedClosure>(
     registry: &mut Registry<C>,
     callable: NodeKey,
     arguments: Vec<Value>,
     environment: &C::Environment,
-    meter: &mut Meter,
+    exec: &mut Exec<'_>,
 ) -> Result<Evaluation, CallFailure> {
     let mut session = registry.begin_call(
         callable,
         arguments,
         SessionLimits::default(),
         environment,
-        meter,
+        exec,
     )?;
     loop {
         match session.step() {
@@ -55,9 +55,9 @@ fn call<C: CheckedClosure>(
 }
 ```
 
-The first successful `begin_call` seals the registry. `Session::run` performs the same loop. The session counts the live occurrences of its frames (one per frame plus the occurrences of its bound arguments) against `SessionLimits::live_occurrences`, 1,048,576 by default, and stops with an `Incomplete` outcome of kind `LiveOccurrences` at the call that would exceed it.
+The first successful `begin_call` seals the registry. `Session::run` performs the same loop. The session counts the live occurrences of its frames (one per frame plus the occurrences of its bound arguments) against `SessionLimits::live_occurrences`, 1,048,576 by default, and stops with `Stop::ValueLimit` of kind `LiveOccurrences` at the call that would exceed it.
 
-A host body implements `Body`. Each call to `resume` runs one transition and returns `Transition::Continue`, `Transition::Call` with a `ChildRequest` for a callee, or `Transition::Done` with the body's `Evaluation`. The scheduler validates the request, charges `function.call`, runs the callee and delivers its result to the suspended body once.
+A host body implements `Body`. Each call to `resume` runs one transition and returns `Transition::Continue`, `Transition::Call` with a `ChildRequest` for a callee, or `Transition::Done` with the body's `Evaluation`. The scheduler validates the request, runs the callee and delivers its result to the suspended body once.
 
 ## Reference
 

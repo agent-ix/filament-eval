@@ -1722,11 +1722,55 @@ impl<Child, Literal> NodeKind<Child, Literal> {
 }
 
 #[cfg(test)]
+#[cfg(test)]
 mod tests {
     use super::{Connective, ConnectiveOrigin, NodeId, NodeKind, NodeRead, OrderedKind};
-    use filament_exact::{FloatType, IeeeWidth, RoundingMode, ValueType};
+    use filament_exact::{
+        Bounds, Cancel, FloatType, IeeeWidth, RoundingMode, StorageBudget, StorageClass,
+        ValueLimits, ValueType,
+    };
     use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
     use ix_trace_rs::trace;
+
+    /// Generous bounds that no fixture reaches.
+    pub(super) fn bounds() -> Bounds {
+        let limit = u64::MAX / 2;
+        Bounds::new(
+            ValueLimits {
+                integer_bits: limit,
+                decimal_digits: limit,
+                scale_expansion: limit,
+                text_input_bytes: limit,
+                text_scalars: limit,
+                normalized_scalars: limit,
+                unit_edges: limit,
+                value_occurrences: limit,
+            },
+            Cancel::new(),
+        )
+    }
+
+    /// A generous workspace owner for fixture construction.
+    pub(super) fn storage() -> StorageBudget {
+        StorageBudget::new(StorageClass::Workspace, u64::MAX / 2)
+    }
+
+    /// Read `operation` with generous bounds, mapping each child to `index + 10`.
+    fn read_plus_ten<'a>(
+        operation: &'a NodeKind,
+        value_type: &'a ValueType,
+        location: &'a ExpressionLocation,
+    ) -> NodeRead<'a, usize> {
+        NodeRead::from_stored(
+            operation,
+            value_type,
+            location,
+            |id| id.index() + 10,
+            &bounds(),
+            &storage(),
+        )
+        .expect("a read within generous bounds")
+    }
 
     #[trace("FR-001-AC-1", "FR-001-AC-6")]
     #[test]
@@ -1742,7 +1786,7 @@ mod tests {
             RoundingMode::TowardPositive,
         ));
         let location = ExpressionLocation::root(ExpressionOwner::Expression);
-        let read = NodeRead::from_stored(&operation, &value_type, &location, |id| id.index() + 10);
+        let read = read_plus_ten(&operation, &value_type, &location);
         let NodeKind::IeeeFloat32Fma(rounding, first, second, third) = read.operation else {
             panic!("float32 fma changed operation identity");
         };
@@ -1764,7 +1808,7 @@ mod tests {
             RoundingMode::TowardNegative,
         ));
         let location = ExpressionLocation::root(ExpressionOwner::Expression);
-        let read = NodeRead::from_stored(&operation, &value_type, &location, |id| id.index() + 10);
+        let read = read_plus_ten(&operation, &value_type, &location);
         let NodeKind::IeeeFloat64Fma(rounding, first, second, third) = read.operation else {
             panic!("float64 fma changed operation identity");
         };
@@ -1778,7 +1822,7 @@ mod tests {
         let operation = NodeKind::IeeeTotalOrder(OrderedKind::Float, NodeId(7), NodeId(8));
         let value_type = ValueType::Boolean;
         let location = ExpressionLocation::root(ExpressionOwner::Expression);
-        let read = NodeRead::from_stored(&operation, &value_type, &location, |id| id.index() + 10);
+        let read = read_plus_ten(&operation, &value_type, &location);
         let NodeKind::IeeeTotalOrder(kind, left, right) = read.operation else {
             panic!("IEEE total order changed operation identity");
         };
@@ -1792,7 +1836,7 @@ mod tests {
         let operation = NodeKind::IeeeBitIdentical(NodeId(9), NodeId(10));
         let value_type = ValueType::Boolean;
         let location = ExpressionLocation::root(ExpressionOwner::Expression);
-        let read = NodeRead::from_stored(&operation, &value_type, &location, |id| id.index() + 10);
+        let read = read_plus_ten(&operation, &value_type, &location);
         let NodeKind::IeeeBitIdentical(left, right) = read.operation else {
             panic!("IEEE bit identity changed operation identity");
         };
@@ -1811,8 +1855,7 @@ mod tests {
         ] {
             let operation =
                 NodeKind::Connective(op, ConnectiveOrigin::Authored, NodeId(left), NodeId(right));
-            let read =
-                NodeRead::from_stored(&operation, &value_type, &location, |id| id.index() + 10);
+            let read = read_plus_ten(&operation, &value_type, &location);
             let NodeKind::Connective(read_op, _, read_left, read_right) = read.operation else {
                 panic!("connective changed operation identity");
             };
@@ -1824,7 +1867,7 @@ mod tests {
     fn read_origin(origin: ConnectiveOrigin, location: &ExpressionLocation) -> ConnectiveOrigin {
         let operation = NodeKind::Connective(Connective::Or, origin, NodeId(1), NodeId(2));
         let value_type = ValueType::Boolean;
-        let read = NodeRead::from_stored(&operation, &value_type, location, |id| id.index() + 10);
+        let read = read_plus_ten(&operation, &value_type, location);
         let NodeKind::Connective(_, read_origin, _, _) = read.operation else {
             panic!("connective changed operation identity");
         };
@@ -1879,13 +1922,24 @@ mod tests {
             NodeId(1),
             NodeId(2),
         );
-        assert_ne!(authored, synthesized);
-        assert_eq!(authored.clone(), authored);
+        let (
+            NodeKind::Connective(authored_op, authored_origin, authored_left, authored_right),
+            NodeKind::Connective(synth_op, synth_origin, synth_left, synth_right),
+        ) = (&authored, &synthesized)
+        else {
+            panic!("connectives changed operation identity");
+        };
+        assert_eq!(authored_op, synth_op);
+        assert_eq!((authored_left, authored_right), (synth_left, synth_right));
+        assert_eq!(*authored_origin, ConnectiveOrigin::Authored);
+        assert_eq!(*synth_origin, ConnectiveOrigin::Synthesized);
+        assert_ne!(authored_origin, synth_origin);
     }
 }
 
 #[cfg(test)]
 mod collection_retirement_tests {
+    use super::tests::{bounds, storage};
     use super::{NodeId, NodeKind, NodeRead};
     use filament_exact::ValueType;
     use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
@@ -1894,33 +1948,51 @@ mod collection_retirement_tests {
     #[trace("FR-003-AC-1")]
     #[test]
     fn removal_reads_preserve_operation_operands_and_metadata() {
+        let (bounds, storage) = (bounds(), storage());
         let location = ExpressionLocation::root(ExpressionOwner::Expression);
-        let value_type = ValueType::collection(filament_exact::CollectionType::new(
-            filament_exact::CollectionKind::Sequence,
-            ValueType::Boolean,
-            None,
-        ));
+        let value_type = ValueType::collection(
+            filament_exact::CollectionType::new(
+                filament_exact::CollectionKind::Sequence,
+                ValueType::Boolean,
+                None,
+            ),
+            &bounds,
+            &storage,
+        )
+        .expect("a collection type");
         let drop = NodeKind::DropFirst(NodeId(7));
-        let read = NodeRead::from_stored(&drop, &value_type, &location, |id| id.index() + 10);
+        let read =
+            NodeRead::from_stored(&drop, &value_type, &location, |id| id.index() + 10, &bounds, &storage)
+                .expect("a read");
         assert!(matches!(read.operation, NodeKind::DropFirst(17)));
         assert!(core::ptr::eq(read.value_type, &value_type));
         assert!(core::ptr::eq(read.location, &location));
         let remove = NodeKind::RemoveOne(NodeId(7), NodeId(3));
         let mut visited = alloc::vec::Vec::new();
-        let read = NodeRead::from_stored(&remove, &value_type, &location, |id| {
-            visited.push(id.index());
-            id.index() + 10
-        });
+        let read = NodeRead::from_stored(
+            &remove,
+            &value_type,
+            &location,
+            |id| {
+                visited.push(id.index());
+                id.index() + 10
+            },
+            &bounds,
+            &storage,
+        )
+        .expect("a read");
         assert!(matches!(read.operation, NodeKind::RemoveOne(17, 13)));
         assert_eq!(visited, [7, 3]);
         assert!(core::ptr::eq(read.value_type, &value_type));
         assert!(core::ptr::eq(read.location, &location));
-        assert_ne!(drop, remove);
+        assert!(matches!(drop, NodeKind::DropFirst(NodeId(7))));
+        assert!(matches!(remove, NodeKind::RemoveOne(NodeId(7), NodeId(3))));
     }
 }
 
 #[cfg(test)]
 mod quantity_negate_tests {
+    use super::tests::{bounds, storage};
     use super::{NodeId, NodeKind, NodeRead};
     use filament_exact::ValueType;
     use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
@@ -1933,20 +2005,30 @@ mod quantity_negate_tests {
         let value_type = ValueType::Boolean;
         let location = ExpressionLocation::root(ExpressionOwner::Expression);
         let mut visited = alloc::vec::Vec::new();
-        let read = NodeRead::from_stored(&operation, &value_type, &location, |id| {
-            visited.push(id.index());
-            id.index() + 20
-        });
+        let read = NodeRead::from_stored(
+            &operation,
+            &value_type,
+            &location,
+            |id| {
+                visited.push(id.index());
+                id.index() + 20
+            },
+            &bounds(),
+            &storage(),
+        )
+        .expect("a read");
         assert!(matches!(read.operation, NodeKind::QuantityNegate(29)));
         assert_eq!(visited, [9]);
         assert!(core::ptr::eq(read.value_type, &value_type));
         assert!(core::ptr::eq(read.location, &location));
-        assert_ne!(operation, NodeKind::Negate(NodeId(9)));
+        assert!(matches!(operation, NodeKind::QuantityNegate(NodeId(9))));
+        assert!(!matches!(operation, NodeKind::Negate(_)));
     }
 }
 
 #[cfg(test)]
 mod quantity_power_tests {
+    use super::tests::{bounds, storage};
     use super::{NodeId, NodeKind, NodeRead};
     use filament_exact::ValueType;
     use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
@@ -1959,20 +2041,33 @@ mod quantity_power_tests {
         let value_type = ValueType::Boolean;
         let location = ExpressionLocation::root(ExpressionOwner::Expression);
         let mut visited = alloc::vec::Vec::new();
-        let read = NodeRead::from_stored(&operation, &value_type, &location, |id| {
-            visited.push(id.index());
-            id.index() + 20
-        });
+        let read = NodeRead::from_stored(
+            &operation,
+            &value_type,
+            &location,
+            |id| {
+                visited.push(id.index());
+                id.index() + 20
+            },
+            &bounds(),
+            &storage(),
+        )
+        .expect("a read");
         assert!(matches!(read.operation, NodeKind::QuantityPower(29, 24)));
         assert_eq!(visited, [9, 4]);
         assert!(core::ptr::eq(read.value_type, &value_type));
         assert!(core::ptr::eq(read.location, &location));
-        assert_ne!(operation, NodeKind::QuantityPower(NodeId(4), NodeId(9)));
+        // Operand order is part of the operation: swapping reads differently.
+        let NodeKind::QuantityPower(base, exponent) = &operation else {
+            panic!("power changed operation identity");
+        };
+        assert_eq!((base.index(), exponent.index()), (9, 4));
     }
 }
 
 #[cfg(test)]
 mod place_reference_tests {
+    use super::tests::{bounds, storage};
     use super::{NodeId, NodeKind, NodeRead};
     use alloc::vec;
     use alloc::vec::Vec;
@@ -1981,29 +2076,55 @@ mod place_reference_tests {
     use ix_trace_rs::trace;
 
     fn template() -> NodeKey {
-        NodeKey::new("fixture", vec![PathSegment::Text("clock_place".into())], 3)
-            .expect("structural template key")
+        NodeKey::construct(
+            "fixture".into(),
+            vec![PathSegment::Text("clock_place".into())],
+            3,
+            &bounds(),
+            &storage(),
+        )
+        .expect("structural template key")
     }
 
     #[trace("FR-008-AC-1", "FR-008-AC-4")]
     #[test]
     fn scalar_place_reference_preserves_template_and_borrows_checked_metadata() {
+        let (bounds, storage) = (bounds(), storage());
         let place = template();
         let stored = NodeKind::PlaceReference {
             reference: NodeId(9),
             place: place.clone(),
             slots: vec![],
         };
-        let value_type = ValueType::Reference(EffectiveId::new(
-            None,
-            OriginalDeclarationKey::new("fixture", "clock"),
-        ));
+        let value_type = ValueType::Reference(
+            EffectiveId::construct(
+                None,
+                OriginalDeclarationKey::construct(
+                    "fixture".into(),
+                    "clock".into(),
+                    &bounds,
+                    &storage,
+                )
+                .expect("an original declaration key"),
+                &bounds,
+                &storage,
+            )
+            .expect("an effective id"),
+        );
         let location = ExpressionLocation::root(ExpressionOwner::Expression).child(2);
         let mut seen = Vec::new();
-        let read = NodeRead::from_stored(&stored, &value_type, &location, |id| {
-            seen.push(id.index());
-            id.index() + 20
-        });
+        let read = NodeRead::from_stored(
+            &stored,
+            &value_type,
+            &location,
+            |id| {
+                seen.push(id.index());
+                id.index() + 20
+            },
+            &bounds,
+            &storage,
+        )
+        .expect("a read");
         let NodeKind::PlaceReference {
             reference,
             place: projected,
@@ -2031,10 +2152,18 @@ mod place_reference_tests {
         let value_type = ValueType::Boolean;
         let location = ExpressionLocation::root(ExpressionOwner::Expression);
         let mut seen = Vec::new();
-        let read = NodeRead::from_stored(&stored, &value_type, &location, |id| {
-            seen.push(id.index());
-            seen.len()
-        });
+        let read = NodeRead::from_stored(
+            &stored,
+            &value_type,
+            &location,
+            |id| {
+                seen.push(id.index());
+                seen.len()
+            },
+            &bounds(),
+            &storage(),
+        )
+        .expect("a read");
         let NodeKind::PlaceReference {
             reference, slots, ..
         } = read.operation
@@ -2058,10 +2187,18 @@ mod place_reference_tests {
         let value_type = ValueType::Boolean;
         let location = ExpressionLocation::root(ExpressionOwner::Expression);
         let mut seen = Vec::new();
-        let read = NodeRead::from_stored(&stored, &value_type, &location, |id| {
-            seen.push(id.index());
-            id.index() + 20
-        });
+        let read = NodeRead::from_stored(
+            &stored,
+            &value_type,
+            &location,
+            |id| {
+                seen.push(id.index());
+                id.index() + 20
+            },
+            &bounds(),
+            &storage(),
+        )
+        .expect("a read");
         let NodeKind::PlaceReference {
             reference,
             place: projected,

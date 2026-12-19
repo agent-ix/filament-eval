@@ -3,8 +3,8 @@
 //! maps and records its reports, reference and population builders, and
 //! drivers that run a request through `Registry::begin_clause`.
 //!
-//! Every expected value and charge list in the tests is derived by hand or
-//! from a direct kernel call with a fresh meter, never from a product run.
+//! Every expected value in the tests is derived by hand or from a direct
+//! kernel call, never from a product run.
 #![allow(dead_code)] // Each integration test uses a different part of this module.
 
 use std::collections::BTreeMap;
@@ -23,35 +23,16 @@ use filament_eval::interp::input::InterpInput;
 use filament_eval::interp::view::UnitView;
 use filament_eval::interp::FunctionClosure;
 use filament_eval::{CallFailure, Evaluation, Registry, SessionLimits};
+use filament_eval::Exec;
 use filament_exact::{
-    AdmittedCharge, CollectionKind, CollectionType, EffectiveId, LimitKind, Meter, ObjectId,
-    ObjectReference, OriginalDeclarationKey, PopulationId, ScalarLimits, UniverseId, Value,
-    ValueType,
+    Bounds, CollectionKind, CollectionType, EffectiveId, ObjectId, ObjectReference,
+    OriginalDeclarationKey, PopulationId, UniverseId, Value, ValueType,
 };
 use filament_semantic_value::absence::AbsenceMode;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 
-use super::term::{key, Package};
-
-/// The scalar limits every run of a comparison shares: `work_units` as given,
-/// every other counter generous.
-pub fn limits(work_units: u64) -> ScalarLimits {
-    let limit = u64::MAX / 2;
-    ScalarLimits {
-        integer_bits: limit,
-        decimal_digits: limit,
-        scale_expansion: limit,
-        text_input_bytes: limit,
-        text_scalars: limit,
-        normalized_scalars: limit,
-        unit_edges: limit,
-        value_occurrences: limit,
-        work_units,
-        result_units: limit,
-        projection_bytes: 0,
-    }
-}
+use super::term::{bounds, exec, key, storage, Package};
 
 /// The location `Body::add` gives the node at arena `index`.
 pub fn location(index: usize) -> ExpressionLocation {
@@ -60,25 +41,46 @@ pub fn location(index: usize) -> ExpressionLocation {
 
 /// The object type of every fixture reference.
 pub fn object_type() -> EffectiveId {
-    EffectiveId::new(None, OriginalDeclarationKey::new("p", "Thing"))
+    EffectiveId::construct(
+        None,
+        OriginalDeclarationKey::construct("p".into(), "Thing".into(), &bounds(), &storage())
+            .expect("a fixture declaration"),
+        &bounds(),
+        &storage(),
+    )
+    .expect("a fixture object type")
 }
 
 /// The reference to the fixture object `name`.
 pub fn reference(name: &str) -> ObjectReference {
-    ObjectReference::new(
-        UniverseId::new(key(900)),
+    ObjectReference::construct(
+        UniverseId::construct(key(900), &bounds(), &storage()).expect("a fixture universe"),
         object_type(),
-        ObjectId::new(name).expect("a fixture object name"),
+        ObjectId::construct(name.into(), &bounds(), &storage())
+            .expect("a fixture object name"),
+        &bounds(),
+        &storage(),
     )
+    .expect("a fixture reference")
+}
+
+/// An owned reference to the same fixture object as `reference`.
+pub fn copy_reference(object: &ObjectReference) -> ObjectReference {
+    self::reference(object.object().as_str())
 }
 
 /// `Set<Reference<Thing>>`, the type of a population read.
 pub fn population_type() -> ValueType {
-    ValueType::collection(CollectionType::new(
-        CollectionKind::Set,
-        ValueType::Reference(object_type()),
-        None,
-    ))
+    ValueType::collection(
+        CollectionType::new(
+            CollectionKind::Set,
+            ValueType::Reference(object_type()),
+            None,
+        ),
+        &bounds(),
+        &storage(),
+    )
+    .expect("a population type")
 }
 
 /// The population declared `name` in the fixture domain package.
@@ -155,7 +157,7 @@ impl ClauseEnvironment for StubEnvironment {
         listed.map_or(PopulationRead::NotListed, |members| {
             PopulationRead::Listed {
                 complete: true,
-                members: members.clone(),
+                members: members.iter().map(copy_reference).collect(),
             }
         })
     }
@@ -165,14 +167,20 @@ impl ClauseEnvironment for StubEnvironment {
             Side::Own => &self.own_history,
             Side::Pre => &self.pre_history,
         };
-        map.get(&(object.clone(), field.to_owned())).cloned()
+        match map.get(&(copy_reference(object), field.to_owned()))? {
+            Value::Integer(n) => n
+                .checked_copy(&bounds(), &storage())
+                .ok()
+                .map(Value::Integer),
+            other => panic!("the stub holds integer history only, not {other:?}"),
+        }
     }
 
     fn pre_anchored(&self, _population: &PopulationId) -> bool {
         false
     }
 
-    fn pre_all_instances(&self, _population: &PopulationId, _meter: &mut Meter) -> QueryAnswer {
+    fn pre_all_instances(&self, _population: &PopulationId, _exec: &mut Exec<'_>) -> QueryAnswer {
         QueryAnswer::Fault(InternalFault::new("stub", "no-pre-anchor"))
     }
 
@@ -181,7 +189,7 @@ impl ClauseEnvironment for StubEnvironment {
         _population: &PopulationId,
         _reference: &ObjectReference,
         _absence: AbsenceMode,
-        _meter: &mut Meter,
+        _exec: &mut Exec<'_>,
     ) -> QueryAnswer {
         QueryAnswer::Fault(InternalFault::new("stub", "no-pre-anchor"))
     }
@@ -194,29 +202,14 @@ impl ClauseEnvironment for StubEnvironment {
     }
 }
 
-/// What one run left behind: its result and everything the meter recorded.
+/// What one run left behind: its result.
 #[derive(Debug)]
 pub struct Run {
     /// The terminal evaluation or the failure.
     pub result: Result<Evaluation, CallFailure>,
-    /// The admitted charges, in order.
-    pub charges: Vec<AdmittedCharge>,
-    /// The consumed value of each scalar counter, in `LimitKind::ALL` order.
-    pub consumed: Vec<u64>,
 }
 
 impl Run {
-    fn of(result: Result<Evaluation, CallFailure>, meter: &Meter) -> Self {
-        Self {
-            result,
-            charges: meter.admitted_charges().to_vec(),
-            consumed: LimitKind::ALL
-                .iter()
-                .map(|kind| meter.consumed(*kind))
-                .collect(),
-        }
-    }
-
     /// The evaluation, or a panic naming the failure.
     pub fn evaluation(&self) -> &Evaluation {
         self.result.as_ref().expect("the run evaluates")
@@ -234,27 +227,27 @@ impl Run {
     }
 }
 
-/// Run `expression` through the value entry.
+/// Run `expression` through the value entry under `bounds`.
 pub fn run_value_entry(
     package: &Package,
-    expression: &CheckedExpression,
+    expression: &Arc<CheckedExpression>,
     parameters: Vec<Value>,
-    scalar: ScalarLimits,
+    bounds: &Bounds,
     session: SessionLimits,
 ) -> Run {
     let mut registry = package.registry();
     let environment = ClosureEnvironment::default();
-    let mut meter = Meter::new(scalar);
+    let mut exec = exec(bounds);
     let result = registry
         .begin_expression(
-            InterpInput::Checked(Arc::new(expression.clone())),
+            InterpInput::Checked(Arc::clone(expression)),
             parameters,
             session,
             &environment,
-            &mut meter,
+            &mut exec,
         )
         .and_then(filament_eval::Session::run);
-    Run::of(result, &meter)
+    Run { result }
 }
 
 /// Run `request` through the clause entry over `package`.
@@ -262,11 +255,11 @@ pub fn run_clause_entry(
     package: &Package,
     request: ClauseRequest,
     parameters: Vec<Value>,
-    scalar: ScalarLimits,
+    bounds: &Bounds,
     session: SessionLimits,
 ) -> Run {
     let mut registry = package.registry();
-    run_clause_in(&mut registry, request, parameters, scalar, session)
+    run_clause_in(&mut registry, request, parameters, bounds, session)
 }
 
 /// Run `request` through the clause entry of `registry`.
@@ -274,15 +267,15 @@ pub fn run_clause_in<E: ValueEnvironment + Default + 'static>(
     registry: &mut Registry<FunctionClosure<'_, E>>,
     request: ClauseRequest,
     parameters: Vec<Value>,
-    scalar: ScalarLimits,
+    bounds: &Bounds,
     session: SessionLimits,
 ) -> Run {
     let environment = E::default();
-    let mut meter = Meter::new(scalar);
+    let mut exec = exec(bounds);
     let result = registry
-        .begin_clause(request, parameters, session, &environment, &mut meter)
+        .begin_clause(request, parameters, session, &environment, &mut exec)
         .and_then(filament_eval::Session::run);
-    Run::of(result, &meter)
+    Run { result }
 }
 
 /// A registry over the closure `[root, imported]`: `imported` is an imported
@@ -296,14 +289,14 @@ pub fn two_package_registry<'g>(
 }
 
 /// An expression-form request.
-pub fn expression_request(expression: &CheckedExpression, regime: Regime) -> ClauseRequest {
-    ClauseRequest::new(ClauseForm::Expression(Arc::new(expression.clone())), regime)
+pub fn expression_request(expression: &Arc<CheckedExpression>, regime: Regime) -> ClauseRequest {
+    ClauseRequest::new(ClauseForm::Expression(Arc::clone(expression)), regime)
 }
 
 /// A body-form request rooted at the root of `body` in package `unit`.
 pub fn body_request(
     unit: usize,
-    body: &CheckedBody,
+    body: &Arc<CheckedBody>,
     frame: Vec<Option<Value>>,
     slots: usize,
     regime: Regime,
@@ -314,7 +307,7 @@ pub fn body_request(
 /// A body-form request rooted at `root`, a node of `body`'s arena or not.
 pub fn body_request_at(
     unit: usize,
-    body: &CheckedBody,
+    body: &Arc<CheckedBody>,
     root: NodeId,
     frame: Vec<Option<Value>>,
     slots: usize,
@@ -323,7 +316,7 @@ pub fn body_request_at(
     ClauseRequest::new(
         ClauseForm::Body(filament_eval::interp::clause::ClauseBody {
             unit,
-            body: Arc::new(body.clone()),
+            body: Arc::clone(body),
             root,
             slots,
             frame,

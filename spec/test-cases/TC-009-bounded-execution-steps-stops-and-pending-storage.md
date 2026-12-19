@@ -43,4 +43,4 @@ the replay of a recorded stop.
 
 ## Status
 
-Planned in `crates/filament-eval/tests/{replay,pending_storage,stop_record}.rs`.
+Implemented in `crates/filament-eval/tests/{replay,pending_storage,stop_record,layout_sizes}.rs`.

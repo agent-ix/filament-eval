@@ -23,7 +23,7 @@ state every expected value by hand from the spec, never from a recorded run.
 3. Run a two-argument call, a short-circuiting connective and an untaken `if`
    branch, and read the evaluation order.
 4. Run a chain of interpreted callees and an `Undefined` outcome in a nested
-   callee; read `peak_live_occurrences`, `location` and `frame_depth`.
+   callee; read `peak_live_occurrences`, `location` and `depth`.
 5. Build a 100,000-long record list by recursion.
 6. Begin over expressions holding each clause-only node kind.
 7. Begin with an unknown identity, a wrong argument count, a wrong kind, a

@@ -1,25 +1,39 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Fixtures for the S3 numeric-node tests: numeric literals, node builders and
-//! readers for the sized charge log.
+//! readers for a completed evaluation's value.
 //!
-//! Every expected value and charge list in the tests is derived by hand from
-//! the FSpec accounting definition (`filament.value.accounting/v1`); none is
-//! read from a product run.
+//! Every expected value in the tests is derived by hand from the FSpec
+//! definitions; none is read from a product run.
 #![allow(dead_code)] // Each test uses a different part of this module.
 
 use filament_checked::node::NodeId;
 use filament_checked::NodeKind;
 use filament_eval::{Evaluation, FamilyOutcome};
 use filament_exact::{
-    ArithmeticOperator, ChargePoint, Decimal, DecimalType, Incomplete, Integer, IntegerInterval,
-    Meter, Outcome, Rational, RationalDomain, RoundingMode, Undefined, Value, ValueType,
+    ArithmeticOperator, Decimal, DecimalType, Integer, IntegerInterval, Outcome, Rational,
+    RationalDomain, RoundingMode, SemanticStop, Stop, Undefined, Value, ValueType,
 };
 
-use super::term::{interval, Body};
+use super::term::{bounds, completed_int, copy_type, interval, key, storage, Body};
 
 /// The rational `n/d` in lowest terms.
 pub fn rat(n: i64, d: i64) -> Rational {
-    Rational::new(Integer::from(n), Integer::from(d)).expect("a nonzero denominator")
+    Rational::from_parts(&Integer::from(n), &Integer::from(d), &bounds(), &storage())
+        .expect("a nonzero denominator")
+}
+
+/// An owned copy of `domain`.
+pub fn copy_domain(domain: &RationalDomain) -> RationalDomain {
+    domain
+        .checked_copy(&bounds(), &storage())
+        .expect("a domain copies")
+}
+
+/// An owned copy of the decimal type `target`.
+pub fn copy_decimal_type(target: &DecimalType) -> DecimalType {
+    target
+        .checked_copy(&bounds(), &storage())
+        .expect("a decimal type copies")
 }
 
 /// `Rational[-100, 100; 1, 100]`.
@@ -29,18 +43,29 @@ pub fn wide_domain() -> RationalDomain {
 
 /// `Rational[n1, n2; d1, d2]`.
 pub fn domain(n1: i64, n2: i64, d1: i64, d2: i64) -> RationalDomain {
-    RationalDomain::new(interval(n1, n2), interval(d1, d2)).expect("a positive denominator bound")
+    RationalDomain::construct(interval(n1, n2), interval(d1, d2), &bounds(), &storage())
+        .expect("a positive denominator bound")
 }
 
 /// The decimal `coefficient x 10^-scale`.
 pub fn dec(coefficient: i64, scale: u32) -> Decimal {
-    Decimal::new(Integer::from(coefficient), scale)
+    Decimal::from_coefficient(Integer::from(coefficient), scale, &bounds(), &storage())
+        .expect("a decimal")
 }
 
 /// `Decimal[lo, hi; smin, smax; mode]`.
 pub fn decimal_type(lo: i64, hi: i64, smin: u64, smax: u64, mode: RoundingMode) -> DecimalType {
-    DecimalType::new(Integer::from(lo), Integer::from(hi), smin, smax, mode)
-        .expect("a well-formed decimal type")
+    DecimalType::from_bounds(
+        Integer::from(lo),
+        Integer::from(hi),
+        smin,
+        smax,
+        mode,
+        &bounds(),
+        &storage(),
+    )
+    .expect("the bounds are within limits")
+    .expect("a well-formed decimal type")
 }
 
 /// A rational literal of type `domain`.
@@ -66,7 +91,7 @@ pub fn rational_op(
             operator,
             left,
             right,
-            domain: domain.clone(),
+            domain: copy_domain(&domain),
         },
         ValueType::Rational(domain),
     )
@@ -75,7 +100,7 @@ pub fn rational_op(
 /// `-operand` over rationals, into `domain`.
 pub fn rational_negate(body: &mut Body, operand: NodeId, domain: RationalDomain) -> NodeId {
     body.add(
-        NodeKind::RationalNegate(operand, domain.clone()),
+        NodeKind::RationalNegate(operand, copy_domain(&domain)),
         ValueType::Rational(domain),
     )
 }
@@ -86,7 +111,7 @@ pub fn divide(body: &mut Body, left: NodeId, right: NodeId, domain: RationalDoma
         NodeKind::Divide {
             left,
             right,
-            domain: domain.clone(),
+            domain: copy_domain(&domain),
         },
         ValueType::Rational(domain),
     )
@@ -95,7 +120,9 @@ pub fn divide(body: &mut Body, left: NodeId, right: NodeId, domain: RationalDoma
 /// The rational a completed evaluation holds.
 pub fn rational_result(evaluation: &Evaluation) -> Option<Rational> {
     match &evaluation.outcome {
-        FamilyOutcome::Evaluated(Outcome::Completed(Value::Rational(value))) => Some(value.clone()),
+        FamilyOutcome::Evaluated(Outcome::Completed(Value::Rational(value))) => {
+            value.checked_copy(&bounds(), &storage()).ok()
+        }
         _ => None,
     }
 }
@@ -109,82 +136,21 @@ pub fn bool_result(evaluation: &Evaluation) -> Option<bool> {
 }
 
 /// The undefined reason of an undefined evaluation.
-pub fn undefined(evaluation: &Evaluation) -> Option<Undefined> {
+pub fn undefined(evaluation: &Evaluation) -> Option<&Undefined> {
     match &evaluation.outcome {
-        FamilyOutcome::Evaluated(Outcome::Undefined(reason)) => Some(reason.clone()),
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+            reason,
+        )))) => Some(reason),
         _ => None,
     }
 }
 
-/// The incomplete record of an incomplete evaluation.
-pub fn incomplete(evaluation: &Evaluation) -> Option<&Incomplete> {
+/// The stop of a stopped evaluation, of any kind.
+pub fn stopped(evaluation: &Evaluation) -> Option<&Stop> {
     match &evaluation.outcome {
-        FamilyOutcome::Evaluated(Outcome::Incomplete(record)) => Some(record),
+        FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => Some(stop),
         _ => None,
     }
-}
-
-/// One charge: its point and the size amounts it carried, in the order
-/// `integer_bits`, `decimal_digits`, `scale_expansion`, `unit_edges`,
-/// `value_occurrences`.
-#[derive(Debug, Eq, PartialEq)]
-pub struct Row {
-    pub point: ChargePoint,
-    pub sizes: [Option<u64>; 5],
-}
-
-/// A charge of `point` carrying exactly the listed amounts.
-pub fn row(
-    point: ChargePoint,
-    integer_bits: Option<u64>,
-    decimal_digits: Option<u64>,
-    scale_expansion: Option<u64>,
-    unit_edges: Option<u64>,
-    value_occurrences: Option<u64>,
-) -> Row {
-    Row {
-        point,
-        sizes: [
-            integer_bits,
-            decimal_digits,
-            scale_expansion,
-            unit_edges,
-            value_occurrences,
-        ],
-    }
-}
-
-/// A charge carrying `integer_bits` and `value_occurrences` only.
-pub fn bits_occ(point: ChargePoint, bits: u64, occ: u64) -> Row {
-    row(point, Some(bits), None, None, None, Some(occ))
-}
-
-/// A charge carrying `integer_bits` only.
-pub fn bits(point: ChargePoint, bits: u64) -> Row {
-    row(point, Some(bits), None, None, None, None)
-}
-
-/// A charge carrying no size amount.
-pub fn bare(point: ChargePoint) -> Row {
-    row(point, None, None, None, None, None)
-}
-
-/// The admitted charges of `meter` as [`Row`]s.
-pub fn rows(meter: &Meter) -> Vec<Row> {
-    meter
-        .admitted_charges()
-        .iter()
-        .map(|charge| Row {
-            point: charge.point,
-            sizes: [
-                charge.integer_bits,
-                charge.decimal_digits,
-                charge.scale_expansion,
-                charge.unit_edges,
-                charge.value_occurrences,
-            ],
-        })
-        .collect()
 }
 
 /// An `IntegerInterval` over machine integers.
@@ -205,7 +171,7 @@ pub fn decimal_op(
             operator,
             left,
             right,
-            target: target.clone(),
+            target: copy_decimal_type(&target),
         },
         ValueType::Decimal(target),
     )
@@ -214,7 +180,7 @@ pub fn decimal_op(
 /// `-operand` over decimals, into `target`.
 pub fn decimal_negate(body: &mut Body, operand: NodeId, target: DecimalType) -> NodeId {
     body.add(
-        NodeKind::DecimalNegate(operand, target.clone()),
+        NodeKind::DecimalNegate(operand, copy_decimal_type(&target)),
         ValueType::Decimal(target),
     )
 }
@@ -222,7 +188,7 @@ pub fn decimal_negate(body: &mut Body, operand: NodeId, target: DecimalType) -> 
 /// `convert<target>(operand)`.
 pub fn convert_decimal(body: &mut Body, operand: NodeId, target: DecimalType) -> NodeId {
     body.add(
-        NodeKind::ConvertDecimal(operand, target.clone()),
+        NodeKind::ConvertDecimal(operand, copy_decimal_type(&target)),
         ValueType::Decimal(target),
     )
 }
@@ -232,7 +198,11 @@ pub fn decimal_result(evaluation: &Evaluation) -> Option<(Integer, u32)> {
     match &evaluation.outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Decimal(value))) => {
             let representation = value.representation();
-            Some((representation.coefficient().clone(), representation.scale()))
+            let coefficient = representation
+                .coefficient()
+                .checked_copy(&bounds(), &storage())
+                .ok()?;
+            Some((coefficient, representation.scale()))
         }
         _ => None,
     }
@@ -315,7 +285,7 @@ pub fn float_result(evaluation: &Evaluation) -> Option<IeeeValue> {
 /// Convert an IEEE operand to a rational of `domain`.
 pub fn ieee_to_rational(body: &mut Body, operand: NodeId, domain: RationalDomain) -> NodeId {
     body.add(
-        NodeKind::IeeeToRational(operand, domain.clone()),
+        NodeKind::IeeeToRational(operand, copy_domain(&domain)),
         ValueType::Rational(domain),
     )
 }
@@ -327,20 +297,23 @@ use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::quantity::UnitTable;
 use filament_semantic_value::unit::{DimensionNode, NominalDeclaration, UnitGraph, UnitNode};
 
-use super::term::key;
 
 /// The unit `s`, the canonical root of the base dimension `T`.
 pub fn second() -> UnitId {
-    UnitId::declared(key(11))
+    unit_graph()
+        .declared_unit_id(key(11))
+        .expect("the root unit is declared")
 }
 
 /// The unit `ms`, with `1 ms = 1/1000 s`.
 pub fn millisecond() -> UnitId {
-    UnitId::declared(key(12))
+    unit_graph()
+        .declared_unit_id(key(12))
+        .expect("the millisecond is declared")
 }
 
-/// A type environment whose unit table holds `s` and `ms`.
-pub fn unit_types() -> TypeEnvironment {
+/// The admitted graph holding `s` and `ms`.
+fn unit_graph() -> UnitGraph {
     let dimensions = BTreeMap::from([(
         key(10),
         DimensionNode::checked(vec![], NominalDeclaration::default()).expect("a base dimension"),
@@ -369,14 +342,29 @@ pub fn unit_types() -> TypeEnvironment {
             .expect("the millisecond"),
         ),
     ]);
-    let graph = UnitGraph::from_checked_nodes(&dimensions, &units).expect("an admitted graph");
-    TypeEnvironment::default().with_units(UnitTable::declared(&graph))
+    UnitGraph::from_checked_nodes(&dimensions, &units, &bounds(), &storage())
+        .expect("an admitted graph")
+}
+
+/// A type environment whose unit table holds `s` and `ms`.
+pub fn unit_types() -> TypeEnvironment {
+    let table = UnitTable::declared(&unit_graph(), &bounds(), &storage())
+        .expect("a unit table");
+    TypeEnvironment::default().with_units(table)
+}
+
+/// An owned copy of `unit`.
+fn copy_unit(unit: &UnitId) -> UnitId {
+    let key = unit.declared_key().expect("a declared unit").clone();
+    unit_graph()
+        .declared_unit_id(key)
+        .expect("the unit is declared")
 }
 
 /// A quantity literal `n/d` in `unit`.
 pub fn quantity_literal(body: &mut Body, n: i64, d: i64, unit: UnitId) -> NodeId {
     body.literal(
-        Value::Quantity(Quantity::new(rat(n, d), unit.clone())),
+        Value::Quantity(Quantity::new(rat(n, d), copy_unit(&unit))),
         ValueType::Quantity(unit),
     )
 }
@@ -389,7 +377,7 @@ pub fn quantity_node(body: &mut Body, kind: NodeKind<NodeId>, unit: UnitId) -> N
 /// The quantity a completed evaluation holds.
 pub fn quantity_result(evaluation: &Evaluation) -> Option<Quantity> {
     match &evaluation.outcome {
-        FamilyOutcome::Evaluated(Outcome::Completed(Value::Quantity(value))) => Some(value.clone()),
+        FamilyOutcome::Evaluated(Outcome::Completed(Value::Quantity(value))) => value.checked_copy(&bounds(), &storage()).ok(),
         _ => None,
     }
 }
@@ -404,15 +392,15 @@ pub fn convert_scalar(
     target: ValueType,
 ) -> NodeId {
     body.add(
-        NodeKind::ConvertScalar(EqualityOperand::converted(source, target.clone()), operand),
+        NodeKind::ConvertScalar(
+            std::sync::Arc::new(EqualityOperand::converted(source, copy_type(&target))),
+            operand,
+        ),
         target,
     )
 }
 
 /// The integer a completed evaluation holds.
 pub fn int_result(evaluation: &Evaluation) -> Option<Integer> {
-    match &evaluation.outcome {
-        FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value))) => Some(value.clone()),
-        _ => None,
-    }
+    completed_int(evaluation)
 }

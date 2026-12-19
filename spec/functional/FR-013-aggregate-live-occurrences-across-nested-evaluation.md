@@ -52,7 +52,7 @@ that same context. The context also gives a nested session its starting
 count and collects every peak. A stop raised inside a transition ends the
 application exactly like a stop the session raises itself. The registry path
 and the native path then return the same stop, the same `location`
-and the same `frame_depth`.
+and the same `depth`.
 
 ## Behavior
 
@@ -147,7 +147,7 @@ and the same `frame_depth`.
 8. A frame that receives `Err(Stop)` from `open` SHALL return
    `Transition::Done` with the located `Evaluation` of FR-011 item 7, carrying
    that stop, located at the refused call's site with no losses. Its
-   `frame_depth` is the number of frames the frame holds open inside the
+   stop record's `depth` counts the frames the frame holds open inside the
    transition at that call (FR-012 item 2). A frame that receives a
    live-occurrence stop as the result of a nested session SHALL return
    it the same way.
@@ -156,9 +156,9 @@ and the same `frame_depth`.
    session SHALL end the application with that evaluation, exactly as it
    ends one at a stop it raises itself (FR-011 item 7). No caller frame is
    resumed with it, and suspended frames are released without executing
-   their continuations. The terminal `frame_depth` is the number of session
+   their continuations. The terminal `depth` is the number of session
    frames above the selected frame, the returning frame included, plus the
-   returned `frame_depth`, saturating at `u32::MAX`. Neither FSL's
+   frames the returning frame holds open, saturating at `u32::MAX`. Neither FSL's
    interpreter nor a host body propagates this stop: the session ends the
    application before either could resume.
 
@@ -181,19 +181,19 @@ inside one transition.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-013-AC-1 | With `P` = 3, `C` = 4, `N` = 4 and `live_occurrences` 10, the registry path admits `C` at the session (count 7), stops at `N` inside `C`'s transition and ends the application. The terminal outcome is `Stopped(ValueLimit { limit: LiveOccurrences, bound: 10, needed: Exact(11) })`, located at `C`'s call of `N`, with `frame_depth` 1. The host body `P` is resumed once (with `Resume::Start`) and never with the child's evaluation. The native path with the same frames ends with an equal stop, `location` and `frame_depth` 1. In both, `N` is not bound. | Test (TC-005) |
+| FR-013-AC-1 | With `P` = 3, `C` = 4, `N` = 4 and `live_occurrences` 10, the registry path admits `C` at the session (count 7), stops at `N` inside `C`'s transition and ends the application. The terminal outcome is `Stopped(ValueLimit { limit: LiveOccurrences, bound: 10, needed: Exact(11) })`, located at `C`'s call of `N`, with `depth` 1. The host body `P` is resumed once (with `Resume::Start`) and never with the child's evaluation. The native path with the same frames ends with an equal stop, `location` and `depth` 1. In both, `N` is not bound. | Test (TC-005) |
 | FR-013-AC-2 | With `P` = 3, `C` = 3, `N` = 4 and `live_occurrences` 10, the registry path and the native path both complete with equal values and `peak_live_occurrences` 10; with `live_occurrences` 9 both stop at `N` with `needed` Exact(10) against `bound` 9. | Test (TC-005) |
 | FR-013-AC-3 | Under the registry path of AC-2, `P`'s resume sees `live` 3, and `C`'s advance sees `live` 6 and `limit` 10. A host body that requests `C` twice in sequence sees `live` 6 at each of `C`'s advances, because the first `C` was popped. During the session, `Session::live_occurrences` reads 3 after `P` is pushed, and `Session::limits` returns the limits given at Begin. | Test (TC-005) |
 | FR-013-AC-4 | A session begun inside `C`'s transition in the registry path of AC-2 with `nested()` (`live_occurrences` 10, `held` 6) holds 10 and completes when its root binds a frame of 4. With a root frame of 5 it stops at its root call with `needed` Exact(11) against `bound` 10, and that stop ends the outer application. In the native path, where `P` (3) holds `C` (4) open inside its transition, `nested()` gives `held` 7, not 3: a nested root frame of 3 completes at 10, and one of 4 stops with `needed` Exact(11). A host body `P` (3) that begins a session with `nested()` gives `held` 3. A session begun with `SessionLimits::default()` has `held` 0, and FR-011-AC-1's results are unchanged. | Test (TC-005) |
 | FR-013-AC-5 | An interpreted root `P` (3) under `live_occurrences` 20 opens `C` (4) and `N` (4) inside its transition, closes both, and then returns `Transition::Call` for `D` (2) and completes with `peak_live_occurrences` 11. A host body whose nested session reaches a peak of 9 under `nested()` reports, through `reach`, a terminal peak of 9. | Test (TC-005) |
 | FR-013-AC-6 | No stop of AC-1, AC-2, AC-4, AC-5 or AC-7 is a `CallFailure`, a refusal or an `InternalFault`, and each outcome is identical under the std and the no-std build. | Test (TC-005) |
-| FR-013-AC-7 | An interpreted root `P` (3) under `live_occurrences` 20 opens `C` (4) and `N` (4) inside its transition and returns `Transition::Call` for `D` (2) with both still open. `Session::live_occurrences` reads 11 before `D` is entered, `D` is admitted at a count of 13, and `D`'s advance sees `live` 13. After `D` returns, `P`'s next context has `live` 11; `P` closes both frames and completes with `peak_live_occurrences` 13. Under `live_occurrences` 12, `D` stops with `needed` Exact(13) against `bound` 12 and `frame_depth` 2, and the application ends. | Test (TC-005) |
+| FR-013-AC-7 | An interpreted root `P` (3) under `live_occurrences` 20 opens `C` (4) and `N` (4) inside its transition and returns `Transition::Call` for `D` (2) with both still open. `Session::live_occurrences` reads 11 before `D` is entered, `D` is admitted at a count of 13, and `D`'s advance sees `live` 13. After `D` returns, `P`'s next context has `live` 11; `P` closes both frames and completes with `peak_live_occurrences` 13. Under `live_occurrences` 12, `D` stops with `needed` Exact(13) against `bound` 12 and `depth` 2, and the application ends. | Test (TC-005) |
 | FR-013-AC-8 | `LiveContext::new(10)` has `live` 0, `peak` 0 and `limit` 10. A host body resumed directly with it, outside any session, that opens frames of 4 and 4 gets `Ok` for both (`live` 8, `peak` 8). A third `open` of 4 returns `Stop::ValueLimit { limit: LiveOccurrences, bound: 10, needed: Exact(12) }` and leaves `live` 8. | Test (TC-005) |
 
 ## Dependencies
 
 - FR-011 owns the per-frame count, the limit, the stop's shape and the call
-  order, and FR-012 owns `frame_depth`. This requirement extends both across a
+  order, and FR-012 owns `depth`. This requirement extends both across a
   frame's transition and across a nested session.
 - FSL NFR-130 states the bound over every call frame in progress. FSL FR-485
   passes the caller's `SessionLimits` through `ApplicationRegistry::begin_call`,

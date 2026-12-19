@@ -28,7 +28,7 @@ Scope: FR-013-AC-1 to FR-013-AC-8.
    `live_occurrences` 10 and run it. Run the native path (interpreted `P`
    evaluating `C` and `N` inside its transitions) with the same frames and
    limit. Read the outcome, its `ValueLimit` fields, `location`,
-   `frame_depth` and `P's recorded resumes.
+   `depth` and `P's recorded resumes.
 2. Repeat both paths with `C` = 3 under `live_occurrences` 10 and under 9; read
    the values and `peak_live_occurrences`.
 3. Record each `LiveContext` that `P` and `C` receive under step 2's limit
@@ -55,7 +55,7 @@ Scope: FR-013-AC-1 to FR-013-AC-8.
 
 - Step 1: both paths end stopped with `ValueLimit { LiveOccurrences }`, `bound` 10,
   `needed` Exact(11), at `C's call of `N`,
-  with `frame_depth` 1. The two
+  with `depth` 1. The two
   outcomes are equal. `P` was resumed only once, with `Resume::Start`.
 - Step 2: under 10, both complete with equal values and peak 10; under 9,
   both stop with `needed` Exact(10) against `bound` 9.
@@ -72,7 +72,7 @@ Scope: FR-013-AC-1 to FR-013-AC-8.
 - Step 6: the count reads 11, `D` is admitted at 13 and sees `live` 13,
   `P`'s next context has `live` 11, and the application completes with peak
   13. Under 12, `D` stops with `needed` Exact(13) and
-  `frame_depth` 2.
+  `depth` 2.
 - Step 7: the first two opens succeed (`live` 8, `peak` 8). The third
   returns `ValueLimit { LiveOccurrences, bound: 10, needed: Exact(12) }
   and leaves `live` 8.

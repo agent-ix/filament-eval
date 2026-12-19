@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 use core::num::NonZeroU64;
 
 use filament_exact::{
-    evaluate_integer_arithmetic, Bounds, CancelCause, Integer, IntegerArithmetic, IntegerInterval,
+    evaluate_integer_arithmetic, Bounds, Cancel, CancelCause, Integer, IntegerArithmetic, IntegerInterval,
     Location, NodeKey, Outcome, Stop, StorageBudget, StorageClass,
 };
 
@@ -73,8 +73,9 @@ pub struct StopRecord {
     /// frame when the stop arose (FR-012), counting the outer frames of an
     /// enclosing execution.
     pub depth: u32,
-    /// The number of the dispatch the stop belongs to; 0 for a stop before
-    /// the first dispatch. Diagnostic only: it is read to replay one recorded
+    /// The number of the dispatch the stop belongs to; only a root
+    /// live-occurrence denial, which precedes every dispatch, reports 0.
+    /// Diagnostic only: it is read to replay one recorded
     /// stop on the same build and for nothing else.
     pub steps: u64,
 }
@@ -99,6 +100,10 @@ struct Steps {
 /// The execution context. See the module documentation.
 pub struct Exec<'e> {
     bounds: &'e Bounds,
+    /// The same limits under a handle that is never tripped: the bounds of the
+    /// work between dispatches (entering a call), where cancellation is not
+    /// observed. The next dispatch's poll observes it.
+    entry: Bounds,
     origins: &'e dyn CheckedOrigins,
     builder: StorageBudget,
     pending: StorageBudget,
@@ -120,6 +125,7 @@ impl<'e> Exec<'e> {
     ) -> Self {
         Self {
             bounds,
+            entry: Bounds::new(*bounds.limits(), Cancel::new()),
             origins,
             builder: StorageBudget::new(StorageClass::Builder, storage.builder_bytes),
             pending: StorageBudget::new(StorageClass::Pending, storage.pending_bytes),
@@ -175,6 +181,12 @@ impl<'e> Exec<'e> {
         )
     }
 
+    /// The bounds of the work between dispatches: the limits of [`Self::bounds`]
+    /// without its cancellation handle (see the field).
+    pub(crate) const fn entry_bounds(&self) -> &Bounds {
+        &self.entry
+    }
+
     pub(crate) const fn origins(&self) -> &'e dyn CheckedOrigins {
         self.origins
     }
@@ -193,12 +205,6 @@ impl<'e> Exec<'e> {
         }
         self.bounds.poll()?;
         Ok(step)
-    }
-
-    /// Report the cancellation observed between dispatches as the dispatch it
-    /// prevented: the next one.
-    pub(crate) const fn prevent_next_dispatch(&mut self) {
-        self.steps.current = self.steps.next;
     }
 
     pub(crate) const fn current_step(&self) -> u64 {

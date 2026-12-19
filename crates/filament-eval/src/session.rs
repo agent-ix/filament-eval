@@ -9,7 +9,8 @@ use alloc::vec::Vec;
 use core::mem;
 
 use filament_exact::{
-    Integer, LimitKind, Location, NodeKey, Outcome, Stop, StorageLease, Value,
+    evaluate_integer_arithmetic, Integer, IntegerArithmetic, LimitKind, Location, NodeKey, Outcome,
+    Stop, StorageLease, Value,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
@@ -241,6 +242,17 @@ impl<'a, 'e, C: CheckedClosure> Session<'a, 'e, C> {
             }
             Engine::Host(body) => match self.exec.begin_dispatch() {
                 Ok(_) => body.resume(input, &mut context, self.exec)?,
+                // A stopped child unwinds through its callers unchanged: the
+                // first stop keeps its record.
+                Err(_) if matches!(&input, Resume::Child(child) if !is_completed(child)) => {
+                    match input {
+                        Resume::Child(child) => Transition::Done(*child),
+                        _ => return Err(CallFailure::Fault(InternalFault::new(
+                            "filament-eval",
+                            "unwinding-input-changed",
+                        ))),
+                    }
+                }
                 Err(stop) => {
                     let site = self.exec.innermost_site();
                     Transition::Done(located(self.exec, stop, frame.site.clone(), site))
@@ -449,9 +461,6 @@ impl<'a, 'e, C: CheckedClosure> Session<'a, 'e, C> {
         site_location: Option<Location>,
     ) -> Result<Option<Evaluation>, CallFailure> {
         let stop = settle(stop)?;
-        if matches!(stop, Stop::Cancelled { .. }) {
-            self.exec.prevent_next_dispatch();
-        }
         Ok(Some(located(self.exec, stop, site, site_location)))
     }
 
@@ -513,8 +522,14 @@ fn located(
 /// One for the frame plus `occ` of each value bound in it at entry (FR-011).
 fn frame_occurrences(exec: &Exec<'_>, values: &[Value]) -> Result<Integer, Stop> {
     values.iter().try_fold(Integer::one(), |sum, value| {
-        let occurrences = value.occ(exec.bounds(), exec.builder())?;
-        match exec.add(&sum, &occurrences, None) {
+        let occurrences = value.occ(exec.entry_bounds(), exec.builder())?;
+        let total = evaluate_integer_arithmetic(
+            IntegerArithmetic::Add(&sum, &occurrences),
+            None,
+            exec.entry_bounds(),
+            exec.builder(),
+        );
+        match total {
             Outcome::Completed(total) => Ok(total),
             Outcome::Stopped(stop) => Err(stop),
         }

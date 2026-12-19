@@ -14,7 +14,7 @@ session-produced outcomes through the toy closure.
 
 ## Test Procedure
 
-1. Run a completed root call and read `frame_depth`.
+1. Run a completed root call and read `depth`.
 2. Register host bodies `A` relaying directly to `B`, relaying directly to
    `boom`; begin calls of `boom`, `B` and `A`.
 3. Run a recursive `d` undefined at one site for argument 1, with arguments

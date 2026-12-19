@@ -96,7 +96,7 @@ pub(crate) fn admit_request(
             population_admitted(*maximum, argument, environment)
         } else {
             types
-                .admits(declared, argument, exec.bounds(), exec.builder())
+                .admits(declared, argument, exec.entry_bounds(), exec.builder())
                 .map_err(|error| stopped(parameter, error))?
         };
         if !admitted {

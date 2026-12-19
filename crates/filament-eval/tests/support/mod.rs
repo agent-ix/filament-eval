@@ -859,6 +859,12 @@ impl Counts {
     pub fn resumed(&self) -> usize {
         self.resumed.load(Ordering::SeqCst)
     }
+    pub fn record_resume(&self) {
+        self.resumed.fetch_add(1, Ordering::SeqCst);
+    }
+    pub fn record_begin(&self) {
+        self.begun.fetch_add(1, Ordering::SeqCst);
+    }
 }
 
 /// How a host body finishes after its child returns.

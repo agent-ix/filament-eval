@@ -1,13 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Numeric nodes (S3): rational, decimal, IEEE, quantity and conversions.
 //!
-//! Every expectation is derived by hand from `filament.value.accounting/v1`
-//! before any run. Rational arithmetic charges `rational-arithmetic.operands`
-//! (`integer_bits` = the larger `maxparts` of the operands, `value_occurrences`
-//! = operand count), `.arithmetic` (`max(N, D)` over the operands' unreduced
-//! parts), `.normalize` (`max(bits(n), bits(d))` of the unreduced result) and
-//! `.result-retain`; a zero divisor is undefined after `.operands`; result
-//! domain membership charges nothing and refuses before `.result-retain`.
+//! Every expectation is derived by hand from the FSpec definitions before any
+//! run.
 
 #[path = "support_family/numeric.rs"]
 mod numeric;
@@ -15,31 +10,19 @@ mod numeric;
 mod term;
 
 use filament_eval::FamilyOutcome;
-use filament_exact::{ArithmeticOperator, ChargePoint, LimitKind, Outcome, Refusal, Undefined};
+use filament_exact::{ArithmeticOperator, Outcome, Refusal, SemanticStop, Stop, Undefined};
 use term::{big, evaluate, expression, Body, Package};
 
 use numeric::{
-    bare, bits, bits_occ, bool_result, divide, domain, incomplete, rat, rational_literal,
-    rational_negate, rational_op, rational_result, rows, undefined, wide_domain,
+    bool_result, copy_decimal_type, divide, domain, rat, rational_literal, rational_negate,
+    rational_op, rational_result, undefined, wide_domain,
 };
 
-const OPERANDS: ChargePoint = ChargePoint::RationalArithmeticOperands;
-const ARITHMETIC: ChargePoint = ChargePoint::RationalArithmeticArithmetic;
-const NORMALIZE: ChargePoint = ChargePoint::RationalArithmeticNormalize;
-const RETAIN: ChargePoint = ChargePoint::RationalArithmeticResultRetain;
-
-fn run(
-    body: Body,
-    work_units: u64,
-) -> (
-    Result<filament_eval::Evaluation, filament_eval::CallFailure>,
-    filament_exact::Meter,
-) {
+fn run(body: Body) -> Result<filament_eval::Evaluation, filament_eval::CallFailure> {
     evaluate(
         &Package::new(Vec::new()),
         expression(Vec::new(), body.finish()),
         Vec::new(),
-        work_units,
     )
 }
 
@@ -48,131 +31,87 @@ fn rational_binary(
     left: (i64, i64),
     right: (i64, i64),
     result: filament_exact::RationalDomain,
-    work_units: u64,
-) -> (
-    Result<filament_eval::Evaluation, filament_eval::CallFailure>,
-    filament_exact::Meter,
-) {
+) -> Result<filament_eval::Evaluation, filament_eval::CallFailure> {
     let mut body = Body::new();
     let l = rational_literal(&mut body, rat(left.0, left.1), wide_domain());
     let r = rational_literal(&mut body, rat(right.0, right.1), wide_domain());
     rational_op(&mut body, operator, l, r, result);
-    run(body, work_units)
+    run(body)
 }
 
 #[test]
 #[trace("FR-015-AC-9")]
-fn rational_addition_charges_the_four_rational_points() {
+fn rational_addition_sums_the_operands() {
     // 3/4 + 1/6 = 22/24 = 11/12.
     // operands: maxparts(3/4) = max(2, 3) = 3 and maxparts(1/6) = max(1, 3) = 3.
     // arithmetic: N = max(bits(3)+bits(6), bits(1)+bits(4)) + 1 = 6,
     //   D = bits(4)+bits(6) = 6, so 6.
     // normalize: 22/24 has bits 5 and 5.
-    let (result, meter) = rational_binary(
+    let result = rational_binary(
         ArithmeticOperator::Add,
         (3, 4),
         (1, 6),
         wide_domain(),
-        1_000,
     );
     assert_eq!(
         rational_result(&result.expect("the sum evaluates")),
         Some(rat(11, 12))
     );
-    assert_eq!(
-        rows(&meter),
-        vec![
-            bits_occ(OPERANDS, 3, 2),
-            bits(ARITHMETIC, 6),
-            bits(NORMALIZE, 5),
-            bare(RETAIN)
-        ]
-    );
 }
 
 #[test]
 #[trace("FR-015-AC-9")]
-fn rational_subtraction_multiplication_and_division_use_their_own_arithmetic_size() {
+fn rational_subtraction_multiplication_and_division_compute_their_values() {
     // 3/4 - 1/6 = 14/24 = 7/12; N = 6, D = 6; normalize 14/24 -> 5.
-    let (result, meter) = rational_binary(
+    let result = rational_binary(
         ArithmeticOperator::Subtract,
         (3, 4),
         (1, 6),
         wide_domain(),
-        1_000,
     );
     assert_eq!(
         rational_result(&result.expect("the difference evaluates")),
         Some(rat(7, 12))
     );
-    assert_eq!(
-        rows(&meter),
-        vec![
-            bits_occ(OPERANDS, 3, 2),
-            bits(ARITHMETIC, 6),
-            bits(NORMALIZE, 5),
-            bare(RETAIN)
-        ]
-    );
 
     // 2/3 * 3/4 = 6/12 = 1/2. operands: maxparts(2/3) = 2, maxparts(3/4) = 3.
     // N = bits(2)+bits(3) = 4, D = bits(3)+bits(4) = 5, so 5; normalize 6/12 -> 4.
-    let (result, meter) = rational_binary(
+    let result = rational_binary(
         ArithmeticOperator::Multiply,
         (2, 3),
         (3, 4),
         wide_domain(),
-        1_000,
     );
     assert_eq!(
         rational_result(&result.expect("the product evaluates")),
         Some(rat(1, 2))
     );
-    assert_eq!(
-        rows(&meter),
-        vec![
-            bits_occ(OPERANDS, 3, 2),
-            bits(ARITHMETIC, 5),
-            bits(NORMALIZE, 4),
-            bare(RETAIN)
-        ]
-    );
 
     // (2/3) / (3/4) = 8/9. N = bits(a)+bits(d) = 2+3 = 5, D = bits(b)+bits(c) = 2+2 = 4,
     // so 5; the unreduced quotient is 8/9: bits 4 and 4.
-    let (result, meter) = rational_binary(
+    let result = rational_binary(
         ArithmeticOperator::Divide,
         (2, 3),
         (3, 4),
         wide_domain(),
-        1_000,
     );
     assert_eq!(
         rational_result(&result.expect("the quotient evaluates")),
         Some(rat(8, 9))
     );
-    assert_eq!(
-        rows(&meter),
-        vec![
-            bits_occ(OPERANDS, 3, 2),
-            bits(ARITHMETIC, 5),
-            bits(NORMALIZE, 4),
-            bare(RETAIN)
-        ]
-    );
 }
 
 #[test]
 #[trace("FR-015-AC-9")]
-fn rational_division_by_zero_is_undefined_after_the_operands_charge() {
+fn rational_division_by_zero_is_undefined() {
     // maxparts(1/2) = 2 and maxparts(0/1) = max(bits(0), bits(1)) = 1.
     let mut body = Body::new();
     let l = rational_literal(&mut body, rat(1, 2), wide_domain());
     let r = rational_literal(&mut body, rat(0, 1), wide_domain());
     let node = rational_op(&mut body, ArithmeticOperator::Divide, l, r, wide_domain());
-    let (result, meter) = run(body, 1_000);
+    let result = run(body);
     let evaluation = result.expect("the quotient stops with an outcome");
-    assert_eq!(undefined(&evaluation), Some(Undefined::DivisionByZero));
+    assert_eq!(undefined(&evaluation), Some(&Undefined::DivisionByZero));
     assert_eq!(
         evaluation.location,
         Some(filament_semantic_value::location::ExpressionLocation::at(
@@ -180,68 +119,39 @@ fn rational_division_by_zero_is_undefined_after_the_operands_charge() {
             &[node.index()]
         ))
     );
-    assert_eq!(rows(&meter), vec![bits_occ(OPERANDS, 2, 2)]);
 }
 
 #[test]
 #[trace("FR-015-AC-9")]
-fn a_rational_result_outside_its_domain_is_refused_before_the_retain() {
+fn a_rational_result_outside_its_domain_is_refused() {
     // 3/4 + 1/6 = 11/12 does not lie in Rational[0, 0; 1, 100].
-    let (result, meter) = rational_binary(
+    let result = rational_binary(
         ArithmeticOperator::Add,
         (3, 4),
         (1, 6),
         domain(0, 0, 1, 100),
-        1_000,
     );
     let evaluation = result.expect("the sum stops with an outcome");
     assert!(matches!(
         evaluation.outcome,
-        FamilyOutcome::Evaluated(Outcome::Refused(Refusal::RationalOutOfDomain { .. }))
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::RationalOutOfDomain { .. }
+        ))))
     ));
-    assert_eq!(
-        rows(&meter),
-        vec![
-            bits_occ(OPERANDS, 3, 2),
-            bits(ARITHMETIC, 6),
-            bits(NORMALIZE, 5)
-        ]
-    );
 }
 
 #[test]
 #[trace("FR-015-AC-9")]
-fn a_denied_rational_charge_is_incomplete_at_that_point() {
-    // One work unit per charge: operands (1), arithmetic (2), normalize (3).
-    let (result, _) = rational_binary(ArithmeticOperator::Add, (3, 4), (1, 6), wide_domain(), 2);
-    let evaluation = result.expect("the sum stops with an outcome");
-    let record = incomplete(&evaluation).expect("the third charge is denied");
-    assert_eq!(record.limit_kind, LimitKind::WorkUnits);
-    assert_eq!(record.limit, 2);
-    assert_eq!(record.charge_point, NORMALIZE);
-}
-
-#[test]
-#[trace("FR-015-AC-9")]
-fn rational_negation_charges_the_unary_schedule() {
+fn rational_negation_negates_the_operand() {
     // -(3/4): operands maxparts 3, one occurrence; arithmetic max(bits(3), bits(4)) = 3;
     // normalize 3/4 unreduced: 3.
     let mut body = Body::new();
     let operand = rational_literal(&mut body, rat(3, 4), wide_domain());
     rational_negate(&mut body, operand, wide_domain());
-    let (result, meter) = run(body, 1_000);
+    let result = run(body);
     assert_eq!(
         rational_result(&result.expect("the negation evaluates")),
         Some(rat(-3, 4))
-    );
-    assert_eq!(
-        rows(&meter),
-        vec![
-            bits_occ(OPERANDS, 3, 1),
-            bits(ARITHMETIC, 3),
-            bits(NORMALIZE, 3),
-            bare(RETAIN)
-        ]
     );
 }
 
@@ -254,19 +164,10 @@ fn integer_division_into_a_rational_takes_each_operand_over_one() {
     let six = body.int(6);
     let four = body.int(4);
     divide(&mut body, six, four, wide_domain());
-    let (result, meter) = run(body, 1_000);
+    let result = run(body);
     assert_eq!(
         rational_result(&result.expect("the division evaluates")),
         Some(rat(3, 2))
-    );
-    assert_eq!(
-        rows(&meter),
-        vec![
-            bits_occ(OPERANDS, 3, 2),
-            bits(ARITHMETIC, 4),
-            bits(NORMALIZE, 3),
-            bare(RETAIN)
-        ]
     );
 }
 
@@ -277,11 +178,9 @@ fn integer_division_by_zero_into_a_rational_is_undefined() {
     let six = body.int(6);
     let zero = body.int(0);
     divide(&mut body, six, zero, wide_domain());
-    let (result, meter) = run(body, 1_000);
+    let result = run(body);
     let evaluation = result.expect("the division stops with an outcome");
-    assert_eq!(undefined(&evaluation), Some(Undefined::DivisionByZero));
-    // maxparts(6/1) = 3, maxparts(0/1) = 1.
-    assert_eq!(rows(&meter), vec![bits_occ(OPERANDS, 3, 2)]);
+    assert_eq!(undefined(&evaluation), Some(&Undefined::DivisionByZero));
 }
 
 #[test]
@@ -300,7 +199,7 @@ fn a_rational_comparison_still_belongs_to_the_integer_family() {
         ),
         filament_exact::ValueType::Boolean,
     );
-    let (result, _) = run(body, 1_000);
+    let result = run(body);
     assert_eq!(
         bool_result(&result.expect("the order evaluates")),
         Some(true)
@@ -344,7 +243,7 @@ fn decimal_addition_aligns_to_the_larger_scale_and_charges_the_decimal_points() 
     let l = decimal_literal(&mut body, dec(125, 2), target.clone());
     let r = decimal_literal(&mut body, dec(5, 1), target.clone());
     decimal_op(&mut body, ArithmeticOperator::Add, l, r, target);
-    let (result, meter) = run(body, 1_000);
+    let result = run(body);
     let evaluation = result.expect("the sum evaluates");
     assert_eq!(decimal_result(&evaluation), Some((big(175), 2)));
     assert!(evaluation.losses.is_empty());
@@ -374,7 +273,7 @@ fn a_rounded_decimal_division_charges_rounding_and_records_its_loss() {
     let one = decimal_literal(&mut body, dec(1, 0), target.clone());
     let three = decimal_literal(&mut body, dec(3, 0), target.clone());
     decimal_op(&mut body, ArithmeticOperator::Divide, one, three, target);
-    let (result, meter) = run(body, 1_000);
+    let result = run(body);
     let evaluation = result.expect("the quotient evaluates");
     assert_eq!(decimal_result(&evaluation), Some((big(33), 2)));
     assert_eq!(evaluation.losses.len(), 1);
@@ -404,10 +303,12 @@ fn a_strict_exact_decimal_division_that_must_round_is_refused() {
     let one = decimal_literal(&mut body, dec(1, 0), target.clone());
     let three = decimal_literal(&mut body, dec(3, 0), target.clone());
     decimal_op(&mut body, ArithmeticOperator::Divide, one, three, target);
-    let (result, _) = run(body, 1_000);
+    let result = run(body);
     assert!(matches!(
         result.expect("the quotient stops with an outcome").outcome,
-        FamilyOutcome::Evaluated(Outcome::Refused(Refusal::InexactDecimal { .. }))
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::InexactDecimal { .. }
+        ))))
     ));
 }
 
@@ -419,7 +320,7 @@ fn decimal_negation_keeps_the_value_at_the_target_scale() {
     let mut body = Body::new();
     let operand = decimal_literal(&mut body, dec(125, 2), target.clone());
     decimal_negate(&mut body, operand, target);
-    let (result, _) = run(body, 1_000);
+    let result = run(body);
     assert_eq!(
         decimal_result(&result.expect("the negation evaluates")),
         Some((big(-1250), 3))
@@ -437,7 +338,7 @@ fn an_integer_converts_to_a_decimal_at_the_target_minimum_scale() {
     let mut body = Body::new();
     let seven = body.int(7);
     convert_decimal(&mut body, seven, target);
-    let (result, meter) = run(body, 1_000);
+    let result = run(body);
     assert_eq!(
         decimal_result(&result.expect("the conversion evaluates")),
         Some((big(700), 2))
@@ -461,12 +362,14 @@ fn an_integer_outside_the_decimal_target_is_refused_before_the_retain() {
     let mut body = Body::new();
     let seven = body.int(7);
     convert_decimal(&mut body, seven, target);
-    let (result, meter) = run(body, 1_000);
+    let result = run(body);
     assert!(matches!(
         result
             .expect("the conversion stops with an outcome")
             .outcome,
-        FamilyOutcome::Evaluated(Outcome::Refused(Refusal::DecimalOutOfDomain { .. }))
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::DecimalOutOfDomain { .. }
+        ))))
     ));
     assert_eq!(rows(&meter).len(), 3);
 }
@@ -480,7 +383,7 @@ fn a_rational_with_a_wide_denominator_converts_by_decimal_division() {
     let mut body = Body::new();
     let third = rational_literal(&mut body, rat(1, 3), domain(-10, 10, 1, 10));
     convert_decimal(&mut body, third, target);
-    let (result, meter) = run(body, 1_000);
+    let result = run(body);
     let evaluation = result.expect("the conversion evaluates");
     assert_eq!(decimal_result(&evaluation), Some((big(33), 2)));
     assert_eq!(
@@ -504,7 +407,7 @@ fn a_decimal_converts_to_a_narrower_scale_with_a_loss_record() {
     let mut body = Body::new();
     let operand = decimal_literal(&mut body, dec(125, 2), source);
     convert_decimal(&mut body, operand, target);
-    let (result, _) = run(body, 1_000);
+    let result = run(body);
     let evaluation = result.expect("the conversion evaluates");
     assert_eq!(decimal_result(&evaluation), Some((big(12), 1)));
     assert_eq!(evaluation.losses.len(), 1);
@@ -543,7 +446,7 @@ fn finite_ieee_arithmetic_charges_all_four_ieee_points_at_the_width() {
         l,
         r,
     );
-    let (result, meter) = run(body, 1_000);
+    let result = run(body);
     let evaluation = result.expect("the sum evaluates");
     assert_eq!(f64_value(&evaluation), Some(3.75));
     assert!(evaluation.losses.is_empty());
@@ -572,7 +475,7 @@ fn an_exceptional_ieee_operation_charges_only_operands_and_retain() {
         l,
         r,
     );
-    let (result, meter) = run(body, 1_000);
+    let result = run(body);
     let evaluation = result.expect("the sum evaluates");
     assert!(f64_value(&evaluation).is_some_and(f64::is_nan));
     assert_eq!(
@@ -594,7 +497,7 @@ fn ieee_division_by_zero_is_infinity_with_a_flag_loss_and_two_charges() {
         l,
         r,
     );
-    let (result, meter) = run(body, 1_000);
+    let result = run(body);
     let evaluation = result.expect("the quotient evaluates");
     assert_eq!(f64_value(&evaluation), Some(f64::INFINITY));
     assert_eq!(
@@ -614,10 +517,10 @@ fn strict_exact_square_root_of_two_is_refused_after_the_round_charge() {
     let mut body = Body::new();
     let two = f64_literal(&mut body, 2.0);
     ieee_sqrt(&mut body, RoundingMode::Exact, two);
-    let (result, meter) = run(body, 1_000);
+    let result = run(body);
     assert!(matches!(
         result.expect("the root stops with an outcome").outcome,
-        FamilyOutcome::Evaluated(Outcome::Refused(_))
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(_))))
     ));
     assert_eq!(
         rows(&meter),
@@ -635,7 +538,7 @@ fn nearest_even_square_root_rounds_once_and_raises_inexact() {
     let mut body = Body::new();
     let two = f64_literal(&mut body, 2.0);
     ieee_sqrt(&mut body, RoundingMode::NearestEven, two);
-    let (result, _) = run(body, 1_000);
+    let result = run(body);
     let evaluation = result.expect("the root evaluates");
     // The correctly rounded binary64 square root of two.
     assert_eq!(
@@ -661,7 +564,7 @@ fn fused_multiply_add_charges_arity_three_at_each_width() {
         filament_checked::NodeKind::IeeeFloat64Fma(RoundingMode::Exact, a, b, c),
         numeric::f64_type(),
     );
-    let (result, meter) = run(body, 1_000);
+    let result = run(body);
     assert_eq!(f64_value(&result.expect("the fma evaluates")), Some(7.0));
     assert_eq!(
         rows(&meter),
@@ -681,7 +584,7 @@ fn fused_multiply_add_charges_arity_three_at_each_width() {
         filament_checked::NodeKind::IeeeFloat32Fma(RoundingMode::Exact, a, b, c),
         numeric::f32_type(),
     );
-    let (result, meter) = run(body, 1_000);
+    let result = run(body);
     let evaluation = result.expect("the fma evaluates");
     assert_eq!(
         float_result(&evaluation),
@@ -715,7 +618,7 @@ fn ieee_comparisons_charge_operands_and_retain_and_decide_by_their_own_rule() {
         let l = f64_literal(&mut body, left);
         let r = f64_literal(&mut body, right);
         build(&mut body, l, r);
-        let (result, meter) = run(body, 1_000);
+        let result = run(body);
         (
             bool_result(&result.expect("the comparison evaluates")),
             rows(&meter),
@@ -742,7 +645,7 @@ fn an_ieee_value_converts_to_an_exact_rational_with_signed_zero_loss() {
     let mut body = Body::new();
     let operand = f64_literal(&mut body, 0.75);
     ieee_to_rational(&mut body, operand, wide_domain());
-    let (result, meter) = run(body, 1_000);
+    let result = run(body);
     let evaluation = result.expect("the conversion evaluates");
     assert_eq!(rational_result(&evaluation), Some(rat(3, 4)));
     assert!(evaluation.losses.is_empty());
@@ -755,7 +658,7 @@ fn an_ieee_value_converts_to_an_exact_rational_with_signed_zero_loss() {
     let mut body = Body::new();
     let operand = f64_literal(&mut body, -0.0);
     ieee_to_rational(&mut body, operand, wide_domain());
-    let (result, _) = run(body, 1_000);
+    let result = run(body);
     let evaluation = result.expect("the conversion evaluates");
     assert_eq!(rational_result(&evaluation), Some(rat(0, 1)));
     assert_eq!(evaluation.losses.len(), 1);
@@ -765,10 +668,10 @@ fn an_ieee_value_converts_to_an_exact_rational_with_signed_zero_loss() {
     let mut body = Body::new();
     let operand = f64_literal(&mut body, f64::INFINITY);
     ieee_to_rational(&mut body, operand, wide_domain());
-    let (result, meter) = run(body, 1_000);
+    let result = run(body);
     assert_eq!(
         undefined(&result.expect("the conversion stops")),
-        Some(Undefined::IeeeNotFinite)
+        Some(&Undefined::IeeeNotFinite)
     );
     assert_eq!(rows(&meter), vec![bits_occ(I_OPERANDS, 64, 1)]);
 }
@@ -822,7 +725,7 @@ fn quantity_addition_in_one_unit_charges_two_reads_one_event_and_the_retain() {
         NodeKind::Quantity(ArithmeticOperator::Add, l, r),
         millisecond(),
     );
-    let (result, meter) = run_units(body);
+    let result = run_units(body);
     let quantity = quantity_result(&result.expect("the sum evaluates")).expect("a quantity");
     assert_eq!(quantity.magnitude(), &rat(7, 1));
     assert_eq!(quantity.unit(), &millisecond());
@@ -845,7 +748,7 @@ fn quantity_negation_keeps_the_unit_and_charges_one_read() {
     let mut body = Body::new();
     let operand = quantity_literal(&mut body, 3, 1, millisecond());
     quantity_node(&mut body, NodeKind::QuantityNegate(operand), millisecond());
-    let (result, meter) = run_units(body);
+    let result = run_units(body);
     let quantity = quantity_result(&result.expect("the negation evaluates")).expect("a quantity");
     assert_eq!(quantity.magnitude(), &rat(-3, 1));
     assert_eq!(quantity.unit(), &millisecond());
@@ -875,7 +778,7 @@ fn quantity_multiplication_walks_both_root_paths_before_its_events() {
         NodeKind::Quantity(ArithmeticOperator::Multiply, l, r),
         millisecond(),
     );
-    let (result, meter) = run_units(body);
+    let result = run_units(body);
     let quantity = quantity_result(&result.expect("the product evaluates")).expect("a quantity");
     assert_eq!(quantity.magnitude(), &rat(3, 500_000));
     let points: Vec<_> = rows(&meter).into_iter().map(|row| row.point).collect();
@@ -919,10 +822,10 @@ fn quantity_division_by_a_zero_quantity_is_undefined_before_any_edge() {
         NodeKind::Quantity(ArithmeticOperator::Divide, l, r),
         millisecond(),
     );
-    let (result, meter) = run_units(body);
+    let result = run_units(body);
     assert_eq!(
         undefined(&result.expect("the quotient stops")),
-        Some(Undefined::DivisionByZero)
+        Some(&Undefined::DivisionByZero)
     );
     // Two identity reads, then the zero divisor, with no edge charged.
     assert_eq!(rows(&meter), vec![read(2, 1), read(2, 2)]);
@@ -942,7 +845,7 @@ fn quantity_integer_power_converts_to_the_root_and_raises_the_exact_value() {
         NodeKind::QuantityPower(base, exponent),
         millisecond(),
     );
-    let (result, meter) = run_units(body);
+    let result = run_units(body);
     let quantity = quantity_result(&result.expect("the power evaluates")).expect("a quantity");
     assert_eq!(quantity.magnitude(), &rat(9, 1_000_000));
     let charges = rows(&meter);
@@ -979,7 +882,7 @@ fn quantity_scaling_keeps_the_unit_and_charges_one_read_one_event_and_the_retain
         },
         millisecond(),
     );
-    let (result, meter) = run_units(body);
+    let result = run_units(body);
     let quantity = quantity_result(&result.expect("the scaling evaluates")).expect("a quantity");
     assert_eq!(quantity.magnitude(), &rat(6, 1));
     assert_eq!(quantity.unit(), &millisecond());
@@ -1000,7 +903,7 @@ fn quantity_scaling_keeps_the_unit_and_charges_one_read_one_event_and_the_retain
         },
         millisecond(),
     );
-    let (result, meter) = run_units(body);
+    let result = run_units(body);
     let quantity = quantity_result(&result.expect("the scaling evaluates")).expect("a quantity");
     assert_eq!(quantity.magnitude(), &rat(3, 2));
     assert_eq!(
@@ -1024,7 +927,7 @@ fn a_rational_factor_scales_a_quantity_and_a_zero_divisor_is_undefined_after_the
         },
         millisecond(),
     );
-    let (result, _) = run_units(body);
+    let result = run_units(body);
     let quantity = quantity_result(&result.expect("the scaling evaluates")).expect("a quantity");
     assert_eq!(quantity.magnitude(), &rat(3, 4));
 
@@ -1040,10 +943,10 @@ fn a_rational_factor_scales_a_quantity_and_a_zero_divisor_is_undefined_after_the
         },
         millisecond(),
     );
-    let (result, meter) = run_units(body);
+    let result = run_units(body);
     assert_eq!(
         undefined(&result.expect("the scaling stops")),
-        Some(Undefined::DivisionByZero)
+        Some(&Undefined::DivisionByZero)
     );
     assert_eq!(rows(&meter), vec![read(2, 1)]);
     let _ = second();
@@ -1065,7 +968,7 @@ fn an_integer_converts_to_a_rational_and_an_integral_rational_to_an_integer_with
         ValueType::Integer,
         ValueType::Rational(wide_domain()),
     );
-    let (result, meter) = run(body, 1_000);
+    let result = run(body);
     assert_eq!(
         rational_result(&result.expect("the conversion evaluates")),
         Some(rat(5, 1))
@@ -1080,7 +983,7 @@ fn an_integer_converts_to_a_rational_and_an_integral_rational_to_an_integer_with
         ValueType::Rational(domain(-100, 100, 1, 1)),
         ValueType::Integer,
     );
-    let (result, meter) = run(body, 1_000);
+    let result = run(body);
     assert_eq!(
         numeric::int_result(&result.expect("the conversion evaluates")),
         Some(big(7))
@@ -1105,7 +1008,7 @@ fn a_decimal_converts_to_a_rational_by_the_decimal_to_exact_schedule() {
         ValueType::Decimal(source),
         ValueType::Rational(wide_domain()),
     );
-    let (result, meter) = run(body, 1_000);
+    let result = run(body);
     assert_eq!(
         rational_result(&result.expect("the conversion evaluates")),
         Some(rat(5, 4))
@@ -1138,7 +1041,7 @@ fn a_quantity_converts_between_units_along_its_root_paths() {
         ValueType::Quantity(second()),
         ValueType::Quantity(millisecond()),
     );
-    let (result, meter) = run_units(body);
+    let result = run_units(body);
     let quantity = quantity_result(&result.expect("the conversion evaluates")).expect("a quantity");
     assert_eq!(quantity.magnitude(), &rat(3000, 1));
     assert_eq!(quantity.unit(), &millisecond());
@@ -1549,7 +1452,7 @@ fn every_numeric_kind_completes_with_its_value_and_its_ordered_charge_list() {
     for case in kind_cases() {
         let mut body = Body::new();
         (case.build)(&mut body);
-        let (result, meter) = run_units(body);
+        let result = run_units(body);
         let evaluation = result.unwrap_or_else(|_| panic!("{} evaluates", case.kind));
         assert!((case.value)(&evaluation), "{}: wrong value", case.kind);
         assert_eq!(rows(&meter), (case.rows)(), "{}: charge list", case.kind);

@@ -3,18 +3,19 @@
 
 mod support;
 
+use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex};
 
 use filament_eval::{
-    Admission, Body, BodyFactory, BodyFailure, Evaluation, FamilyOutcome, LiveContext, Registry,
-    Resume, SessionLimits, Transition,
+    Admission, Body, BodyFactory, BodyFailure, Evaluation, Exec, FamilyOutcome, LiveContext, Registry,
+    Resume, SessionLimits, StopAtStep, Transition,
 };
-use filament_exact::{Charge, ChargePoint, Incomplete, Integer, LimitKind, Meter, Outcome, Value};
+use filament_exact::{CancelCause, Integer, LimitKind, Needed, Outcome, Stop, Value};
 use ix_trace_rs::trace;
 use support::{
-    add, completed_int, host_b, int, live_child_three, live_child_two, live_done_three,
-    live_done_two, meter, native_carry_call, native_chain, native_nested_fit, native_nested_over,
-    native_peak_then_call, nested_fit_child, nested_over_child, signature_of_arity, site, spent,
+    add, bounds, completed_int, dups, exec, host_b, int, live_child_three, live_child_two, live_done_three,
+    live_done_two, native_carry_call, native_chain, native_nested_fit, native_nested_over,
+    native_peak_then_call, nested_fit_child, nested_over_child, signature_of_arity, site,
     Toy,
 };
 
@@ -58,7 +59,7 @@ impl BodyFactory for TestBodyFactory {
                     arguments,
                 } => HostAction::Call {
                     callable: callable.clone(),
-                    arguments: arguments.clone(),
+                    arguments: dups(arguments),
                 },
                 HostAction::Carry => HostAction::Carry,
                 HostAction::Nested {
@@ -66,7 +67,7 @@ impl BodyFactory for TestBodyFactory {
                     arguments,
                 } => HostAction::Nested {
                     callable: callable.clone(),
-                    arguments: arguments.clone(),
+                    arguments: dups(arguments),
                 },
                 HostAction::NestedAfterOpen {
                     occurrences,
@@ -75,7 +76,7 @@ impl BodyFactory for TestBodyFactory {
                 } => HostAction::NestedAfterOpen {
                     occurrences: *occurrences,
                     callable: callable.clone(),
-                    arguments: arguments.clone(),
+                    arguments: dups(arguments),
                 },
             },
             reads: Arc::clone(&self.reads),
@@ -108,7 +109,7 @@ impl Body for TestBody {
         &mut self,
         input: Resume,
         context: &mut LiveContext,
-        meter: &mut Meter,
+        exec: &mut Exec<'_>,
     ) -> Result<Transition, BodyFailure> {
         self.record(context);
         match (&self.action, input) {
@@ -122,7 +123,7 @@ impl Body for TestBody {
                 self.resumes.lock().expect("resume log").push("start");
                 Ok(Transition::Call(filament_eval::ChildRequest {
                     callee: callable.clone(),
-                    arguments: arguments.clone(),
+                    arguments: dups(arguments),
                     site: site(),
                 }))
             }
@@ -155,7 +156,7 @@ impl Body for TestBody {
                 let limits = context.nested();
                 let mut nested_registry = Registry::new(Toy::default());
                 let nested = nested_registry
-                    .begin_call(callable.clone(), arguments.clone(), limits, &(), meter)
+                    .begin_call(callable.clone(), dups(arguments), limits, &(), exec)
                     .expect("nested call is admitted")
                     .run()
                     .expect("nested application");
@@ -171,9 +172,6 @@ impl Body for TestBody {
                 Resume::Start(_),
             ) => {
                 self.resumes.lock().expect("resume log").push("start");
-                meter
-                    .charge(Charge::new(ChargePoint::FunctionCall))
-                    .expect("the test meter admits the in-transition call");
                 let opened = context
                     .open(&Integer::from(*occurrences))
                     .expect("the held in-transition frame fits");
@@ -182,10 +180,10 @@ impl Body for TestBody {
                 let nested = nested_registry
                     .begin_call(
                         callable.clone(),
-                        arguments.clone(),
+                        dups(arguments),
                         context.nested(),
                         &(),
-                        meter,
+                        exec,
                     )
                     .expect("nested call is admitted")
                     .run()
@@ -231,11 +229,29 @@ fn limit(live_occurrences: u64, held: u64) -> SessionLimits {
     }
 }
 
-fn incomplete(evaluation: &Evaluation) -> &Incomplete {
+/// The bound and the live count a live-occurrence stop needed.
+fn live_stop_of(evaluation: &Evaluation) -> (u64, Needed) {
     match &evaluation.outcome {
-        FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => incomplete,
-        other => panic!("expected an incomplete evaluation, got {other:?}"),
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::LiveOccurrences,
+            bound,
+            needed,
+        })) => (*bound, *needed),
+        other => panic!("expected a live-occurrence stop, got {other:?}"),
     }
+}
+
+/// Assert a live-occurrence stop at `bound` that `consumed` plus `next` needed.
+fn live_stop(evaluation: &Evaluation, bound: u64, consumed: u64, next: u64) {
+    assert_eq!(
+        live_stop_of(evaluation),
+        (bound, Needed::Exact(consumed + next))
+    );
+}
+
+/// The callers above the frame a stopped evaluation arose in.
+fn depth(evaluation: &Evaluation) -> u32 {
+    evaluation.stop.as_ref().expect("a stop record").depth
 }
 
 #[trace("TC-005", "FR-013-AC-8")]
@@ -259,11 +275,14 @@ fn direct_context_opens_closes_and_reports_nested_peaks() {
     let refused = context
         .open(&Integer::from(4_u64))
         .expect_err("the third frame exceeds the limit");
-    assert_eq!(refused.limit_kind, LimitKind::LiveOccurrences);
-    assert_eq!(refused.limit, 10);
-    assert_eq!(refused.consumed, 8);
-    assert_eq!(refused.next_charge, Integer::from(4_u64));
-    assert_eq!(refused.charge_point, ChargePoint::FunctionCall);
+    assert_eq!(
+        refused,
+        Stop::ValueLimit {
+            limit: LimitKind::LiveOccurrences,
+            bound: 10,
+            needed: Needed::Exact(12),
+        }
+    );
     assert_eq!((context.live(), context.peak()), (8, 8));
 
     context.close(second);
@@ -288,23 +307,18 @@ fn a_stop_inside_an_interpreted_transition_ends_the_registered_application() {
         registry.register(add(), &signature_of_arity(2), factory),
         Admission::Accepted
     );
-    let mut fuel = meter(u64::MAX);
+    let b = bounds();
+    let mut run = exec(&b);
     let stopped = registry
-        .begin_call(add(), vec![int(0), int(0)], limit(10, 0), &(), &mut fuel)
+        .begin_call(add(), vec![int(0), int(0)], limit(10, 0), &(), &mut run)
         .expect("root is admitted")
         .run()
         .expect("a live stop is an evaluation");
 
-    let record = incomplete(&stopped);
-    assert_eq!(record.limit_kind, LimitKind::LiveOccurrences);
-    assert_eq!(record.limit, 10);
-    assert_eq!(record.consumed, 7);
-    assert_eq!(record.next_charge, Integer::from(4_u64));
-    assert_eq!(record.charge_point, ChargePoint::FunctionCall);
+    live_stop(&stopped, 10, 7, 4);
     assert_eq!(stopped.location, Some(site()));
-    assert_eq!(stopped.frame_depth, 1);
+    assert_eq!(depth(&stopped), 1);
     assert_eq!(stopped.peak_live_occurrences, 7);
-    assert_eq!(spent(&fuel), 3);
     assert_eq!(
         *host_reads.lock().expect("host reads"),
         vec![ContextRead {
@@ -336,9 +350,10 @@ fn in_transition_frames_share_the_session_count_and_peak() {
         registry.register(add(), &signature_of_arity(2), factory),
         Admission::Accepted
     );
-    let mut fuel = meter(u64::MAX);
+    let b = bounds();
+    let mut run = exec(&b);
     let completed = registry
-        .begin_call(add(), vec![int(0), int(0)], limit(10, 0), &(), &mut fuel)
+        .begin_call(add(), vec![int(0), int(0)], limit(10, 0), &(), &mut run)
         .expect("root is admitted")
         .run()
         .expect("application");
@@ -379,9 +394,10 @@ fn a_frame_carries_opened_occurrences_across_transitions() {
         registry.register(add(), &signature_of_arity(2), factory),
         Admission::Accepted
     );
-    let mut fuel = meter(u64::MAX);
+    let b = bounds();
+    let mut run = exec(&b);
     let session = registry
-        .begin_call(add(), vec![int(0), int(0)], limits, &(), &mut fuel)
+        .begin_call(add(), vec![int(0), int(0)], limits, &(), &mut run)
         .expect("root is admitted");
     let session = match session.step() {
         filament_eval::Progress::Runnable(session) => session,
@@ -434,9 +450,10 @@ fn nested_sessions_inherit_live_and_report_their_peak() {
         registry.register(add(), &signature_of_arity(2), factory),
         Admission::Accepted
     );
-    let mut fuel = meter(u64::MAX);
+    let b = bounds();
+    let mut run = exec(&b);
     let completed = registry
-        .begin_call(add(), vec![int(0), int(0)], limit(10, 0), &(), &mut fuel)
+        .begin_call(add(), vec![int(0), int(0)], limit(10, 0), &(), &mut run)
         .expect("root is admitted")
         .run()
         .expect("nested application completes");
@@ -462,16 +479,14 @@ fn nested_sessions_inherit_live_and_report_their_peak() {
         registry.register(add(), &signature_of_arity(2), factory),
         Admission::Accepted
     );
-    let mut fuel = meter(u64::MAX);
+    let b = bounds();
+    let mut run = exec(&b);
     let stopped = registry
-        .begin_call(add(), vec![int(0), int(0)], limit(9, 0), &(), &mut fuel)
+        .begin_call(add(), vec![int(0), int(0)], limit(9, 0), &(), &mut run)
         .expect("root is admitted")
         .run()
         .expect("a nested live stop ends the application");
-    let record = incomplete(&stopped);
-    assert_eq!(record.limit, 9);
-    assert_eq!(record.consumed, 6);
-    assert_eq!(record.next_charge, Integer::from(4_u64));
+    live_stop(&stopped, 9, 6, 4);
     assert_eq!(stopped.peak_live_occurrences, 6);
     assert_eq!(*resumes.lock().expect("resume log"), vec!["start"]);
 }
@@ -488,17 +503,15 @@ fn a_lower_limit_refuses_the_in_transition_frame() {
         registry.register(add(), &signature_of_arity(2), factory),
         Admission::Accepted
     );
-    let mut fuel = meter(u64::MAX);
+    let b = bounds();
+    let mut run = exec(&b);
     let stopped = registry
-        .begin_call(add(), vec![int(0), int(0)], limit(9, 0), &(), &mut fuel)
+        .begin_call(add(), vec![int(0), int(0)], limit(9, 0), &(), &mut run)
         .expect("root is admitted")
         .run()
         .expect("a live stop is an evaluation");
-    let record = incomplete(&stopped);
-    assert_eq!(record.limit, 9);
-    assert_eq!(record.consumed, 6);
-    assert_eq!(record.next_charge, Integer::from(4_u64));
-    assert_eq!(stopped.frame_depth, 1);
+    live_stop(&stopped, 9, 6, 4);
+    assert_eq!(depth(&stopped), 1);
     assert_eq!(stopped.peak_live_occurrences, 6);
     assert_eq!(*resumes.lock().expect("resume log"), vec!["start"]);
 }
@@ -515,27 +528,29 @@ fn interpreted_and_registry_paths_agree_for_three_occurrence_child_frames() {
         registry.register(add(), &signature_of_arity(2), factory),
         Admission::Accepted
     );
-    let mut registry_fuel = meter(u64::MAX);
+    let rb = bounds();
+    let mut registry_exec = exec(&rb);
     let registry_completed = registry
         .begin_call(
             add(),
             vec![int(0), int(0)],
             limit(10, 0),
             &(),
-            &mut registry_fuel,
+            &mut registry_exec,
         )
         .expect("registered root is admitted")
         .run()
         .expect("registry path completes at ten");
     let mut native = Registry::new(Toy::default());
-    let mut native_fuel = meter(u64::MAX);
+    let nb = bounds();
+    let mut native_exec = exec(&nb);
     let native_completed = native
         .begin_call(
             native_chain(),
             vec![int(0), int(0)],
             limit(10, 0),
             &(),
-            &mut native_fuel,
+            &mut native_exec,
         )
         .expect("interpreted root is admitted")
         .run()
@@ -550,9 +565,6 @@ fn interpreted_and_registry_paths_agree_for_three_occurrence_child_frames() {
         registry_completed.peak_live_occurrences
     );
     assert_eq!(native_completed.location, registry_completed.location);
-    assert_eq!(native_completed.frame_depth, registry_completed.frame_depth);
-    assert_eq!(spent(&registry_fuel), 3);
-    assert_eq!(spent(&native_fuel), 3);
 
     let (factory, _reads, _resumes) = host_factory(HostAction::Call {
         callable: live_child_two(),
@@ -563,80 +575,84 @@ fn interpreted_and_registry_paths_agree_for_three_occurrence_child_frames() {
         registry.register(add(), &signature_of_arity(2), factory),
         Admission::Accepted
     );
-    let mut registry_fuel = meter(u64::MAX);
+    let rb = bounds();
+    let mut registry_exec = exec(&rb);
     let registry_stopped = registry
         .begin_call(
             add(),
             vec![int(0), int(0)],
             limit(9, 0),
             &(),
-            &mut registry_fuel,
+            &mut registry_exec,
         )
         .expect("registered root is admitted")
         .run()
         .expect("registry live stop is an evaluation");
     let mut native = Registry::new(Toy::default());
-    let mut native_fuel = meter(u64::MAX);
+    let nb = bounds();
+    let mut native_exec = exec(&nb);
     let native_stopped = native
         .begin_call(
             native_chain(),
             vec![int(0), int(0)],
             limit(9, 0),
             &(),
-            &mut native_fuel,
+            &mut native_exec,
         )
         .expect("interpreted root is admitted")
         .run()
         .expect("interpreted live stop is an evaluation");
-    let registry_record = incomplete(&registry_stopped);
-    let native_record = incomplete(&native_stopped);
-    assert!(matches!(
-        &registry_stopped.outcome,
-        FamilyOutcome::Evaluated(Outcome::Incomplete(_))
-    ));
-    assert!(matches!(
-        &native_stopped.outcome,
-        FamilyOutcome::Evaluated(Outcome::Incomplete(_))
-    ));
-    assert_eq!(native_record.limit_kind, registry_record.limit_kind);
-    assert_eq!(native_record.limit, registry_record.limit);
-    assert_eq!(native_record.consumed, registry_record.consumed);
-    assert_eq!(native_record.next_charge, registry_record.next_charge);
-    assert_eq!(native_record.charge_point, registry_record.charge_point);
+    for stopped in [&registry_stopped, &native_stopped] {
+        assert!(matches!(
+            &stopped.outcome,
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit { .. }))
+        ));
+    }
+    assert_eq!(live_stop_of(&native_stopped), live_stop_of(&registry_stopped));
+    assert_eq!(depth(&registry_stopped), 1);
     assert_eq!(native_stopped.location, registry_stopped.location);
-    assert_eq!(native_stopped.frame_depth, 1);
-    assert_eq!(registry_stopped.frame_depth, 1);
     assert_eq!(
         native_stopped.peak_live_occurrences,
         registry_stopped.peak_live_occurrences
     );
-    assert_eq!(native_record.consumed, 6);
-    assert_eq!(native_record.next_charge, Integer::from(4_u64));
-    assert_eq!(spent(&registry_fuel), 3);
-    assert_eq!(spent(&native_fuel), 3);
+    live_stop(&native_stopped, 9, 6, 4);
 }
 
 #[trace("TC-005", "FR-013-AC-5")]
 #[test]
 fn interpreted_transition_peak_survives_a_later_denied_child_call() {
+    let (child, _reads, _resumes) = host_factory(HostAction::Carry);
     let mut registry = Registry::new(Toy::default());
-    let mut fuel = meter(3);
+    assert_eq!(
+        registry.register(live_done_two(), &signature_of_arity(2), child),
+        Admission::Accepted
+    );
+    let b = bounds();
+    let mut run = exec(&b).stopping_at(StopAtStep {
+        step: NonZeroU64::new(1).expect("a dispatch number"),
+        cause: CancelCause::Requested,
+    });
     let stopped = registry
         .begin_call(
             native_peak_then_call(),
             vec![int(0), int(0)],
             limit(20, 0),
             &(),
-            &mut fuel,
+            &mut run,
         )
         .expect("interpreted root is admitted")
         .run()
-        .expect("the denied child call is an incomplete evaluation");
-    let record = incomplete(&stopped);
-    assert_eq!(record.limit_kind, LimitKind::WorkUnits);
+        .expect("the denied child call is a stopped evaluation");
+    assert!(
+        matches!(
+            &stopped.outcome,
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled { .. }))
+        ),
+        "{:?}",
+        stopped.outcome
+    );
     assert_eq!(stopped.location, Some(site()));
     assert_eq!(stopped.peak_live_occurrences, 11);
-    assert_eq!(spent(&fuel), 3);
 }
 
 #[trace("TC-005", "FR-013-AC-4")]
@@ -651,9 +667,10 @@ fn registry_nested_sessions_inherit_the_session_and_interpreted_frames() {
         registry.register(add(), &signature_of_arity(2), factory),
         Admission::Accepted
     );
-    let mut fuel = meter(u64::MAX);
+    let b = bounds();
+    let mut run = exec(&b);
     let completed = registry
-        .begin_call(add(), vec![int(0), int(0)], limit(10, 0), &(), &mut fuel)
+        .begin_call(add(), vec![int(0), int(0)], limit(10, 0), &(), &mut run)
         .expect("root is admitted")
         .run()
         .expect("nested session completes at held 6 plus frame 4");
@@ -669,16 +686,14 @@ fn registry_nested_sessions_inherit_the_session_and_interpreted_frames() {
         registry.register(add(), &signature_of_arity(2), factory),
         Admission::Accepted
     );
-    let mut fuel = meter(u64::MAX);
+    let b = bounds();
+    let mut run = exec(&b);
     let stopped = registry
-        .begin_call(add(), vec![int(0), int(0)], limit(10, 0), &(), &mut fuel)
+        .begin_call(add(), vec![int(0), int(0)], limit(10, 0), &(), &mut run)
         .expect("root is admitted")
         .run()
         .expect("nested session stop ends the outer application");
-    let record = incomplete(&stopped);
-    assert_eq!(record.limit, 10);
-    assert_eq!(record.consumed, 6);
-    assert_eq!(record.next_charge, Integer::from(5_u64));
+    live_stop(&stopped, 10, 6, 5);
     assert_eq!(stopped.peak_live_occurrences, 6);
     assert_eq!(*resumes.lock().expect("resume log"), vec!["start"]);
 }
@@ -696,9 +711,10 @@ fn nested_sessions_started_inside_a_transition_inherit_held_frames_and_peak() {
         registry.register(add(), &signature_of_arity(2), factory),
         Admission::Accepted
     );
-    let mut fuel = meter(u64::MAX);
+    let b = bounds();
+    let mut run = exec(&b);
     let completed = registry
-        .begin_call(add(), vec![int(0), int(0)], limit(10, 0), &(), &mut fuel)
+        .begin_call(add(), vec![int(0), int(0)], limit(10, 0), &(), &mut run)
         .expect("root is admitted")
         .run()
         .expect("nested frame of 3 fits under held 7");
@@ -715,16 +731,14 @@ fn nested_sessions_started_inside_a_transition_inherit_held_frames_and_peak() {
         registry.register(add(), &signature_of_arity(2), factory),
         Admission::Accepted
     );
-    let mut fuel = meter(u64::MAX);
+    let b = bounds();
+    let mut run = exec(&b);
     let stopped = registry
-        .begin_call(add(), vec![int(0), int(0)], limit(10, 0), &(), &mut fuel)
+        .begin_call(add(), vec![int(0), int(0)], limit(10, 0), &(), &mut run)
         .expect("root is admitted")
         .run()
         .expect("nested frame of 4 exceeds held 7");
-    let record = incomplete(&stopped);
-    assert_eq!(record.limit, 10);
-    assert_eq!(record.consumed, 7);
-    assert_eq!(record.next_charge, Integer::from(4_u64));
+    live_stop(&stopped, 10, 7, 4);
     assert_eq!(stopped.peak_live_occurrences, 7);
     assert_eq!(*resumes.lock().expect("resume log"), vec!["start"]);
 
@@ -738,9 +752,10 @@ fn nested_sessions_started_inside_a_transition_inherit_held_frames_and_peak() {
         registry.register(add(), &signature_of_arity(2), factory),
         Admission::Accepted
     );
-    let mut fuel = meter(u64::MAX);
+    let b = bounds();
+    let mut run = exec(&b);
     let completed = registry
-        .begin_call(add(), vec![int(0), int(0)], limit(20, 0), &(), &mut fuel)
+        .begin_call(add(), vec![int(0), int(0)], limit(20, 0), &(), &mut run)
         .expect("root is admitted")
         .run()
         .expect("nested peak propagates");
@@ -753,26 +768,23 @@ fn carried_frames_contribute_to_the_next_scheduler_refusal_depth() {
     let toy = Toy::default();
     let contexts = toy.live_contexts();
     let mut registry = Registry::new(toy);
-    let mut fuel = meter(u64::MAX);
+    let b = bounds();
+    let mut run = exec(&b);
     let stopped = registry
         .begin_call(
             native_carry_call(),
             vec![int(0), int(0)],
             limit(12, 0),
             &(),
-            &mut fuel,
+            &mut run,
         )
         .expect("interpreted root is admitted")
         .run()
         .expect("the next scheduler call exceeds the limit");
-    let record = incomplete(&stopped);
-    assert_eq!(record.limit, 12);
-    assert_eq!(record.consumed, 11);
-    assert_eq!(record.next_charge, Integer::from(2_u64));
-    assert_eq!(stopped.frame_depth, 2);
+    live_stop(&stopped, 12, 11, 2);
+    assert_eq!(depth(&stopped), 2);
     assert_eq!(stopped.peak_live_occurrences, 11);
     assert_eq!(*contexts.lock().expect("context log"), vec![(3, 12, 3)]);
-    assert_eq!(spent(&fuel), 4);
 }
 
 #[trace("TC-005", "FR-013-AC-7")]
@@ -781,14 +793,15 @@ fn carried_frames_allow_a_child_and_are_closed_when_the_caller_resumes() {
     let toy = Toy::default();
     let contexts = toy.live_contexts();
     let mut registry = Registry::new(toy);
-    let mut fuel = meter(u64::MAX);
+    let b = bounds();
+    let mut run = exec(&b);
     let session = registry
         .begin_call(
             native_carry_call(),
             vec![int(0), int(0)],
             limit(20, 0),
             &(),
-            &mut fuel,
+            &mut run,
         )
         .expect("interpreted root is admitted");
     let session = match session.step() {
@@ -826,21 +839,21 @@ fn carried_frames_allow_a_child_and_are_closed_when_the_caller_resumes() {
         *contexts.lock().expect("context log"),
         vec![(3, 20, 3), (13, 20, 13), (11, 20, 11)]
     );
-    assert_eq!(spent(&fuel), 4);
 }
 
 #[trace("TC-005", "FR-013-AC-4")]
 #[test]
 fn interpreted_nested_sessions_inherit_in_transition_frames() {
     let mut registry = Registry::new(Toy::default());
-    let mut fuel = meter(u64::MAX);
+    let b = bounds();
+    let mut run = exec(&b);
     let completed = registry
         .begin_call(
             native_nested_fit(),
             vec![int(0), int(0)],
             limit(10, 0),
             &(),
-            &mut fuel,
+            &mut run,
         )
         .expect("native root is admitted")
         .run()
@@ -848,22 +861,20 @@ fn interpreted_nested_sessions_inherit_in_transition_frames() {
     assert_eq!(completed.peak_live_occurrences, 10);
 
     let mut registry = Registry::new(Toy::default());
-    let mut fuel = meter(u64::MAX);
+    let b = bounds();
+    let mut run = exec(&b);
     let stopped = registry
         .begin_call(
             native_nested_over(),
             vec![int(0), int(0)],
             limit(10, 0),
             &(),
-            &mut fuel,
+            &mut run,
         )
         .expect("native root is admitted")
         .run()
         .expect("nested frame of 4 exceeds held 7");
-    let record = incomplete(&stopped);
-    assert_eq!(record.limit, 10);
-    assert_eq!(record.consumed, 7);
-    assert_eq!(record.next_charge, Integer::from(4_u64));
+    live_stop(&stopped, 10, 7, 4);
     assert_eq!(stopped.peak_live_occurrences, 7);
 }
 
@@ -871,20 +882,21 @@ fn interpreted_nested_sessions_inherit_in_transition_frames() {
 #[test]
 fn a_stop_in_the_selected_frames_own_transition_has_depth_zero() {
     let mut registry = Registry::new(Toy::default());
-    let mut fuel = meter(u64::MAX);
+    let b = bounds();
+    let mut run = exec(&b);
     let stopped = registry
         .begin_call(
             live_child_two(),
             vec![int(0), int(0)],
             limit(6, 0),
             &(),
-            &mut fuel,
+            &mut run,
         )
         .expect("interpreted root is admitted")
         .run()
         .expect("a live stop is an evaluation");
-    assert_eq!(incomplete(&stopped).consumed, 3);
-    assert_eq!(stopped.frame_depth, 0);
+    live_stop(&stopped, 6, 3, 4);
+    assert_eq!(depth(&stopped), 0);
 }
 
 #[trace("TC-004", "FR-012-AC-4")]
@@ -907,19 +919,17 @@ fn a_stop_below_two_host_frames_has_depth_two() {
         registry.register(host_b(), &signature_of_arity(1), q),
         Admission::Accepted
     );
-    let mut fuel = meter(u64::MAX);
+    let b = bounds();
+    let mut run = exec(&b);
     let stopped = registry
-        .begin_call(add(), vec![int(0), int(0)], limit(10, 0), &(), &mut fuel)
+        .begin_call(add(), vec![int(0), int(0)], limit(10, 0), &(), &mut run)
         .expect("root is admitted")
         .run()
         .expect("a live stop is an evaluation");
     // P (3), Q (2) and C (3) are session frames; C is refused opening N (4).
     // Q and C are above P, and C holds no frame open (FR-013 item 9).
-    let record = incomplete(&stopped);
-    assert_eq!(record.limit_kind, LimitKind::LiveOccurrences);
-    assert_eq!(record.consumed, 8);
-    assert_eq!(record.next_charge, Integer::from(4_u64));
-    assert_eq!(stopped.frame_depth, 2);
+    live_stop(&stopped, 10, 8, 4);
+    assert_eq!(depth(&stopped), 2);
     assert_eq!(*p_resumes.lock().expect("resume log"), vec!["start"]);
     assert_eq!(*q_resumes.lock().expect("resume log"), vec!["start"]);
 }

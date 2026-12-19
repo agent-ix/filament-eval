@@ -2464,6 +2464,26 @@ pub struct CheckedProtocolFairness {
     granularity: FairnessGranularity,
 }
 impl CheckedProtocolFairness {
+    /// Copy this obligation, its protocol and branch names held on the
+    /// caller's lease.
+    pub(crate) fn copy_in(
+        &self,
+        held: &mut crate::held::Held<'_>,
+    ) -> Result<Self, filament_exact::Stop> {
+        let target = match &self.target {
+            CheckedProtocolTarget::Branch { parallel, branch } => CheckedProtocolTarget::Branch {
+                parallel: *parallel,
+                branch: held.text(branch)?,
+            },
+            other => other.clone(),
+        };
+        Ok(Self {
+            target,
+            protocol: held.text(&self.protocol)?,
+            kind: self.kind,
+            granularity: self.granularity,
+        })
+    }
     #[cfg(feature = "construct")]
     pub(crate) fn new(
         protocol: String,

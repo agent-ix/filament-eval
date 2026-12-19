@@ -13,9 +13,7 @@ use filament_checked::model::dispatch::DispatchOperation;
 use filament_checked::model::domain_package::OperationEffect;
 use filament_checked::model::function::FormedUnits;
 use filament_checked::model::operation::OperationTable;
-use filament_exact::{
-    CancelCause, NodeKey, PhysicalStop, Rational, Stop, StorageBudget, ValueType,
-};
+use filament_exact::{CancelCause, NodeKey, Rational, Stop, ValueType};
 use filament_semantic_value::quantity::{IdentifiedUnit, UnitTable};
 use filament_semantic_value::semantic_node::IDENTITY_LIMITS;
 use filament_semantic_value::unit::{DimensionNode, NominalDeclaration, UnitGraph, UnitNode};
@@ -143,55 +141,6 @@ fn units(count: usize) -> FormedUnits {
     construct::formed_units((0..count).map(|_| second()).collect())
 }
 
-/// Sweep the storage bound upward: every refusal is a workspace limit that
-/// leaves nothing leased, and the bound that finally admits the copy
-/// reproduces its source.
-fn denied_until_it_fits<T>(
-    copy: impl Fn(&StorageBudget) -> Result<T, Stop>,
-    same: impl Fn(&T) -> bool,
-) -> u64 {
-    for bound in 0..1 << 16 {
-        let storage = common::storage_of(bound);
-        match copy(&storage) {
-            Ok(copied) => {
-                assert!(bound > 0, "some bound below the need denied the copy");
-                assert!(same(&copied));
-                assert_eq!(storage.live(), 0);
-                return bound;
-            }
-            Err(Stop::Physical(PhysicalStop::WorkspaceLimit { .. })) => {}
-            Err(other) => panic!("expected a workspace limit, got {other:?}"),
-        }
-        assert_eq!(storage.live(), 0, "a denial retains no bytes");
-    }
-    panic!("no bound up to 64 KiB admitted the copy");
-}
-
-/// The smallest storage bound under which `run` completes, by bisection.
-fn admitting_bound<T>(run: impl Fn(&StorageBudget) -> Result<T, Stop>) -> u64 {
-    let denied = |bound: u64| {
-        let storage = common::storage_of(bound);
-        let result = run(&storage);
-        assert_eq!(storage.live(), 0, "bound {bound} retains no bytes");
-        match result {
-            Ok(_) => false,
-            Err(Stop::Physical(PhysicalStop::WorkspaceLimit { .. })) => true,
-            Err(other) => panic!("expected a workspace limit, got {other:?}"),
-        }
-    };
-    let (mut low, mut high) = (0, 1_u64 << 26);
-    assert!(!denied(high), "the operation fits 64 MiB");
-    while low < high {
-        let middle = low + (high - low) / 2;
-        if denied(middle) {
-            low = middle + 1;
-        } else {
-            high = middle;
-        }
-    }
-    low
-}
-
 #[trace("FR-020-AC-8")]
 #[test]
 fn copies_equal_their_sources() {
@@ -213,17 +162,17 @@ fn copies_equal_their_sources() {
 fn storage_denial_retains_no_bytes() {
     let bounds = common::bounds();
     let source = table();
-    denied_until_it_fits(
+    common::denied_until_it_fits(
         |s| source.checked_copy(&bounds, s),
         |copied| *copied == source,
     );
     let source = dispatch();
-    denied_until_it_fits(
+    common::denied_until_it_fits(
         |s| source.checked_copy(&bounds, s),
         |copied| same_dispatch(copied, &source),
     );
     let source = units(2);
-    denied_until_it_fits(
+    common::denied_until_it_fits(
         |s| source.checked_copy(&bounds, s),
         |copied| *copied == source,
     );
@@ -235,7 +184,7 @@ fn a_table_copy_holds_every_declaration_at_once() {
     const OWNERS: usize = 16;
     let bounds = common::bounds();
     let source = heavy_table(OWNERS);
-    let all = admitting_bound(|s| source.checked_copy(&bounds, s));
+    let all = common::admitting_bound(|s| source.checked_copy(&bounds, s));
     assert!(
         all >= (OWNERS * 2000) as u64,
         "the bound {all} covers the {OWNERS} copied names held together"
@@ -249,7 +198,7 @@ fn a_dispatch_copy_holds_its_names_at_once() {
     let mut source = dispatch();
     source.member = "m".repeat(1500);
     source.selected_operation = "s".repeat(1500);
-    let all = admitting_bound(|s| source.checked_copy(&bounds, s));
+    let all = common::admitting_bound(|s| source.checked_copy(&bounds, s));
     assert!(all >= 3000, "the bound {all} covers both copied names");
 }
 
@@ -284,9 +233,9 @@ fn a_units_copy_holds_every_unit_at_once() {
     const COUNT: usize = 16;
     let bounds = common::bounds();
     let single = units(1);
-    let one = admitting_bound(|s| single.checked_copy(&bounds, s));
+    let one = common::admitting_bound(|s| single.checked_copy(&bounds, s));
     let many = units(COUNT);
-    let all = admitting_bound(|s| many.checked_copy(&bounds, s));
+    let all = common::admitting_bound(|s| many.checked_copy(&bounds, s));
     assert!(
         all >= COUNT as u64 * one,
         "the bound {all} for {COUNT} units covers {COUNT} single-unit bounds of {one}"
@@ -303,7 +252,7 @@ fn a_table_copy_reserves_the_map_nodes_it_will_allocate() {
         construct::declare_operations(&mut source, effective(&format!("Owner{index}")), vec![]);
     }
     let slot = std::mem::size_of::<(filament_exact::EffectiveId, Vec<()>)>() as u64;
-    let all = admitting_bound(|s| source.checked_copy(&bounds, s));
+    let all = common::admitting_bound(|s| source.checked_copy(&bounds, s));
     assert!(
         all >= 2 * OWNERS as u64 * slot,
         "the bound {all} covers the map's nodes, not one slot of {slot} bytes an entry"
@@ -355,11 +304,11 @@ fn an_operation_copy_equals_its_source_and_denial_retains_nothing() {
     let clause = construct::clause_operation(effective("Order"), operation("place"));
     assert_eq!(clause.checked_copy(&bounds, &storage).unwrap(), clause);
     assert_eq!(storage.live(), 0);
-    denied_until_it_fits(
+    common::denied_until_it_fits(
         |s| declaration.checked_copy(&bounds, s),
         |copied| *copied == declaration,
     );
-    denied_until_it_fits(
+    common::denied_until_it_fits(
         |s| clause.checked_copy(&bounds, s),
         |copied| *copied == clause,
     );
@@ -371,13 +320,13 @@ fn an_operation_copy_holds_every_name_at_once() {
     const NAMES: u64 = 14;
     let bounds = common::bounds();
     let declaration = long_operation();
-    let all = admitting_bound(|s| declaration.checked_copy(&bounds, s));
+    let all = common::admitting_bound(|s| declaration.checked_copy(&bounds, s));
     assert!(
         all >= NAMES * 2000,
         "the bound {all} covers the {NAMES} copied names held together"
     );
     let clause = construct::clause_operation(effective("Order"), long_operation());
-    let all = admitting_bound(|s| clause.checked_copy(&bounds, s));
+    let all = common::admitting_bound(|s| clause.checked_copy(&bounds, s));
     assert!(
         all >= NAMES * 2000,
         "the bound {all} covers the {NAMES} copied names held together"
@@ -425,7 +374,7 @@ fn every_added_name_byte_raises_the_admitting_bound() {
         let short = operation_with_site(site, 1);
         let long = operation_with_site(site, LEN);
         let at = |declaration: &filament_checked::model::operation::OperationDeclaration| {
-            admitting_bound(|s| declaration.checked_copy(&bounds, s))
+            common::admitting_bound(|s| declaration.checked_copy(&bounds, s))
         };
         let (one, many) = (at(&short), at(&long));
         assert!(
@@ -437,8 +386,8 @@ fn every_added_name_byte_raises_the_admitting_bound() {
         let clause_many =
             construct::clause_operation(effective("Order"), operation_with_site(site, LEN));
         let (one, many) = (
-            admitting_bound(|s| clause_one.checked_copy(&bounds, s)),
-            admitting_bound(|s| clause_many.checked_copy(&bounds, s)),
+            common::admitting_bound(|s| clause_one.checked_copy(&bounds, s)),
+            common::admitting_bound(|s| clause_many.checked_copy(&bounds, s)),
         );
         assert!(
             many >= one + (LEN - 1) as u64,

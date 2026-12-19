@@ -24,6 +24,8 @@ use ix_trace_rs::implements;
 use super::capability::Capability;
 use super::population::PopulationDomain;
 
+mod copy;
+
 /// An admitted temporal interval.
 #[derive(Debug, Eq, Hash, PartialEq)]
 #[allow(

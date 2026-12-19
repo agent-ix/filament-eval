@@ -5,12 +5,15 @@ use crate::key::DeclarationKey;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
-use filament_exact::{NodeKey, Rational};
+use filament_exact::{
+    order_numbers, Bounds, NodeKey, OrderedOperands, OrderingOperator, Outcome, Rational, Stop,
+    StorageBudget,
+};
 use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug, With};
 use ix_trace_rs::implements;
 
 /// A checked periodic or sporadic arrival model.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 #[allow(missing_docs)]
 pub enum Arrival {
     /// Periodic release interval.
@@ -20,7 +23,7 @@ pub enum Arrival {
 }
 
 /// A task's checked execution-time budget.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 #[allow(missing_docs)]
 pub enum Wcet {
     /// Single criticality budget.
@@ -38,7 +41,7 @@ pub enum Criticality {
 }
 
 /// One span-free checked task.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct Task {
     name: String,
     arrival: Arrival,
@@ -140,20 +143,32 @@ pub enum ClockOp {
 }
 impl ClockOp {
     /// Whether `value` satisfies the comparison with `bound`.
-    pub fn holds(self, value: &Rational, bound: &Rational) -> bool {
-        let order = value.cmp(bound);
-        match self {
-            Self::Less => order.is_lt(),
-            Self::LessOrEqual => order.is_le(),
-            Self::Equal => order.is_eq(),
-            Self::GreaterOrEqual => order.is_ge(),
-            Self::Greater => order.is_gt(),
-        }
+    pub fn holds(
+        self,
+        value: &Rational,
+        bound: &Rational,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop> {
+        let operands = OrderedOperands::Rationals(value, bound);
+        let order = |operator| match order_numbers(operator, operands, bounds, storage) {
+            Outcome::Completed(holds) => Ok(holds),
+            Outcome::Stopped(stop) => Err(stop),
+        };
+        Ok(match self {
+            Self::Less => order(OrderingOperator::Less)?,
+            Self::LessOrEqual => order(OrderingOperator::LessOrEqual)?,
+            Self::GreaterOrEqual => order(OrderingOperator::GreaterOrEqual)?,
+            Self::Greater => order(OrderingOperator::Greater)?,
+            Self::Equal => {
+                !order(OrderingOperator::Less)? && !order(OrderingOperator::Greater)?
+            }
+        })
     }
 }
 
 /// One task set's source-free timing domain and tasks.
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Eq, PartialEq)]
 pub struct CheckedTaskSet {
     name: String,
     unit: Option<String>,
@@ -235,7 +250,7 @@ impl CheckedTaskSet {
 }
 
 /// A task-set schedulability claim.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 #[allow(missing_docs)]
 pub enum ScheduleClaim {
     /// Analyze the complete task set under one policy.
@@ -245,7 +260,7 @@ pub enum ScheduleClaim {
 }
 
 /// Checked scheduling claim without source spans.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct CheckedScheduleClaim {
     name: String,
     task_set: String,
@@ -357,7 +372,7 @@ impl CheckedModeSwitch {
 }
 
 /// Source-free task sets and evaluator-visible scheduling premises.
-#[derive(Clone, Default, Eq, PartialEq)]
+#[derive(Default, Eq, PartialEq)]
 pub struct CheckedTaskSets {
     task_sets: Vec<CheckedTaskSet>,
     claims: Vec<CheckedScheduleClaim>,
@@ -487,7 +502,7 @@ impl ProbabilisticOperation {
 }
 
 /// A named per-operation workload weight set.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct Workload {
     declared: usize,
     name: String,

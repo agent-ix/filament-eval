@@ -18,10 +18,10 @@ evaluator, so the tests supply fixed evaluators and a deliberately wrong one.
 1. Build a `CaseRecord`, read its `line()` and `load` it back.
 2. Load each bundle FSL FR-402-AC-4 lists and read the refusal.
 3. Build a compared record from each outcome arm, from a completion with a
-   text value, from a truncated charge log and from a meter without a log.
+   text value, and from a completion.
 4. Compare two records that differ in one member and two that are equal.
 5. Run `run_differential` over two bundles with a correct pair, then with a
-   wrapper that changes one charge size, then with a side that yields no
+   wrapper that changes one result member, then with a side that yields no
    record for one case.
 6. Load a directory with no `cases.jsonl`.
 
@@ -29,9 +29,9 @@ evaluator, so the tests supply fixed evaluators and a deliberately wrong one.
 
 Step 1 gives the JCS text plus `\n` and the same record. Step 2 gives each
 stated code, scope, line and pointer. Step 3 gives the FSL FR-402 forms,
-`unencodable_value` naming `text`, and `null` charges. Step 4 gives the
+`unencodable_value` naming `text`. Step 4 gives the
 first differing pointer with both values, and none. Step 5 passes, then
-reports the first differing case with pair `std/no_std` and a `/charges`
+reports the first differing case with pair `std/no_std` and a `/result`
 pointer while running every other case, then reports the missing side. Step 6
 refuses `missing_bundle`.
 

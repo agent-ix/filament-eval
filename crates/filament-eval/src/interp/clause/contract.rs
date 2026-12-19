@@ -9,8 +9,9 @@ use core::fmt::Debug;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::observation::Observation;
-use filament_exact::{Meter, ObjectReference, PopulationId, Value};
+use filament_exact::{ObjectReference, PopulationId, Value};
 
+use crate::exec::Exec;
 use crate::interp::env::{ObservedRead, QueryAnswer, ValueEnvironment};
 
 /// The side of the clause environment a read is answered from: the body's own
@@ -74,17 +75,17 @@ pub trait ClauseEnvironment: Debug + Send + Sync {
     fn pre_anchored(&self, population: &PopulationId) -> bool;
 
     /// C5, second half: FR-403's read 7 over the pre anchor, under the
-    /// session meter.
-    fn pre_all_instances(&self, population: &PopulationId, meter: &mut Meter) -> QueryAnswer;
+    /// execution.
+    fn pre_all_instances(&self, population: &PopulationId, exec: &mut Exec<'_>) -> QueryAnswer;
 
     /// C5, second half: FR-403's read 8 over the pre anchor, under the
-    /// session meter.
+    /// execution.
     fn pre_lookup(
         &self,
         population: &PopulationId,
         reference: &ObjectReference,
         absence: filament_semantic_value::absence::AbsenceMode,
-        meter: &mut Meter,
+        exec: &mut Exec<'_>,
     ) -> QueryAnswer;
 
     /// C7: report one field or membership read, with the side it was

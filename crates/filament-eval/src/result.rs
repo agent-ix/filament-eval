@@ -7,7 +7,7 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use filament_exact::{CancelCause, NodeKey, Outcome, Value};
+use filament_exact::{CancelCause, NodeKey, Outcome, Stop, Value};
 use filament_semantic_value::admission::AdmissionRecord;
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::{CatalogCoded, Category, InternalFault, UndefinedCoded};
@@ -21,6 +21,7 @@ use filament_semantic_value::supplied_stop::{
 use ix_trace_rs::implements;
 
 use crate::body::BodyFailure;
+use crate::exec::StopRecord;
 use crate::prepare_limit::PrepareLimitReached;
 use crate::unsupported::UnsupportedEntry;
 
@@ -99,9 +100,11 @@ pub struct Evaluation {
     /// The loss records of the operations a completed evaluation performed,
     /// in evaluation order; empty unless completed.
     pub losses: Vec<LocatedLoss>,
-    /// The number of caller frames above the call where a non-completed
-    /// outcome originated. Completed outcomes always have depth zero.
-    pub frame_depth: u32,
+    /// Where and when a non-completed outcome stopped: the checked location,
+    /// the frame stack and the dispatch (FR-020). The session attaches it to an
+    /// evaluation a body originates and leaves one it was delivered
+    /// unchanged. Boxed so an evaluation stays small; `None` when completed.
+    pub stop: Option<Box<StopRecord>>,
     /// The largest live-occurrence count the session reached (FR-011): the
     /// sum, over its frames, of one per frame plus the occurrences of the
     /// values bound in it at entry. The frame of a call stopped by the
@@ -159,7 +162,7 @@ pub enum CallAdmissionFailure {
 /// checked-package admission failures, evaluator invariant faults, typed
 /// body-side FSV failures, and failures before or outside an outcome as
 /// distinct shapes.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, Eq, PartialEq, thiserror::Error)]
 pub enum CallFailure {
     /// An argument refused at admission, before any S6a evaluation runs.
     #[error(transparent)]
@@ -191,12 +194,12 @@ pub enum CallFailure {
     /// An argument's membership in its parameter type was not decided because
     /// the type environment's admission worklist could not reserve storage.
     /// It is `resource_exhausted`, never a wrong-value-kind refusal.
-    #[error("admission of argument {parameter} decided nothing: {failure:?}")]
+    #[error("admission of argument {parameter} decided nothing: {stop:?}")]
     Storage {
         /// The parameter index.
         parameter: usize,
-        /// The kernel's storage failure.
-        failure: EnvironmentFailure,
+        /// The kernel stop of the admission worklist.
+        stop: Stop,
     },
     /// A supplied-value phase stopped before any call at a helper ceiling, a
     /// failed reservation or an unrepresentable size (FR-277), with its phase
@@ -266,12 +269,13 @@ impl CallFailure {
             Self::Fault(fault) => fault.category(),
             Self::Body(body) => match body.as_ref() {
                 BodyFailure::Fault(fault) => fault.category(),
-                BodyFailure::FsvEnvironment { failure, .. } => match failure {
+                BodyFailure::FsvEnvironment { failure } => match failure {
                     EnvironmentFailure::Refused(_) => Category::Refusal,
-                    EnvironmentFailure::Limit(_)
-                    | EnvironmentFailure::Allocation(_)
-                    | EnvironmentFailure::Capacity(_) => Category::Incomplete,
+                    EnvironmentFailure::Limit(_) => Category::Incomplete,
                 },
+                BodyFailure::Allocation { .. } | BodyFailure::Capacity { .. } => {
+                    Category::Incomplete
+                }
             },
             Self::Cancelled(_) | Self::Storage { .. } => Category::Incomplete,
             Self::Supplied(stop) => match stop.cause {
@@ -295,7 +299,7 @@ impl Evaluation {
             outcome: FamilyOutcome::Evaluated(Outcome::Completed(value)),
             location: None,
             losses: Vec::new(),
-            frame_depth: 0,
+            stop: None,
             peak_live_occurrences: 0,
         }
     }

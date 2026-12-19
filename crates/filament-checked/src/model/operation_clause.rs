@@ -15,7 +15,7 @@ use crate::model::state_graph::StatePredicate;
 use crate::node::CheckedNode;
 
 /// A checked precondition or postcondition attached to a model operation.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct CheckedOperationClause {
     operation: DeclarationKey,
     declaring: EffectiveId,

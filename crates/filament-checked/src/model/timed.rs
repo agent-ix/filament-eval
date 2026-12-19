@@ -190,7 +190,7 @@ impl ClockElementBinding {
 }
 
 /// One checked clock constraint, detached from its source site.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct CheckedClockConstraint {
     clock: ClockId,
     via: Vec<ClockPlaceStep>,
@@ -409,7 +409,7 @@ impl CheckedClockFamily {
 }
 
 /// Operation clock-parameter range.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct CheckedClockParameterRange {
     operation: ClauseOperation,
     position: usize,
@@ -615,7 +615,7 @@ pub enum CheckedClockWritten {
     },
 }
 /// One checked update to a clock collection field.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct CheckedClockCollectionWrite {
     field: String,
     written: CheckedClockWritten,
@@ -793,7 +793,7 @@ pub enum CheckedUrgency {
 }
 
 /// A source-free model identity used by the evaluator's time-source match.
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Eq, PartialEq)]
 pub struct CheckedTimeSourceRef {
     model: String,
     model_node: NodeKey,

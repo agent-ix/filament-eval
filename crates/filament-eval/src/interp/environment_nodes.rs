@@ -2,10 +2,9 @@
 //! Environment nodes (S5): imported calls, protocol references and step reads.
 //!
 //! An `ImportedCall` is a source application like `Call`: it evaluates its
-//! arguments left to right and hands one child request to the scheduler, which
-//! charges `function.call`. A protocol reference and a step read have no
-//! subject or protocol position on the `Value`-family entry, so each ends the
-//! frame with its typed refusal and no charge (FR-403, FR-828).
+//! arguments left to right and hands one child request to the scheduler. A
+//! protocol reference and a step read have no subject or protocol position on
+//! the `Value`-family entry, so each ends the frame with its typed refusal (FR-403, FR-828).
 //!
 //! The reads through the environment contract (`Attribute`, `Navigate`,
 //! `AllInstances`, `Lookup`, `Reaches`, `ReachesEnd`), the clock-place nodes and
@@ -197,13 +196,13 @@ pub(crate) fn form_name(kind: &NodeKind) -> &'static str {
 ///
 /// Phase 0 enters the node; a family defines every later phase for its own
 /// nodes. The coverage scan refuses a kind that [`handles`] does not accept
-/// before any charge, so this is unreachable for such a kind.
+/// before any dispatch, so this is unreachable for such a kind.
 ///
 /// # Errors
 ///
 /// A broken invariant.
 pub(crate) fn step(
-    machine: &mut Machine<'_>,
+    machine: &mut Machine<'_, '_>,
     node: CheckedNode<'_>,
     phase: u32,
 ) -> Result<Flow, InternalFault> {
@@ -240,7 +239,7 @@ pub(crate) fn step(
     }
 }
 
-/// End the frame at `node` with a family-owned result and no charge.
+/// End the frame at `node` with a family-owned result.
 fn refused(node: CheckedNode<'_>, result: FamilyResult) -> Flow {
     Flow::Stop(Stop {
         outcome: FamilyOutcome::FamilyEvaluated(result),

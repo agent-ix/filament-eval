@@ -2,22 +2,19 @@
 //! Control and scalar-structure nodes (S1): `Literal`, `Local`, `Coerce`,
 //! `If`, `Connective`, `Not` and `Call`.
 //!
-//! None of them charges the meter itself. A literal, a local read, a branch
-//! choice and a call hand-off are steps; the charges of a run are the kernel
-//! operations the other families make, the Boolean retention of a connective
-//! and the `function.call` the scheduler makes for each application.
+//! A literal, a local read, a branch choice and a call hand-off are steps
+//! that run no kernel operation; a connective evaluates through the kernel's
+//! bounded Boolean entry.
 
 use filament_checked::node::{CheckedNode, Connective};
 use filament_checked::NodeKind;
-use filament_exact::{
-    evaluate_boolean, retain_boolean, BooleanConnective, Outcome, Refusal, Value,
-};
+use filament_exact::{evaluate_boolean, BooleanConnective, Integer, Value};
 use filament_semantic_value::catalog::InternalFault;
 
 use crate::body::ChildRequest;
 
 use super::dispatch::{control_kinds, integer_kinds, later_family_kinds, record_kinds};
-use super::machine::{fault, map_outcome, stop, Flow, Machine};
+use super::machine::{fault, map_outcome, Flow, Machine};
 
 /// Whether this family evaluates `kind`.
 pub(crate) fn handles(kind: &NodeKind) -> bool {
@@ -48,19 +45,18 @@ pub(crate) fn form_name(kind: &NodeKind) -> &'static str {
 ///
 /// A broken invariant.
 pub(crate) fn step(
-    machine: &mut Machine<'_>,
+    machine: &mut Machine<'_, '_>,
     node: CheckedNode<'_>,
     phase: u32,
 ) -> Result<Flow, InternalFault> {
     match node.kind() {
         NodeKind::Literal(literal) => {
-            machine.push(literal.0.clone());
-            Ok(Flow::Continue)
+            let copy = machine.copy(&literal.0);
+            Ok(machine.finish(node, copy))
         }
         NodeKind::Local(slot) => {
             let value = machine.read_slot(*slot)?;
-            machine.push(value);
-            Ok(Flow::Continue)
+            Ok(machine.finish(node, value))
         }
         NodeKind::Coerce(operand, interval) => match phase {
             0 => {
@@ -71,16 +67,10 @@ pub(crate) fn step(
                 let Value::Integer(integer) = machine.pop()? else {
                     return Err(fault("coerce-operand-not-integer"));
                 };
-                if interval.contains(&integer) {
-                    machine.push(Value::Integer(integer));
-                    Ok(Flow::Continue)
-                } else {
-                    let target = alloc::boxed::Box::new(interval.clone());
-                    Ok(stop(
-                        node,
-                        Outcome::Refused(Refusal::IntegerOutOfDomain { target }),
-                    ))
-                }
+                let outcome = machine
+                    .exec
+                    .add(&integer, &Integer::zero(), Some(interval));
+                Ok(machine.finish(node, map_outcome(outcome, Value::Integer)))
             }
         },
         NodeKind::If {
@@ -110,7 +100,10 @@ pub(crate) fn step(
             1 => {
                 let left_value = pop_bool(machine)?;
                 match short_circuit(*connective, left_value) {
-                    Some(decided) => Ok(retained(machine, node, decided)),
+                    Some(decided) => {
+                        machine.push(Value::Boolean(decided));
+                        Ok(Flow::Continue)
+                    }
                     None => {
                         machine.push(Value::Boolean(left_value));
                         machine.schedule_operands(node.id(), 2, &[node.at(*right)]);
@@ -126,7 +119,7 @@ pub(crate) fn step(
                     Connective::Or => BooleanConnective::Or(left_value, right_value),
                     Connective::Implies => BooleanConnective::Implies(left_value, right_value),
                 };
-                let outcome = evaluate_boolean(decided, machine.meter);
+                let outcome = evaluate_boolean(decided, machine.exec.bounds());
                 Ok(machine.finish(node, map_outcome(outcome, Value::Boolean)))
             }
         },
@@ -137,7 +130,7 @@ pub(crate) fn step(
             }
             _ => {
                 let operand = pop_bool(machine)?;
-                let outcome = evaluate_boolean(BooleanConnective::Not(operand), machine.meter);
+                let outcome = evaluate_boolean(BooleanConnective::Not(operand), machine.exec.bounds());
                 Ok(machine.finish(node, map_outcome(outcome, Value::Boolean)))
             }
         },
@@ -181,19 +174,7 @@ const fn short_circuit(connective: Connective, left: bool) -> Option<bool> {
     }
 }
 
-/// Retain an already-decided short-circuit result, which charges
-/// `boolean.result-retain` once, and push it.
-fn retained(machine: &mut Machine<'_>, node: CheckedNode<'_>, decided: bool) -> Flow {
-    match retain_boolean(decided, machine.meter) {
-        Ok(value) => {
-            machine.push(Value::Boolean(value));
-            Flow::Continue
-        }
-        Err(denied) => stop(node, Outcome::Incomplete(denied)),
-    }
-}
-
-fn pop_bool(machine: &mut Machine<'_>) -> Result<bool, InternalFault> {
+fn pop_bool(machine: &mut Machine<'_, '_>) -> Result<bool, InternalFault> {
     match machine.pop()? {
         Value::Boolean(value) => Ok(value),
         _ => Err(fault("operand-not-boolean")),

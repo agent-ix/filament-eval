@@ -2,16 +2,15 @@
 //! Record nodes (S2a): `Record` and `OptionSome`.
 //!
 //! A record evaluates its present fields in declaration order, builds the
-//! record under the scope view's type environment, and charges
-//! `composite.result-retain` for it. `OptionSome` wraps its operand in a
-//! present option of the node's declared payload type and charges nothing.
+//! record under the scope view's type environment. `OptionSome` wraps its operand
+//! in a present option of the node's declared payload type.
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use filament_checked::node::{CheckedNode, RecordSlot};
 use filament_checked::NodeKind;
-use filament_exact::{Meter, OptionValue, Outcome, ValueType};
+use filament_exact::{Bounds, OptionValue, Outcome, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{CompositeShape, FieldExpression};
 
@@ -43,7 +42,7 @@ pub(crate) fn form_name(kind: &NodeKind) -> &'static str {
 ///
 /// A broken invariant.
 pub(crate) fn step(
-    machine: &mut Machine<'_>,
+    machine: &mut Machine<'_, '_>,
     node: CheckedNode<'_>,
     phase: u32,
 ) -> Result<Flow, InternalFault> {
@@ -60,14 +59,19 @@ pub(crate) fn step(
                 .count();
             let mut values = machine.pop_many(present)?.into_iter();
             let types = machine.unit.scope.types();
-            let declared = match types.composite(declaration.clone()) {
-                Some(declaration) => match declaration.shape() {
+            let declared = match types.composite(
+                declaration,
+                machine.exec.bounds(),
+                machine.exec.builder(),
+            ) {
+                Err(stop) => return Ok(machine.finish(node, Outcome::Stopped(stop))),
+                Ok(Some(declaration)) => match declaration.shape() {
                     CompositeShape::Record(fields) => fields,
                     CompositeShape::Tuple(_) | CompositeShape::Union(_) => {
                         return Err(fault("record-declaration-not-a-record"));
                     }
                 },
-                None => return Err(fault("record-declaration-unknown")),
+                Ok(None) => return Err(fault("record-declaration-unknown")),
             };
             if declared.len() != slots.len() {
                 return Err(fault("record-slots-differ-from-declaration"));
@@ -81,14 +85,14 @@ pub(crate) fn step(
                         let value = values.next().ok_or_else(|| fault("value-stack-empty"))?;
                         fields.push((
                             field.name(),
-                            FieldExpression::Evaluate(Box::new(move |_: &mut Meter| {
+                            FieldExpression::Evaluate(Box::new(move |_: &Bounds| {
                                 Outcome::Completed(value)
                             })),
                         ));
                     }
                 }
             }
-            match types.evaluate_record(declaration.clone(), fields, machine.meter) {
+            match types.evaluate_record(declaration.clone(), fields, machine.exec.bounds(), machine.exec.builder()) {
                 Ok(outcome) => Ok(machine.finish(node, outcome)),
                 Err(_) => Err(fault("record-construction-refused")),
             }
@@ -98,13 +102,18 @@ pub(crate) fn step(
             let ValueType::Option(payload_type) = node.value_type() else {
                 return Err(fault("option-some-not-option-typed"));
             };
-            match OptionValue::present((**payload_type).clone(), payload) {
-                Ok(option) => {
-                    machine.push(option);
-                    Ok(Flow::Continue)
-                }
-                Err(_) => Err(fault("option-construction-refused")),
-            }
+            let payload_type =
+                match payload_type.checked_copy(machine.exec.bounds(), machine.exec.builder()) {
+                    Ok(copy) => copy,
+                    Err(stop) => return Ok(machine.finish(node, Outcome::Stopped(stop))),
+                };
+            let option = OptionValue::construct(
+                payload_type,
+                Some(payload),
+                machine.exec.bounds(),
+                machine.exec.builder(),
+            );
+            Ok(machine.finish(node, option))
         }
         _ => Err(fault("unreachable-family")),
     }

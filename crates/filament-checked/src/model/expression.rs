@@ -11,7 +11,7 @@ use filament_semantic_value::checking::CheckingLimits;
 use ix_trace_rs::implements;
 
 /// One checked expression and its evaluation bindings.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct CheckedExpression {
     parameters: Vec<(String, ValueType)>,
     body: CheckedBody,

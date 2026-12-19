@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use filament_exact::{EffectiveId, NodeKey, ValueType};
 
 /// One operation that a plan step can invoke.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct PlanOperation {
     declaring: EffectiveId,
     name: String,
@@ -68,7 +68,7 @@ impl PlanPopulation {
 }
 
 /// Evaluator-readable declaration shape for one synthesized plan value.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct PlanShape {
     plan: NodeKey,
     state: NodeKey,
@@ -173,7 +173,7 @@ impl PlanShape {
 }
 
 /// A checked plan value and its evaluator-readable declaration shape.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct CheckedPlan {
     shape: PlanShape,
 }

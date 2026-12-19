@@ -230,7 +230,15 @@ impl<'e> Exec<'e> {
     }
 
     /// Make `step` the dispatch stops are attributed to again.
-    pub(crate) fn set_current_step(&mut self, step: u64) {
+    ///
+    /// A stop raised while dispatch `n` runs is attributed to `n` (FR-020
+    /// item 3). A nested evaluation run on this `Exec` between dispatches
+    /// takes dispatch numbers of its own and leaves the counter at its last
+    /// one, so the host restores the number of its own dispatch with this
+    /// call once the nested evaluation returns; otherwise a later stop of the
+    /// host is attributed to the nested evaluation's dispatch and does not
+    /// replay. Restoring does not move the number the next dispatch takes.
+    pub fn set_current_step(&mut self, step: u64) {
         self.steps.current = step;
     }
 
@@ -281,7 +289,8 @@ impl<'e> Exec<'e> {
 
     /// The record of a stop arising now in the innermost frame, located at
     /// `location`: the frames pushed so far, innermost first, and the number
-    /// of the dispatch in progress or last taken (0 before any).
+    /// of the dispatch the stop is attributed to: the last one begun, or the
+    /// one last restored with [`Self::set_current_step`] (0 before any).
     #[must_use]
     pub fn stop_record(&self, location: Option<Location>) -> StopRecord {
         let open = self

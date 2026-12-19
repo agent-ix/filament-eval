@@ -5,13 +5,12 @@
 //! and a heap value stack, one `machine::Task` per application, and a source
 //! application is returned to the FR-262 scheduler as a child request, so no
 //! step recurses on the native stack in proportion to input depth and there is
-//! no depth ceiling. The only bound is the `work_units` fuel of the one meter
-//! and the session's live-occurrence limit.
+//! no depth ceiling. The only accounting bound is the
+//! `accounting.work_units` limit and the session's live-occurrence limit.
 //!
 //! The nodes are split into families; `dispatch` holds the one exhaustive
 //! match over every checked node kind and delegates to the family that
 //! evaluates it.
-
 
 pub mod clause;
 pub mod env;
@@ -31,5 +30,5 @@ pub(crate) mod numeric;
 pub(crate) mod records;
 pub(crate) mod structured;
 
-pub use closure::FunctionClosure;
+pub use closure::{FunctionClosure, FunctionContinuationVerifier};
 pub use machine::Task as InterpTask;

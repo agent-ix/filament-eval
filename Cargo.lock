@@ -132,7 +132,7 @@ dependencies = [
 [[package]]
 name = "filament-exact"
 version = "0.3.1"
-source = "git+https://github.com/agent-ix/filament-exact?rev=4b4366ab#4b4366ab762ecc1de30d57779da6e8f6d2d205d9"
+source = "git+https://github.com/agent-ix/filament-exact?rev=0417d077#0417d0770038458d9ed7b0392776ac2dad5861b8"
 dependencies = [
  "allocator-api2",
  "arrayvec",
@@ -151,7 +151,7 @@ dependencies = [
 [[package]]
 name = "filament-semantic-value"
 version = "0.1.6"
-source = "git+https://github.com/agent-ix/filament-semantic-value?rev=2d1c6a05b7f104bd762863150f5a046b0c08b44c#2d1c6a05b7f104bd762863150f5a046b0c08b44c"
+source = "git+https://github.com/agent-ix/filament-semantic-value?rev=b5434b61bb50f4f1b9842adc27aa1a292dd1a4ca#b5434b61bb50f4f1b9842adc27aa1a292dd1a4ca"
 dependencies = [
  "filament-canonical",
  "filament-exact",

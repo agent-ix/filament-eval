@@ -2,11 +2,11 @@
 //! Structured nodes (S2b): `Let`, `Field`, `Tuple`, `TupleProject`, `Index`,
 //! `Value`, `Present`, `Case` and `UnionValue`.
 //!
-//! Charges follow `filament.value.accounting/v1`: a tuple or union
-//! construction charges `composite.result-retain` after its last argument, an
-//! index read charges `collection.element` then `collection.result-retain`,
-//! and `Let`, field and position reads, `Present`, `Value` and `Case`
-//! selection charge nothing. A `Case` evaluates only the selected arm.
+//! Composite construction and Index use the caller's Cursor. Tuple and union
+//! constructors expose their member and result-retention checkpoints; Index
+//! charges a collection visit followed by result retention. `Let`, field and
+//! position reads, `Present`, `Value` and `Case` selection add no event. A
+//! `Case` evaluates only the selected arm.
 //!
 //! `Seq` and `ReferenceLiteral` are not handled here; the coverage scan
 //! reports them as typed `Unsupported` until the questions on IR-590 are
@@ -14,21 +14,26 @@
 //! reference literal).
 
 use alloc::boxed::Box;
+use alloc::vec;
 use alloc::vec::Vec;
 
 use filament_canonical::{Node, NodeRef};
-use filament_checked::node::{CheckedNode, IndexedKind, StepIdentityMember};
 use filament_checked::NodeKind;
+use filament_checked::node::{CheckedNode, IndexedKind, StepIdentityMember};
+use filament_exact::accounting_v2::{
+    Cursor, EventDescriptor, EventKind, EventLocus, GrantRequest, SizeIncrement,
+};
 use filament_exact::{
-    compare_keys, Charge, ChargePoint, FieldValue, LimitKind, Meter, OptionValue, Outcome,
-    PathSegment, Undefined, Value,
+    FieldValue, LimitKind, OptionValue, Outcome, PathSegment, Undefined, Value,
+    compare_keys,
 };
 use filament_semantic_value::catalog::InternalFault;
-use filament_semantic_value::declaration::CompositeShape;
+use filament_semantic_value::declaration::{CompositeEvaluationError, CompositeShape};
 use ix_trace_rs::implements;
 
 use super::dispatch::{control_kinds, integer_kinds, record_kinds};
-use super::machine::{fault, stop, Flow, Machine, Stop};
+use super::machine::{Flow, Machine, Stop, fault, stop};
+use super::records::CompositeDescriptor;
 use crate::cause::{StepIdentityProjectRefusal, StepIdentityProjectRefused};
 use crate::result::{FamilyOutcome, FamilyResult};
 
@@ -100,7 +105,12 @@ fn identity_bytes<'v>(value: &'v Value, wire: &str) -> Option<&'v [u8]> {
         return None;
     };
     let path = composite.declaration().path();
-    let [PathSegment::Text(a), PathSegment::Text(b), PathSegment::Text(c)] = path.as_slice() else {
+    let [
+        PathSegment::Text(a),
+        PathSegment::Text(b),
+        PathSegment::Text(c),
+    ] = path.as_slice()
+    else {
         return None;
     };
     if a != "protocol" || b != "step_identity_type" || c != wire {
@@ -184,7 +194,7 @@ pub fn project_step_identity(
     member: StepIdentityMember,
     result_type: &filament_exact::ValueType,
 ) -> Result<Value, StepIdentityProjectRefused> {
-    use filament_canonical::{read, Limits};
+    use filament_canonical::{Limits, read};
     let refuse = |reason| StepIdentityProjectRefused { reason };
     let bytes = identity_bytes(operand, "delivery")
         .ok_or_else(|| refuse(StepIdentityProjectRefusal::NotDelivery))?;
@@ -266,7 +276,7 @@ pub(crate) fn form_name(kind: &NodeKind) -> &'static str {
 ///
 /// A broken invariant.
 pub(crate) fn step(
-    machine: &mut Machine<'_>,
+    machine: &mut Machine<'_, '_>,
     node: CheckedNode<'_>,
     phase: u32,
 ) -> Result<Flow, InternalFault> {
@@ -406,21 +416,33 @@ pub(crate) fn step(
                 .iter()
                 .map(|_| {
                     let value = values.next();
-                    let deferred: filament_exact::Deferred<'_> =
-                        Box::new(move |_: &mut Meter| match value {
-                            Some(value) => Outcome::Completed(value),
-                            None => Outcome::Completed(Value::UnavailableSequenceOccurrence),
+                    let deferred: filament_semantic_value::declaration::Deferred<'_> =
+                        Box::new(move |_: &mut Cursor<'_>| {
+                            Ok(match value {
+                                Some(value) => Outcome::Completed(value),
+                                None => Outcome::Completed(Value::UnavailableSequenceOccurrence),
+                            })
                         });
                     deferred
                 })
                 .collect::<Vec<_>>();
+            let descriptor = CompositeDescriptor::new(machine, node)?;
             match machine.unit.scope.types().evaluate_tuple(
                 declaration.clone(),
                 positions,
-                machine.meter,
+                machine.cursor,
+                &|checkpoint, ordinal| descriptor.describe(checkpoint, ordinal),
             ) {
                 Ok(outcome) => Ok(machine.finish(node, outcome)),
-                Err(_) => Err(fault("tuple-construction-refused")),
+                Err(CompositeEvaluationError::Accounting(stop)) => {
+                    Ok(Flow::AccountingStop(Box::new(stop.into())))
+                }
+                Err(CompositeEvaluationError::Environment(failure)) => Ok(Flow::Failed(
+                    crate::body::BodyFailure::fsv_environment(failure, None),
+                )),
+                Err(CompositeEvaluationError::Construction(_)) => {
+                    Err(fault("tuple-construction-refused"))
+                }
             }
         }
         NodeKind::UnionValue {
@@ -439,22 +461,34 @@ pub(crate) fn step(
                 .iter()
                 .map(|_| {
                     let value = values.next();
-                    let deferred: filament_exact::Deferred<'_> =
-                        Box::new(move |_: &mut Meter| match value {
-                            Some(value) => Outcome::Completed(value),
-                            None => Outcome::Completed(Value::UnavailableSequenceOccurrence),
+                    let deferred: filament_semantic_value::declaration::Deferred<'_> =
+                        Box::new(move |_: &mut Cursor<'_>| {
+                            Ok(match value {
+                                Some(value) => Outcome::Completed(value),
+                                None => Outcome::Completed(Value::UnavailableSequenceOccurrence),
+                            })
                         });
                     deferred
                 })
                 .collect::<Vec<_>>();
+            let descriptor = CompositeDescriptor::new(machine, node)?;
             match machine.unit.scope.types().evaluate_union(
                 declaration.clone(),
                 variant,
                 payload,
-                machine.meter,
+                machine.cursor,
+                &|checkpoint, ordinal| descriptor.describe(checkpoint, ordinal),
             ) {
                 Ok(outcome) => Ok(machine.finish(node, outcome)),
-                Err(_) => Err(fault("union-construction-refused")),
+                Err(CompositeEvaluationError::Accounting(stop)) => {
+                    Ok(Flow::AccountingStop(Box::new(stop.into())))
+                }
+                Err(CompositeEvaluationError::Environment(failure)) => Ok(Flow::Failed(
+                    crate::body::BodyFailure::fsv_environment(failure, None),
+                )),
+                Err(CompositeEvaluationError::Construction(_)) => {
+                    Err(fault("union-construction-refused"))
+                }
             }
         }
         NodeKind::Present(_) => {
@@ -497,23 +531,53 @@ pub(crate) fn step(
                     .map(|(_, value)| value),
                 _ => return Err(fault("index-operands-do-not-match-kind")),
             };
-            // An unmet index obligation is undefined, located at the index,
-            // before the `collection.element` charge.
+            // An unmet index obligation is undefined before the collection
+            // visit checkpoint.
             let Some(element) = element else {
                 return Ok(stop(node, Outcome::Undefined(Undefined::NoElement)));
             };
-            if let Err(denied) = machine
-                .meter
-                .charge(Charge::new(ChargePoint::CollectionElement))
-            {
-                return Ok(stop(node, Outcome::Incomplete(denied)));
+            let location = machine.checked_location(node)?;
+            let next_ordinal = machine
+                .cursor
+                .pending()
+                .stream_ordinal
+                .checked_add(1)
+                .ok_or_else(|| fault("accounting-stream-ordinal-overflow"))?;
+            let next_pending = EventDescriptor {
+                kind: EventKind::ResultRetention,
+                stream_ordinal: next_ordinal,
+                phase_block: None,
+                locus: EventLocus::Checked(location.clone()),
+            };
+            if let Err(stop) = machine.collection_visit_checkpoint(location, next_pending) {
+                return Ok(Flow::AccountingStop(Box::new(stop)));
             }
             let occ = element.occ();
-            let retain = Charge::new(ChargePoint::CollectionResultRetain)
-                .exact_size(LimitKind::ValueOccurrences, occ.clone())
-                .exact_results(occ);
-            if let Err(denied) = machine.meter.charge(retain) {
-                return Ok(stop(node, Outcome::Incomplete(denied)));
+            let Some(occurrences) = occ.to_u64() else {
+                let event = machine.cursor.pending().clone();
+                let pending = event.clone();
+                let paid = machine.cursor.snapshot();
+                return Ok(Flow::AccountingStop(Box::new(
+                    crate::accounting::AccountingStop::AmountOverflow {
+                        event,
+                        pending,
+                        paid,
+                    },
+                )));
+            };
+            if let Some(flow) = index_grant(
+                machine,
+                node,
+                EventKind::ResultRetention,
+                0,
+                occurrences,
+                vec![SizeIncrement {
+                    kind: LimitKind::ValueOccurrences,
+                    amount: occurrences,
+                }],
+                EventKind::Span,
+            )? {
+                return Ok(flow);
             }
             machine.push(element.clone());
             Ok(Flow::Continue)
@@ -522,9 +586,54 @@ pub(crate) fn step(
     }
 }
 
+/// Charge the two Cursor checkpoints owned by a structured Index operation.
+fn index_grant(
+    machine: &mut Machine<'_, '_>,
+    node: CheckedNode<'_>,
+    kind: EventKind,
+    work: u64,
+    results: u64,
+    sizes: Vec<SizeIncrement>,
+    next_kind: EventKind,
+) -> Result<Option<Flow>, InternalFault> {
+    let ordinal = machine.cursor.pending().stream_ordinal;
+    let next_ordinal = ordinal
+        .checked_add(1)
+        .ok_or_else(|| fault("accounting-stream-ordinal-overflow"))?;
+    let location = machine.checked_location(node)?;
+    let event = EventDescriptor {
+        kind,
+        stream_ordinal: ordinal,
+        phase_block: None,
+        locus: EventLocus::Checked(location.clone()),
+    };
+    let next_pending = if next_kind == EventKind::ResultRetention {
+        EventDescriptor {
+            kind: next_kind,
+            stream_ordinal: next_ordinal,
+            phase_block: None,
+            locus: EventLocus::Checked(location),
+        }
+    } else {
+        machine.next_pending(next_ordinal)?
+    };
+    let request = GrantRequest {
+        event,
+        next_pending,
+        work,
+        results,
+        projection: 0,
+        sizes,
+    };
+    match crate::accounting::grant(machine.cursor, request) {
+        Ok(()) => Ok(None),
+        Err(stop) => Ok(Some(Flow::AccountingStop(Box::new(stop)))),
+    }
+}
+
 /// The resolved members of the union `declaration`, in declaration order.
 fn union_members<'m>(
-    machine: &Machine<'m>,
+    machine: &Machine<'m, '_>,
     declaration: &filament_exact::NodeKey,
 ) -> Result<&'m [filament_semantic_value::declaration::UnionMemberDeclaration], InternalFault> {
     let types = machine.unit.scope.types();

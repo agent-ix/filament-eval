@@ -9,14 +9,69 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use filament_checked::node::{CheckedNode, RecordSlot};
 use filament_checked::NodeKind;
-use filament_exact::{Meter, OptionValue, Outcome, ValueType};
+use filament_checked::node::{CheckedNode, RecordSlot};
+use filament_exact::accounting_v2::{Cursor, EventDescriptor, EventKind, EventLocus};
+use filament_exact::{Location, OptionValue, Outcome, ValueType};
 use filament_semantic_value::catalog::InternalFault;
-use filament_semantic_value::declaration::{CompositeShape, FieldExpression};
+use filament_semantic_value::declaration::{
+    CompositeCheckpoint, CompositeEvaluationError, CompositeShape, FieldExpression,
+    StructuralCheckpoint, StructuralVisit,
+};
 
 use super::dispatch::{control_kinds, integer_kinds, later_family_kinds, record_kinds};
-use super::machine::{fault, Flow, Machine};
+use super::machine::{Flow, Machine, fault};
+
+/// Authenticated loci for the checkpoints emitted by a composite constructor.
+pub(crate) struct CompositeDescriptor {
+    member: Location,
+    continuation: EventDescriptor,
+}
+
+impl CompositeDescriptor {
+    /// Bind the constructor's member location and its actual next work item.
+    pub(crate) fn new(
+        machine: &Machine<'_, '_>,
+        node: CheckedNode<'_>,
+    ) -> Result<Self, InternalFault> {
+        Ok(Self {
+            member: machine.checked_location(node)?,
+            continuation: machine.next_pending(0)?,
+        })
+    }
+
+    /// Describe one composite event or its fixed continuation.
+    pub(crate) fn describe(
+        &self,
+        checkpoint: CompositeCheckpoint,
+        ordinal: u64,
+    ) -> EventDescriptor {
+        if checkpoint == CompositeCheckpoint::Continue {
+            let mut continuation = self.continuation.clone();
+            continuation.stream_ordinal = ordinal;
+            return continuation;
+        }
+        EventDescriptor {
+            kind: match checkpoint {
+                CompositeCheckpoint::Membership {
+                    checkpoint: StructuralCheckpoint::Resume { kind, .. },
+                    ..
+                } => match kind {
+                    StructuralVisit::TypeLink | StructuralVisit::ValueOccurrence => {
+                        EventKind::CollectionVisit
+                    }
+                    StructuralVisit::KeyComparison | StructuralVisit::DescriptorQuery => {
+                        EventKind::Lookup
+                    }
+                },
+                _ => EventKind::Span,
+            },
+            stream_ordinal: ordinal,
+            phase_block: None,
+            locus: EventLocus::Checked(self.member.clone()),
+        }
+    }
+}
 
 /// Whether this family evaluates `kind`.
 pub(crate) fn handles(kind: &NodeKind) -> bool {
@@ -43,7 +98,7 @@ pub(crate) fn form_name(kind: &NodeKind) -> &'static str {
 ///
 /// A broken invariant.
 pub(crate) fn step(
-    machine: &mut Machine<'_>,
+    machine: &mut Machine<'_, '_>,
     node: CheckedNode<'_>,
     phase: u32,
 ) -> Result<Flow, InternalFault> {
@@ -81,16 +136,30 @@ pub(crate) fn step(
                         let value = values.next().ok_or_else(|| fault("value-stack-empty"))?;
                         fields.push((
                             field.name(),
-                            FieldExpression::Evaluate(Box::new(move |_: &mut Meter| {
-                                Outcome::Completed(value)
+                            FieldExpression::Evaluate(Box::new(move |_: &mut Cursor<'_>| {
+                                Ok(Outcome::Completed(value))
                             })),
                         ));
                     }
                 }
             }
-            match types.evaluate_record(declaration.clone(), fields, machine.meter) {
+            let descriptor = CompositeDescriptor::new(machine, node)?;
+            match types.evaluate_record(
+                declaration.clone(),
+                fields,
+                machine.cursor,
+                &|checkpoint, ordinal| descriptor.describe(checkpoint, ordinal),
+            ) {
                 Ok(outcome) => Ok(machine.finish(node, outcome)),
-                Err(_) => Err(fault("record-construction-refused")),
+                Err(CompositeEvaluationError::Accounting(stop)) => {
+                    Ok(Flow::AccountingStop(Box::new(stop.into())))
+                }
+                Err(CompositeEvaluationError::Environment(failure)) => Ok(Flow::Failed(
+                    crate::body::BodyFailure::fsv_environment(failure, None),
+                )),
+                Err(CompositeEvaluationError::Construction(_)) => {
+                    Err(fault("record-construction-refused"))
+                }
             }
         }
         NodeKind::OptionSome(_) => {

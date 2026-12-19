@@ -8,26 +8,40 @@
 //! source application or to the end of the body; every step consumes one
 //! checked node or one metered charge, so no yield bound is needed.
 
+use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
+use filament_checked::CheckedBody;
 use filament_checked::model::expression::CheckedExpression;
 use filament_checked::node::{CheckedNode, NodeId};
-use filament_checked::CheckedBody;
-use filament_exact::accounting_v2::{Cursor, EventDescriptor, EventKind, SizeIncrement};
-use filament_exact::{LimitKind, Location, NodeKey, Origin, Outcome, Value};
+use filament_exact::accounting_v2::{
+    AdmissionResult, Cursor, EventDescriptor, EventKind, EventLocus, PreflightStop, SizeIncrement,
+};
+use filament_exact::{LimitKind, Location, Outcome, Reservation, ReservationDenied, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::loss::LocatedLoss;
 
 use crate::accounting::{self, AccountingStop, PaidSpan};
-use crate::body::{ChildRequest, Transition};
-use crate::origins::{self, CheckedOrigin, CheckedOrigins, OriginScope};
+use crate::body::{BodyFailure, ChildRequest, Transition};
+use crate::origins::{CheckedOrigin, CheckedOrigins};
 use crate::result::{Evaluation, FamilyOutcome};
 
 use super::clause::{ClauseState, ClauseTask};
 use super::dispatch;
 use super::view::UnitView;
+
+/// Exact's native allocation hook. FSL has no runtime byte cap: the shared
+/// Cursor accounts logical work, while the allocator reports physical
+/// failures through Exact's result type.
+pub(crate) struct Permit;
+
+impl Reservation for Permit {
+    fn reserve(&mut self, _bytes: usize) -> Result<(), ReservationDenied> {
+        Ok(())
+    }
+}
 
 /// What a body was bound from.
 pub(crate) enum Source {
@@ -58,10 +72,28 @@ pub(crate) struct State {
     pub(crate) losses: Vec<LocatedLoss>,
 }
 
+impl State {
+    /// Allocate the fixed stacks at the checked-plan bound before execution.
+    pub(crate) fn with_capacities(
+        work_items: usize,
+        value_items: usize,
+        binding_slots: usize,
+    ) -> Self {
+        Self {
+            work: Vec::with_capacity(work_items),
+            values: Vec::with_capacity(value_items),
+            slots: Vec::with_capacity(binding_slots),
+            losses: Vec::new(),
+        }
+    }
+}
+
 /// The saved frame of one interpreted application, between transitions.
 pub struct Task {
     pub(crate) source: Source,
     pub(crate) state: State,
+    /// The admitted checked root, used as the terminal continuation anchor.
+    pub(crate) root: Location,
 }
 
 /// A non-completed end of a frame, at the node it came from.
@@ -79,8 +111,44 @@ pub(crate) enum Flow {
     /// A source application: the scheduler enters the callee, and the value
     /// it delivers is pushed on this frame's value stack.
     Call(ChildRequest),
+    /// The shared accounting cursor stopped at the exact reached event.
+    AccountingStop(Box<AccountingStop>),
+    /// A semantic body operation failed without an accounting stop.
+    Failed(BodyFailure),
     /// The frame ends without a value.
     Stop(Stop),
+}
+
+/// Preserve a Cursor preflight stop as the session's typed accounting result.
+pub(super) fn stop_from_preflight(stop: PreflightStop, cursor: &Cursor<'_>) -> AccountingStop {
+    match stop {
+        PreflightStop::Cancelled(status) => AccountingStop::Cancelled {
+            policy: status.policy,
+            cause: status.cause,
+            pending: cursor.pending().clone(),
+            paid: status.paid,
+        },
+        PreflightStop::Denied(denial) => AccountingStop::Denied(denial),
+        PreflightStop::Invalid(invalid) => AccountingStop::Invalid(invalid),
+    }
+}
+
+/// Preserve a Cursor admission result as the session's typed accounting result.
+pub(super) fn stop_from_admission(
+    result: AdmissionResult,
+    cursor: &Cursor<'_>,
+) -> Result<(), AccountingStop> {
+    match result {
+        AdmissionResult::Granted(_) => Ok(()),
+        AdmissionResult::Denied(denial) => Err(AccountingStop::Denied(denial)),
+        AdmissionResult::Cancelled(status) => Err(AccountingStop::Cancelled {
+            policy: status.policy,
+            cause: status.cause,
+            pending: cursor.pending().clone(),
+            paid: status.paid,
+        }),
+        AdmissionResult::Invalid(invalid) => Err(AccountingStop::Invalid(invalid)),
+    }
 }
 
 /// The borrowed view of one frame that a node step reads and writes.
@@ -90,27 +158,22 @@ pub(crate) struct Machine<'m, 'account> {
     /// The checked views of the package that declares this body.
     pub(crate) unit: UnitView<'m>,
     pub(crate) state: &'m mut State,
+    /// The admitted root occurrence for terminal continuation descriptors.
+    pub(crate) root: &'m Location,
     /// The session's exclusive caller-owned accounting cursor.
     pub(crate) cursor: &'m mut Cursor<'account>,
-    /// The checker-minted root origin for this frame.
+    /// The checker-minted root whose occurrence scope authenticates this frame.
     pub(crate) origin: &'m CheckedOrigin,
     /// The paid ordinary span in this finite frame transition. A body-root
     /// entry and a resumption after a child both start empty.
     pub(crate) span: PaidSpan,
     /// The admitted checked occurrence source for this task's expression paths.
     pub(crate) origins: &'m dyn CheckedOrigins,
-    pub(crate) origin_scope: OriginScope,
     /// The clause context, present only in a clause entry.
     pub(crate) clause: Option<&'m mut ClauseState>,
 }
 
 impl Machine<'_, '_> {
-    /// Resolve a checked expression path to its checker-minted Exact
-    /// expression location in this frame's scope.
-    pub(crate) fn location_at(&self, path: &ExpressionLocation) -> Option<Location> {
-        self.origin.location_at(self.origins, path)
-    }
-
     /// Whether the next reached scalar action needs its span grant. The
     /// reference owner fixes the actual next descriptor before such a grant.
     pub(crate) const fn needs_span(&self) -> bool {
@@ -126,6 +189,28 @@ impl Machine<'_, '_> {
         continuation: impl FnOnce(u64) -> EventDescriptor,
     ) -> Result<(), AccountingStop> {
         self.span.reach(self.cursor, site, continuation)
+    }
+
+    /// Record one reached scalar action, charging a span only when this frame
+    /// has exhausted its 64-action quantum.
+    pub(crate) fn scalar_action(
+        &mut self,
+        node: CheckedNode<'_>,
+    ) -> Result<Option<Flow>, InternalFault> {
+        let site = self.checked_location(node)?;
+        let next = if self.needs_span() {
+            let ordinal = match accounting::next_ordinal(self.cursor) {
+                Ok(ordinal) => ordinal,
+                Err(stop) => return Ok(Some(Flow::AccountingStop(Box::new(stop)))),
+            };
+            self.next_pending(ordinal)?
+        } else {
+            self.cursor.pending().clone()
+        };
+        match self.scalar_checkpoint(site, |_| next) {
+            Ok(()) => Ok(None),
+            Err(stop) => Ok(Some(Flow::AccountingStop(Box::new(stop)))),
+        }
     }
 
     /// End a paid span before a reached branch or short-circuit decision,
@@ -176,11 +261,20 @@ impl Machine<'_, '_> {
         Ok(())
     }
 
-    /// The actual checked occurrences of a node's expression path. A path
-    /// with multiple records requires the owning operation to select its
-    /// checked role; evaluation never manufactures an origin.
-    pub(crate) fn checked_occurrences(&self, node: CheckedNode<'_>) -> &[(NodeKey, Origin)] {
-        self.origins.at(self.origin_scope, node.location())
+    /// The fixed continuation after the current operation: the next checked
+    /// work item, or the admitted root's settlement boundary when the frame
+    /// has no more work.
+    pub(crate) fn next_pending(&self, ordinal: u64) -> Result<EventDescriptor, InternalFault> {
+        let locus = match self.state.work.last() {
+            Some(work) => EventLocus::Checked(self.checked_location(self.body.node(work.node))?),
+            None => EventLocus::Settlement(self.root.clone()),
+        };
+        Ok(EventDescriptor {
+            kind: EventKind::Span,
+            stream_ordinal: ordinal,
+            phase_block: None,
+            locus,
+        })
     }
 
     /// The checked Exact location of the actual arena node and its selected
@@ -189,7 +283,8 @@ impl Machine<'_, '_> {
         &self,
         node: CheckedNode<'_>,
     ) -> Result<Location, InternalFault> {
-        origins::checked_location(self.origins, self.origin_scope, node)
+        self.origin
+            .location_of(self.origins, node)
             .ok_or_else(|| fault("checked-occurrence-absent-or-ambiguous"))
     }
     /// Schedule `node` at `phase`, to run after everything scheduled later.
@@ -320,7 +415,7 @@ pub(crate) fn fault(invariant: &'static str) -> InternalFault {
 pub(crate) fn run(
     machine: &mut Machine<'_, '_>,
     delivered: Option<Evaluation>,
-) -> Result<Transition, InternalFault> {
+) -> Result<Transition, BodyFailure> {
     if let Some(evaluation) = delivered {
         let completed = matches!(
             &evaluation.outcome,
@@ -355,6 +450,8 @@ pub(crate) fn run(
         match dispatch::step(machine, node, work.phase)? {
             Flow::Continue => {}
             Flow::Call(request) => return Ok(Transition::Call(request)),
+            Flow::AccountingStop(stop) => return Ok(Transition::Stopped(stop)),
+            Flow::Failed(failure) => return Err(failure),
             Flow::Stop(Stop { outcome, location }) => {
                 return Ok(Transition::Done(Evaluation {
                     outcome,

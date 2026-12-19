@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Integer `mod` under the kernel's Euclidean law (FR-147, FR-403).
 //!
-//! Both evaluators call [`modulo`] here, so the operation has one definition.
-//! It carries the kernel [`Outcome`] straight through.
+//! The caller supplies the session's shared accounting cursor and the fixed
+//! continuation descriptor for each successor stream ordinal.
 
-use filament_exact::{Integer, IntegerDomain, Meter, Outcome};
+use filament_exact::accounting_v2::EventDescriptor;
+use filament_exact::{DivisionV2Error, Integer, IntegerDomain};
+use ix_trace_rs::implements;
 
-/// Evaluate `mod`: always the Euclidean remainder, independent of any
-/// selected `div`/`rem` law, charged only at the four `integer-modulus.*`
-/// points. Only the result must lie in `domain`.
+/// Evaluate Euclidean `mod` through the caller's one accounting cursor.
+#[implements("FR-403-AC-2")]
 pub fn modulo(
     dividend: &Integer,
     divisor: &Integer,
     domain: &IntegerDomain,
-    meter: &mut Meter,
-) -> Outcome<Integer> {
-    filament_exact::modulo(dividend, divisor, domain, meter)
+    cursor: &mut filament_exact::accounting_v2::Cursor<'_>,
+    next_pending: impl FnMut(u64) -> EventDescriptor,
+) -> Result<Integer, DivisionV2Error> {
+    filament_exact::evaluate_integer_modulo_v2(dividend, divisor, domain, cursor, next_pending)
 }

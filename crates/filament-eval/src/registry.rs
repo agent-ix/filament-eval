@@ -5,6 +5,7 @@ use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::any::TypeId;
 use core::mem;
 
 use filament_exact::accounting_v2::Cursor;
@@ -18,7 +19,7 @@ use crate::closure::{CheckedClosure, ContinuationVerifier, ReferenceCursorBounds
 use crate::interp::clause::ReadMap;
 use crate::origins::CheckedOrigins;
 use crate::result::CallFailure;
-use crate::session::{frame_bytes, Entry, Session, SessionLimits};
+use crate::session::{Entry, Session, SessionLimits, frame_bytes};
 use crate::signature::Signature;
 
 /// The bindings a sealed registry holds, shared by every session that uses it.
@@ -218,8 +219,15 @@ impl<C: CheckedClosure> Registry<C> {
             None => self.closure.continuation_footprint(callable),
         }
         .ok_or_else(unproved)?;
-        validate_qualification::<C>(proof, &declaration, factory, reference.as_ref(), slots)
-            .ok_or_else(unproved)
+        validate_qualification::<C>(
+            proof,
+            &declaration,
+            factory,
+            reference.as_ref(),
+            slots,
+            limits,
+        )
+        .ok_or_else(unproved)
     }
 
     /// Bind `factory` to `callable`, which must be admitted in this
@@ -374,6 +382,7 @@ impl<C: CheckedClosure> Registry<C> {
             None,
             Some(&reference),
             parameters.len(),
+            limits,
         )
         .ok_or(CallFailure::ExpressionContinuationFootprint)?;
         let entry = Entry::Expression {
@@ -427,16 +436,16 @@ fn validate_qualification<C: CheckedClosure>(
     factory: Option<&dyn BodyFactory>,
     reference: Option<&ReferenceCursorBounds>,
     required_slots: usize,
+    limits: SessionLimits,
 ) -> Option<VerifiedContinuation> {
     let host = factory.is_some();
-    (proof.matches(declared, factory)
+    (proof.matches(declared, factory, TypeId::of::<C::Task>(), limits)
         && (host || declared.continuation_bytes == mem::size_of::<C::Task>())
-        && (host
-            || reference.is_some_and(|bounds| {
-                declared.work_items >= bounds.work_items
-                    && declared.pending_arity >= bounds.pending_arity
-                    && declared.binding_slots >= bounds.binding_slots
-            }))
+        && reference.is_some_and(|bounds| {
+            declared.work_items >= bounds.work_items
+                && declared.pending_arity >= bounds.pending_arity
+                && declared.binding_slots >= bounds.binding_slots
+        })
         && proof.admits_slots(required_slots)
         && frame_bytes::<C>(declared, host).is_some())
     .then_some(VerifiedContinuation(proof))

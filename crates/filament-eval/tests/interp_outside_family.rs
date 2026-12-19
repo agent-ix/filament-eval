@@ -11,7 +11,7 @@ use filament_checked::NodeKind;
 use filament_exact::{LimitKind, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use ix_trace_rs::trace;
-use term::{evaluate, expression, points, Body, Package};
+use term::{evaluate, expression, Body, Package};
 
 use filament_eval::CallFailure;
 
@@ -79,6 +79,6 @@ fn pre_history_population_kinds_fault_with_no_charge() {
             "{name}"
         );
         assert_eq!(meter.consumed(LimitKind::WorkUnits), 0, "{name}");
-        assert!(points(&meter).is_empty(), "{name}");
+        assert_eq!(meter.pending.stream_ordinal, 0, "{name}");
     }
 }

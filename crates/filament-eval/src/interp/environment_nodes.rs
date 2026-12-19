@@ -15,15 +15,17 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use filament_checked::node::CheckedNode;
 use filament_checked::NodeKind;
+use filament_checked::node::CheckedNode;
+use filament_exact::accounting_v2::{EventDescriptor, EventKind, EventLocus};
 use filament_semantic_value::catalog::InternalFault;
 
+use crate::accounting;
 use crate::body::ChildRequest;
 use crate::cause::{ProtocolReferenceUnsupported, StepReadNoProtocolPosition};
 use crate::result::{FamilyOutcome, FamilyResult};
 
-use super::machine::{fault, Flow, Machine, Stop};
+use super::machine::{Flow, Machine, Stop, fault};
 
 /// Whether this family evaluates `kind`. Every kind is named, so a new
 /// checked node kind does not compile until it is placed here.
@@ -203,7 +205,7 @@ pub(crate) fn form_name(kind: &NodeKind) -> &'static str {
 ///
 /// A broken invariant.
 pub(crate) fn step(
-    machine: &mut Machine<'_>,
+    machine: &mut Machine<'_, '_>,
     node: CheckedNode<'_>,
     phase: u32,
 ) -> Result<Flow, InternalFault> {
@@ -220,11 +222,27 @@ pub(crate) fn step(
                 Ok(Flow::Continue)
             }
             _ => {
+                let site = machine.checked_location(node)?;
+                let ordinal = match accounting::next_ordinal(machine.cursor) {
+                    Ok(ordinal) => ordinal,
+                    Err(stop) => {
+                        return Ok(Flow::AccountingStop(Box::new(stop)));
+                    }
+                };
+                let next_pending = EventDescriptor {
+                    kind: EventKind::FunctionCall,
+                    stream_ordinal: ordinal,
+                    phase_block: None,
+                    locus: EventLocus::Checked(site.clone()),
+                };
+                if let Err(stop) = machine.dispatch_checkpoint(site.clone(), 1, next_pending) {
+                    return Ok(Flow::AccountingStop(Box::new(stop)));
+                }
                 let arguments = machine.pop_many(arguments.len())?;
                 Ok(Flow::Call(ChildRequest {
                     callee: callee.clone(),
                     arguments,
-                    site: node.location().clone(),
+                    site,
                 }))
             }
         },

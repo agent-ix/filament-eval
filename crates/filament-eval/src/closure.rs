@@ -7,13 +7,15 @@ use filament_exact::accounting_v2::Cursor;
 use filament_exact::{NodeKey, Value};
 use filament_semantic_value::catalog::InternalFault;
 
-use crate::body::{BodyFactory, ContinuationFootprint, QualifiedContinuation, Transition};
+use crate::LiveContext;
+use crate::SessionLimits;
+use crate::body::{
+    BodyFactory, BodyFailure, ContinuationFootprint, QualifiedContinuation, Transition,
+};
 use crate::interp::clause::ReadMap;
 use crate::origins::{CheckedOrigin, CheckedOrigins};
 use crate::result::{CallFailure, Evaluation};
 use crate::signature::Signature;
-use crate::LiveContext;
-use crate::SessionLimits;
 use filament_semantic_value::declaration::EnvironmentFailure;
 
 /// Saved-state bounds derived from the admitted checked body's reference
@@ -97,7 +99,7 @@ pub trait CheckedClosure {
     /// The admitted object environment of an application.
     type Environment;
     /// The saved state of one interpreted frame, between transitions.
-    type Task: Send;
+    type Task: Send + 'static;
 
     /// The admitted signature of `callable`, or `None` when the identity is
     /// not in this closure.
@@ -286,7 +288,7 @@ pub trait CheckedClosure {
     ///
     /// # Errors
     ///
-    /// A broken invariant.
+    /// A typed body resource failure or a broken invariant.
     fn advance(
         &self,
         task: &mut Self::Task,
@@ -296,5 +298,5 @@ pub trait CheckedClosure {
         cursor: &mut Cursor<'_>,
         origin: &CheckedOrigin,
         origins: &dyn CheckedOrigins,
-    ) -> Result<Transition, InternalFault>;
+    ) -> Result<Transition, BodyFailure>;
 }

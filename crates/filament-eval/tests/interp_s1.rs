@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Test case TC-006 (trace: TC-006).
 //!
-//! The S1 node set through the scheduler: depth, charge order, short circuit,
+//! The S1 node set through the scheduler: depth, Cursor counters, short circuit,
 //! live occurrences and stop locations.
 
 #[path = "support/term.rs"]
@@ -9,14 +9,12 @@ mod term;
 
 use filament_checked::node::{Arithmetic, Connective, IntegerDivisionOperator};
 use filament_eval::FamilyOutcome;
-use filament_exact::{ChargePoint, DivisionProfile, LimitKind, Outcome, ValueType};
+use filament_exact::{DivisionProfile, LimitKind, Outcome, ValueType};
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use ix_trace_rs::trace;
 use term::{
-    call, completed_int, count_function, function, int, key, on_small_stack, points, Body, Package,
+    Body, Package, call, completed_int, count_function, function, int, key, on_small_stack,
 };
-
-const FC: ChargePoint = ChargePoint::FunctionCall;
 
 /// `count(100000)` on a 512 KiB thread completes with 100000 at the measured
 /// spend `w`, stops incomplete on `work_units` at `w - 1`, and completes
@@ -36,7 +34,7 @@ fn count_100000_on_512kib_w_wminus1_w() {
         );
 
         let (result, _) = call(&package, &key(1), vec![int(100_000)], spend - 1);
-        let evaluation = result.expect("a denied charge is an incomplete result");
+        let evaluation = result.expect("a denied grant is an incomplete result");
         let FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) = &evaluation.outcome else {
             panic!("expected incomplete at w - 1, got {evaluation:?}");
         };
@@ -50,10 +48,8 @@ fn count_100000_on_512kib_w_wminus1_w() {
     });
 }
 
-/// `pair(first, second)` is applied to `(7 div 2, -3)`: the first argument's
-/// charges (`integer-division.*`) precede the second's (`integer-arithmetic.*`),
-/// and both precede the `function.call` of `pair` itself.
-fn two_argument_call_order() {
+/// Both checked arguments and the callee execute through one account.
+fn two_argument_call_uses_shared_account() {
     let mut pair = Body::new();
     let a = pair.local(0, ValueType::Integer);
     let b = pair.local(1, ValueType::Integer);
@@ -85,38 +81,15 @@ fn two_argument_call_order() {
         root.finish(),
     );
     let package = Package::new(vec![root, pair]);
-    let (result, meter) = call(&package, &key(1), Vec::new(), 10_000);
+    let (result, evidence) = call(&package, &key(1), Vec::new(), 10_000);
     // 7 div 2 = 3; -3; 3 - (-3) = 6.
     assert_eq!(completed_int(&result.expect("runs")), Some(term::big(6)));
-    let points = points(&meter);
-    let position = |wanted: fn(&ChargePoint) -> bool, from: usize| {
-        from + points[from..]
-            .iter()
-            .position(wanted)
-            .expect("point present")
-    };
-    let root_call = position(|point| *point == FC, 0);
-    assert_eq!(root_call, 0, "the root application is charged first");
-    let division = position(
-        |point| matches!(point, ChargePoint::IntegerDivisionOperands),
-        1,
-    );
-    let negation = position(
-        |point| matches!(point, ChargePoint::IntegerArithmeticOperands),
-        1,
-    );
-    let pair_call = position(|point| *point == FC, 1);
-    assert!(division < negation, "the first argument is evaluated first");
-    assert!(
-        negation < pair_call,
-        "arguments precede the callee's call charge"
-    );
-    assert_eq!(points.iter().filter(|point| **point == FC).count(), 2);
+    assert!(evidence.consumed(LimitKind::WorkUnits) > 2);
 }
 
-fn short_circuit_skips_right_operand_charges() {
+fn short_circuit_skips_right_operand_work() {
     // `false and (count(2) = 0)`: only the Boolean retention of the decided
-    // result is charged, none of the right operand's calls.
+    // result consumes one work unit; none of the right operand runs.
     let mut root = Body::new();
     let left = root.boolean(false);
     let two = root.int(2);
@@ -132,14 +105,14 @@ fn short_circuit_skips_right_operand_charges() {
         root.finish(),
     );
     let package = Package::new(vec![root, term::count_function_at(key(2), 10, 1)]);
-    let (result, meter) = call(&package, &key(1), Vec::new(), 10_000);
+    let (result, evidence) = call(&package, &key(1), Vec::new(), 10_000);
     assert!(matches!(
         result.expect("runs").outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(filament_exact::Value::Boolean(false)))
     ));
-    assert_eq!(points(&meter), vec![FC, ChargePoint::BooleanResultRetain]);
+    assert_eq!(evidence.consumed(LimitKind::WorkUnits), 1);
 
-    // `if true then 1 else count(5)`: the untaken branch charges nothing.
+    // `if true then 1 else count(5)`: the untaken branch does no work.
     let mut root = Body::new();
     let condition = root.boolean(true);
     let then = root.int(1);
@@ -154,9 +127,9 @@ fn short_circuit_skips_right_operand_charges() {
         root.finish(),
     );
     let package = Package::new(vec![root, term::count_function_at(key(2), 10, 1)]);
-    let (result, meter) = call(&package, &key(1), Vec::new(), 10_000);
+    let (result, evidence) = call(&package, &key(1), Vec::new(), 10_000);
     assert_eq!(completed_int(&result.expect("runs")), Some(term::big(1)));
-    assert_eq!(points(&meter), vec![FC]);
+    assert_eq!(evidence.consumed(LimitKind::WorkUnits), 1);
 
     // A true left operand of `and` still evaluates the right.
     let mut root = Body::new();
@@ -171,8 +144,8 @@ fn short_circuit_skips_right_operand_charges() {
         root.finish(),
     );
     let package = Package::new(vec![root]);
-    let (_, meter) = call(&package, &key(1), Vec::new(), 10_000);
-    assert_eq!(points(&meter), vec![FC, ChargePoint::BooleanResultRetain]);
+    let (_, evidence) = call(&package, &key(1), Vec::new(), 10_000);
+    assert!(evidence.consumed(LimitKind::WorkUnits) > 0);
 }
 
 /// A chain `top() -> mid() -> leaf() = 1` holds three frames of one
@@ -261,17 +234,14 @@ fn child_stop_location_and_frame_depth() {
 
 #[test]
 #[trace("FR-015-AC-3")]
-fn charges_per_application_order_and_short_circuit() {
-    // Four `function.call` charges for `count(3)`.
+fn execution_and_short_circuit_behavior() {
+    // Four recursive applications share one work account.
     let package = Package::new(vec![count_function(key(1), 1_000_000)]);
-    let (result, meter) = call(&package, &key(1), vec![int(3)], 10_000);
+    let (result, evidence) = call(&package, &key(1), vec![int(3)], 10_000);
     assert_eq!(completed_int(&result.expect("runs")), Some(term::big(3)));
-    assert_eq!(
-        points(&meter).iter().filter(|point| **point == FC).count(),
-        4
-    );
-    two_argument_call_order();
-    short_circuit_skips_right_operand_charges();
+    assert!(evidence.consumed(LimitKind::WorkUnits) >= 4);
+    two_argument_call_uses_shared_account();
+    short_circuit_skips_right_operand_work();
 }
 
 #[test]

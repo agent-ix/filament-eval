@@ -7,8 +7,10 @@ use filament_semantic_value::incomplete::UnavailableObservation;
 use ix_trace_rs::implements;
 
 use filament_exact::{
-    compare_keys, form_grouped, member_equal, CardinalityBound, CollectionKind, CollectionType,
-    CollectionValue, EmptyCardinalityBound, IllTyped, IllTypedCause, Meter, Outcome, Value,
+    accounting_v2::{Cursor, EventDescriptor},
+    compare_keys, form_grouped_v2, member_equal_v2, CardinalityBound, CollectionKind,
+    CollectionType, CollectionV2Error, CollectionValue, EmptyCardinalityBound, IllTyped,
+    IllTypedCause, Location, Outcome, Value,
 };
 use filament_semantic_value::declaration::{EnvironmentFailure, TypeEnvironment};
 
@@ -24,6 +26,9 @@ pub enum CollectionFailure {
     /// The derived collection bound could not be constructed.
     #[error(transparent)]
     Bound(#[from] EmptyCardinalityBound),
+    /// The shared cursor stopped during membership or collection formation.
+    #[error("collection accounting stopped: {0:?}")]
+    Cursor(CollectionV2Error),
 }
 
 /// One-occurrence removal, preserving the unavailable occurrence's index.
@@ -31,7 +36,7 @@ pub enum CollectionFailure {
 /// carrying the same cause in `crate::FamilyResult::Incomplete`.
 #[derive(Debug)]
 pub enum RemovalOutcome {
-    /// A canonical kernel outcome, including its original resource denial.
+    /// A canonical semantic outcome from collection formation.
     Kernel(Outcome<Value>),
     /// A required sequence valuation was unavailable before a match.
     Incomplete(UnavailableObservation),
@@ -77,7 +82,9 @@ fn result_type(
 )]
 pub fn drop_first(
     source: &CollectionValue,
-    meter: &mut Meter,
+    cursor: &mut Cursor<'_>,
+    location: &Location,
+    pending_for: impl FnMut(u64) -> EventDescriptor,
 ) -> Result<Outcome<Value>, CollectionFailure> {
     match source.collection_type().kind() {
         CollectionKind::Sequence | CollectionKind::OrderedSet => {}
@@ -89,11 +96,14 @@ pub fn drop_first(
         }
     }
     let target = result_type(source.collection_type(), true)?;
-    Ok(form_grouped(
+    form_grouped_v2(
         &target,
         source.elements().iter().skip(1).cloned().collect(),
-        meter,
-    ))
+        cursor,
+        location,
+        pending_for,
+    )
+    .map_err(CollectionFailure::Cursor)
 }
 
 /// Remove one matching occurrence, retaining the canonical kind and order.
@@ -118,7 +128,9 @@ pub fn remove_one(
     source: &CollectionValue,
     probe: &Value,
     environment: &TypeEnvironment,
-    meter: &mut Meter,
+    cursor: &mut Cursor<'_>,
+    location: &Location,
+    mut pending_for: impl FnMut(u64) -> EventDescriptor,
 ) -> Result<RemovalOutcome, CollectionFailure> {
     if !environment
         .admits(source.collection_type().element(), probe)
@@ -145,19 +157,15 @@ pub fn remove_one(
         if repeated {
             continue;
         }
-        match member_equal(probe, member, meter) {
-            Outcome::Completed(true) => {
+        match member_equal_v2(probe, member, cursor, &mut pending_for)
+            .map_err(CollectionV2Error::from)
+            .map_err(CollectionFailure::Cursor)?
+        {
+            true => {
                 removed = Some(index);
                 break;
             }
-            Outcome::Completed(false) => {}
-            Outcome::Refused(cause) => return Ok(RemovalOutcome::Kernel(Outcome::Refused(cause))),
-            Outcome::Undefined(cause) => {
-                return Ok(RemovalOutcome::Kernel(Outcome::Undefined(cause)))
-            }
-            Outcome::Incomplete(cause) => {
-                return Ok(RemovalOutcome::Kernel(Outcome::Incomplete(cause)))
-            }
+            false => {}
         }
     }
     let survivors: Vec<_> = source
@@ -167,7 +175,8 @@ pub fn remove_one(
         .filter(|(index, _)| Some(*index) != removed)
         .map(|(_, value)| value.clone())
         .collect();
-    Ok(RemovalOutcome::Kernel(form_grouped(
-        &target, survivors, meter,
-    )))
+    match form_grouped_v2(&target, survivors, cursor, location, pending_for) {
+        Ok(outcome) => Ok(RemovalOutcome::Kernel(outcome)),
+        Err(error) => Err(CollectionFailure::Cursor(error)),
+    }
 }

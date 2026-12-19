@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The clause entry (FR-406): the second entry of the evaluator, which shares
-//! the `Value` entry's node dispatch, scheduler, task stack, meter and charge
+//! the `Value` entry's node dispatch, scheduler, task stack, account and grant
 //! points, and evaluates clause bodies in either regime.
 //!
 //! A [`ClauseRequest`] reaches the registry through
@@ -14,7 +14,7 @@ mod contract;
 mod entry;
 mod nodes;
 mod request;
-mod state;
+pub(crate) mod state;
 
 pub use causes::{
     HistoryUnresolved, NamedPopulationIncomplete, ProtocolClauseSnapshot, ProtocolClauseUnsupported,
@@ -25,8 +25,8 @@ pub use request::{ClauseBody, ClauseForm, ClauseRequest, ReadMap, Regime};
 pub(crate) use entry::{admit, bind};
 pub(crate) use state::{ClauseState, ClauseTask};
 
-use filament_checked::node::CheckedNode;
 use filament_checked::NodeKind;
+use filament_checked::node::CheckedNode;
 use filament_semantic_value::catalog::InternalFault;
 
 use super::machine::{Flow, Machine};
@@ -47,7 +47,7 @@ pub(crate) fn form_name(kind: &NodeKind) -> &'static str {
 ///
 /// A broken invariant.
 pub(crate) fn step(
-    machine: &mut Machine<'_>,
+    machine: &mut Machine<'_, '_>,
     node: CheckedNode<'_>,
     phase: u32,
 ) -> Result<Flow, InternalFault> {

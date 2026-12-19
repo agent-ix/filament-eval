@@ -14,7 +14,8 @@ use alloc::vec::Vec;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::node::AuthoredBound;
-use filament_exact::{EffectiveId, Meter, ObjectReference, Outcome, PopulationId, Value};
+use filament_exact::accounting_v2::Cursor;
+use filament_exact::{EffectiveId, ObjectReference, Outcome, PopulationId, Value};
 use filament_semantic_value::absence::AbsenceMode;
 use filament_semantic_value::catalog::{CatalogCoded, InternalFault, UndefinedCoded};
 use filament_semantic_value::declaration::TypeEnvironment;
@@ -54,7 +55,7 @@ pub enum ObservedRead {
 pub enum QueryAnswer {
     /// The query's value.
     Value(Value),
-    /// A kernel stop under the session meter: incomplete, undefined or refused.
+    /// A kernel stop under the session account: incomplete, undefined or refused.
     Stop(Outcome<Value>),
     /// A broken invariant.
     Fault(InternalFault),
@@ -100,7 +101,7 @@ pub trait ValueEnvironment {
     /// Read 4d: how `reference` resolves through the closure and the
     /// population manifest a `reaches` query uses.
     fn resolve_reference(&self, reference: &ObjectReference, types: &TypeEnvironment)
-        -> Resolution;
+    -> Resolution;
 
     /// Read 5: the size of the population an authored bound names (FR-380).
     fn population_bound_size(&self, bound: &AuthoredBound) -> Option<u64>;
@@ -109,17 +110,17 @@ pub trait ValueEnvironment {
     fn population_binding(&self, population: &PopulationId) -> Option<PopulationBindingRead>;
 
     /// Read 7: `allInstances` over a recorded population under the session
-    /// meter, with the members in ascending reference-key order.
-    fn all_instances(&self, population: &PopulationId, meter: &mut Meter) -> QueryAnswer;
+    /// account, with the members in ascending reference-key order.
+    fn all_instances(&self, population: &PopulationId, cursor: &mut Cursor<'_>) -> QueryAnswer;
 
     /// Read 8: `lookup` of `reference` in a recorded population under the
-    /// session meter.
+    /// session account.
     fn lookup(
         &self,
         population: &PopulationId,
         reference: &ObjectReference,
         absence: AbsenceMode,
-        meter: &mut Meter,
+        cursor: &mut Cursor<'_>,
     ) -> QueryAnswer;
 
     /// Read 9: report one field or membership read.
@@ -208,7 +209,7 @@ impl ValueEnvironment for ClosureEnvironment {
         None
     }
 
-    fn all_instances(&self, _population: &PopulationId, _meter: &mut Meter) -> QueryAnswer {
+    fn all_instances(&self, _population: &PopulationId, _cursor: &mut Cursor<'_>) -> QueryAnswer {
         QueryAnswer::Fault(InternalFault::new(
             "filament-eval",
             "population-not-recorded",
@@ -220,7 +221,7 @@ impl ValueEnvironment for ClosureEnvironment {
         _population: &PopulationId,
         _reference: &ObjectReference,
         _absence: AbsenceMode,
-        _meter: &mut Meter,
+        _cursor: &mut Cursor<'_>,
     ) -> QueryAnswer {
         QueryAnswer::Fault(InternalFault::new(
             "filament-eval",

@@ -91,13 +91,13 @@ pub(crate) fn admit_request(
     if parameters.len() != arguments.len() {
         return Err(RequestRefusal::NotAdmitted);
     }
-    for (parameter, ((_, declared), argument)) in parameters.iter().zip(arguments).enumerate() {
+    for ((_, declared), argument) in parameters.iter().zip(arguments) {
         let admitted = if let ValueType::Population(maximum) = declared {
             population_admitted(*maximum, argument, environment)
         } else {
             types
                 .admits(declared, argument, exec.entry_bounds(), exec.builder())
-                .map_err(|error| stopped(error))?
+                .map_err(stopped)?
         };
         if !admitted {
             return Err(RequestRefusal::NotAdmitted);

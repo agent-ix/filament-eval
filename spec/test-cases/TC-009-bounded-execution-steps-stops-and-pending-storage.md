@@ -48,5 +48,5 @@ the replay of a recorded stop. Step 8 gives equal copies, workspace limits with 
 
 ## Status
 
-Every step has tests. Step 1 to 3: `replay.rs`. Step 4: `pending_storage.rs` (suspended frames, operands, loss lists, live bytes after a body failure and a dropped session) and `stop_location.rs` (a denied delivery). Step 5: `stop_record.rs` and `stop_location.rs` (real origin tables, replay equality of the checked location). Step 6: `body_failure.rs`. Step 7: `layout_sizes.rs`. Step 8, step 10 and step 11: `checked_copy.rs` in `filament-checked`. Step 9: `checked_body_copy.rs` in `filament-checked`.
+Every step has tests. Step 1 to 3: `replay.rs`. Step 4: `pending_storage.rs` (suspended frames, operands, loss lists, live bytes after a body failure and a dropped session) and `stop_location.rs` (a denied delivery). Step 5: `stop_record.rs` and `stop_location.rs` (real origin tables, replay equality of the checked location). Step 6: `body_failure.rs`. Step 7: `layout_sizes.rs`. Step 8 and step 10: `checked_copy.rs` in `filament-checked`. Step 11: `checked_temporal_copy.rs` in `filament-checked`. Step 9: `checked_body_copy.rs` in `filament-checked`.
 

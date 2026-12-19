@@ -142,6 +142,42 @@ impl ClauseOperation {
     pub fn declaration(&self) -> &OperationDeclaration {
         &self.declaration
     }
+
+    /// Copy this operation and its declaration under the caller's bounds and
+    /// storage budget. The containers and strings are held under one lease
+    /// reserved before they grow; each nested type keeps its own lease for as
+    /// long as the copy lives. Cancellation is polled before each growth.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of the caller's bounds or storage budget; no copied byte
+    /// stays reserved.
+    #[implements("FR-020-AC-10")]
+    pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        let mut held = Held::new(bounds, storage)?;
+        Ok(Self {
+            declaring: self.declaring.clone(),
+            declaration: self.declaration.copy_in(&mut held)?,
+        })
+    }
+
+    /// Copy this operation and its declaration under the caller's bounds and
+    /// storage budget. The containers and strings are held under one lease
+    /// reserved before they grow; each nested type keeps its own lease for as
+    /// long as the copy lives. Cancellation is polled before each growth.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of the caller's bounds or storage budget; no copied byte
+    /// stays reserved.
+    #[implements("FR-020-AC-10")]
+    pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        let mut held = Held::new(bounds, storage)?;
+        Ok(Self {
+            declaring: self.declaring.clone(),
+            declaration: self.declaration.copy_in(&mut held)?,
+        })
+    }
 }
 
 /// A checked package selection of an object type's operation.
@@ -401,6 +437,21 @@ impl OperationTable {
 }
 
 impl OperationDeclaration {
+    /// Copy this declaration under the caller's bounds and storage budget. The
+    /// containers and strings are held under one lease reserved before they
+    /// grow, so the live total of those is their sum; each nested type keeps
+    /// its own lease for as long as the copy lives. Cancellation is polled
+    /// before each growth.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of the caller's bounds or storage budget; no copied byte
+    /// stays reserved.
+    #[implements("FR-020-AC-10")]
+    pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        self.copy_in(&mut Held::new(bounds, storage)?)
+    }
+
     fn copy_in(&self, held: &mut Held<'_>) -> Result<Self, Stop> {
         let mut parameters = held.vector(self.parameters.len())?;
         for (name, ty) in &self.parameters {

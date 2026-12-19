@@ -309,3 +309,95 @@ fn a_table_copy_reserves_the_map_nodes_it_will_allocate() {
         "the bound {all} covers the map's nodes, not one slot of {slot} bytes an entry"
     );
 }
+
+/// An operation whose bytes are 16 names of 2,000 bytes: the operation name,
+/// parameter names, a clock name and effect keys.
+fn long_operation() -> filament_checked::model::operation::OperationDeclaration {
+    let long = |tag: &str| format!("{tag}{}", "x".repeat(1999));
+    let effect = OperationEffect {
+        modifies: vec![DeclarationKey {
+            package: long("p"),
+            node: long("n"),
+        }],
+        creates: vec![],
+        deletes: vec![],
+        receiver_modifies: vec![],
+        deletes_receiver: false,
+        deletes_arguments: vec![long("a"), long("b")],
+    };
+    let declaration = construct::operation_declaration(
+        long("o"),
+        vec![
+            (long("c"), ValueType::Integer),
+            (long("d"), ValueType::String),
+            (long("e"), ValueType::Boolean),
+            (long("f"), ValueType::Integer),
+            (long("g"), ValueType::String),
+            (long("h"), ValueType::Boolean),
+            (long("i"), ValueType::Integer),
+            (long("j"), ValueType::String),
+        ],
+        Some(ValueType::Boolean),
+        effect,
+    );
+    construct::operation_declaration_with_clocks(declaration, vec![(0, long("k"))], true)
+}
+
+#[trace("FR-020-AC-10")]
+#[test]
+fn an_operation_copy_equals_its_source_and_denial_retains_nothing() {
+    let (bounds, storage) = (common::bounds(), common::storage());
+    let declaration = operation("place");
+    assert_eq!(
+        declaration.checked_copy(&bounds, &storage).unwrap(),
+        declaration
+    );
+    let clause = construct::clause_operation(effective("Order"), operation("place"));
+    assert_eq!(clause.checked_copy(&bounds, &storage).unwrap(), clause);
+    assert_eq!(storage.live(), 0);
+    denied_until_it_fits(
+        |s| declaration.checked_copy(&bounds, s),
+        |copied| *copied == declaration,
+    );
+    denied_until_it_fits(
+        |s| clause.checked_copy(&bounds, s),
+        |copied| *copied == clause,
+    );
+}
+
+#[trace("FR-020-AC-10")]
+#[test]
+fn an_operation_copy_holds_every_name_at_once() {
+    let bounds = common::bounds();
+    let declaration = long_operation();
+    let all = admitting_bound(|s| declaration.checked_copy(&bounds, s));
+    assert!(
+        all >= 16 * 2000,
+        "the bound {all} covers the 16 copied names held together"
+    );
+    let clause = construct::clause_operation(effective("Order"), long_operation());
+    let all = admitting_bound(|s| clause.checked_copy(&bounds, s));
+    assert!(
+        all >= 16 * 2000,
+        "the bound {all} covers the 16 copied names held together"
+    );
+}
+
+#[trace("FR-020-AC-10")]
+#[test]
+fn a_cancelled_operation_copy_is_the_observed_cause() {
+    for cause in [CancelCause::Requested, CancelCause::Deadline] {
+        let cancel = filament_exact::Cancel::new();
+        cancel.cancel(cause);
+        let bounds = common::bounds_with(&cancel);
+        let storage = common::storage();
+        let stopped = Stop::Cancelled { cause };
+        assert_eq!(
+            operation("place").checked_copy(&bounds, &storage).unwrap_err(),
+            stopped
+        );
+        let clause = construct::clause_operation(effective("Order"), operation("place"));
+        assert_eq!(clause.checked_copy(&bounds, &storage).unwrap_err(), stopped);
+        assert_eq!(storage.live(), 0);
+    }
+}

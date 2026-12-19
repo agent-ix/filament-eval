@@ -3,6 +3,8 @@
 //! temporal clause (FR-400, "What a moved record offers").
 #![cfg(all(feature = "construct", feature = "test-support"))]
 
+mod common;
+
 use std::collections::BTreeMap;
 
 use filament_checked::construct;
@@ -17,7 +19,7 @@ use filament_checked::model::temporal::{
 use filament_checked::model::timed::ClockId;
 use filament_checked::node::{CheckedLiteral, NodeId, StepIdentityField};
 use filament_checked::{CheckedBody, NodeKind};
-use filament_exact::{Integer, NodeKey, PathSegment, Rational, Value, ValueType};
+use filament_exact::{Integer, NodeKey, Rational, Value, ValueType};
 use filament_semantic_value::bound::TimedInterval;
 use filament_semantic_value::declaration::{EqualityOperand, EqualityOperator, TypeEnvironment};
 use filament_semantic_value::enumeration::EnumMemberIndex;
@@ -25,11 +27,12 @@ use filament_semantic_value::fairness::PropertyForm;
 use ix_trace_rs::trace;
 
 fn key(name: &str) -> NodeKey {
-    NodeKey::new("temporal", vec![PathSegment::Text(name.into())], 0).expect("a node key")
+    common::node_key("temporal", name, 0)
 }
 
 fn rational(value: i64) -> Rational {
-    Rational::from_integer(Integer::from(value))
+    Rational::from_parts(&Integer::from(value), &Integer::from(1_i64), &common::bounds(), &common::storage())
+        .expect("a rational")
 }
 
 struct Clause {
@@ -83,7 +86,10 @@ impl Clause {
             self.aggregates,
             self.property_form,
             self.time_bound,
+            &common::bounds(),
+            &common::storage(),
         )
+        .expect("a temporal clause")
     }
 }
 
@@ -95,7 +101,7 @@ fn node_of(
     construct::checked_temporal_clause_node(
         clause.build(),
         key("clause"),
-        filament_exact::Origin::new(filament_exact::Role::new("claim"), 0),
+        common::origin("claim", 0),
         key("over"),
         vec![],
         conditions
@@ -129,13 +135,14 @@ fn compare(
     left: NodeKind<NodeId>,
     right: NodeKind<NodeId>,
 ) -> CheckedBody {
-    let operand = EqualityOperand::typed(ValueType::Boolean);
     let equality = TypeEnvironment::default()
         .check_equality(
             operator,
-            operand.clone(),
-            operand,
+            EqualityOperand::typed(ValueType::Boolean),
+            EqualityOperand::typed(ValueType::Boolean),
             &EnumMemberIndex::default(),
+            &common::bounds(),
+            &common::storage(),
         )
         .expect("two Booleans compare");
     CheckedBody::from_nodes(vec![
@@ -144,7 +151,7 @@ fn compare(
         (
             NodeKind::Equality(
                 operator,
-                Box::new(equality),
+                std::sync::Arc::new(equality),
                 CheckedBody::id_at(0),
                 CheckedBody::id_at(1),
             ),
@@ -219,7 +226,15 @@ fn a_temporal_clause_returns_its_property_form() {
 
 fn within(upper: i64) -> Option<CheckedInterval> {
     Some(CheckedInterval::Timed(
-        TimedInterval::new(rational(0), true, rational(upper), true).expect("an interval"),
+        TimedInterval::new(
+            rational(0),
+            true,
+            rational(upper),
+            true,
+            &common::bounds(),
+            &common::storage(),
+        )
+        .expect("an interval"),
     ))
 }
 
@@ -239,8 +254,9 @@ fn unary(
 #[test]
 fn a_timed_clause_returns_the_form_of_its_formula_and_activation() {
     let at = FormulaNodeId::from_arena_index;
-    let invariant = vec![unary(UnaryTemporal::Always, None, 1), FormulaNode::Holds];
-    let windows = vec![
+    let invariant = || vec![unary(UnaryTemporal::Always, None, 1), FormulaNode::Holds];
+    let windows = || {
+        vec![
         FormulaNode::Binary {
             operator: BinaryTemporal::Until,
             interval: within(2),
@@ -250,53 +266,49 @@ fn a_timed_clause_returns_the_form_of_its_formula_and_activation() {
         FormulaNode::Holds,
         unary(UnaryTemporal::Eventually, within(3), 3),
         FormulaNode::Holds,
-    ];
-    let safety = vec![
+    ]
+    };
+    let safety = || vec![
         unary(UnaryTemporal::Always, None, 1),
         FormulaNode::Not(at(2)),
         FormulaNode::Holds,
     ];
-    let liveness = vec![
-        unary(UnaryTemporal::Eventually, None, 1),
-        FormulaNode::Holds,
-    ];
-    let form = |formula: &[FormulaNode], activation, time_bound| {
+    let liveness = || vec![unary(UnaryTemporal::Eventually, None, 1), FormulaNode::Holds];
+    let clause = |formula: Vec<FormulaNode>, activation, time_bound| {
         Clause {
             profile: TemporalProfile::Timed,
-            formula: formula.to_vec(),
+            formula,
             activation,
             time_bound,
             ..Clause::default()
         }
         .build()
-        .timed_form()
-        .cloned()
     };
     let each = Activation::Each { guarded: false };
     assert_eq!(
-        form(&invariant, each, true),
-        Some(TimedPropertyForm::TimedInvariant)
+        clause(invariant(), each, true).timed_form(),
+        Some(&TimedPropertyForm::TimedInvariant)
     );
     assert_eq!(
-        form(&windows, Activation::Origin, true),
-        Some(TimedPropertyForm::BoundedWindow {
+        clause(windows(), Activation::Origin, true).timed_form(),
+        Some(&TimedPropertyForm::BoundedWindow {
             horizon: rational(5)
         })
     );
     // Off the origin the same bounded formula is classified by fragment.
     assert_eq!(
-        form(&windows, each, true),
-        Some(TimedPropertyForm::TimedSafety)
+        clause(windows(), each, true).timed_form(),
+        Some(&TimedPropertyForm::TimedSafety)
     );
     assert_eq!(
-        form(&safety, each, true),
-        Some(TimedPropertyForm::TimedSafety)
+        clause(safety(), each, true).timed_form(),
+        Some(&TimedPropertyForm::TimedSafety)
     );
     assert_eq!(
-        form(&liveness, each, true),
-        Some(TimedPropertyForm::TimedLiveness)
+        clause(liveness(), each, true).timed_form(),
+        Some(&TimedPropertyForm::TimedLiveness)
     );
-    assert_eq!(form(&invariant, each, false), None);
+    assert_eq!(clause(invariant(), each, false).timed_form(), None);
 }
 
 #[trace("FR-400-AC-47")]

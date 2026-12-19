@@ -1,24 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The scheduler: depth, fuel, handoff, cancellation and release (FR-262).
+//! The scheduler: depth, handoff, cancellation and release (FR-262).
 
 mod support;
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
 use std::thread;
 
 use filament_eval::{
-    Admission, CallFailure, Evaluation, FamilyOutcome, Progress, Registry, Session, SessionLimits,
+    Admission, Body, BodyFactory, BodyFailure, CallFailure, ChildRequest, Evaluation, Exec,
+    FamilyOutcome, LiveContext, Progress, Registry, Resume, Session, SessionLimits, Transition,
 };
-use filament_exact::{Cancel, CancelCause, ChargePoint, LimitKind, Outcome, Undefined};
+use filament_exact::{
+    Cancel, CancelCause, LimitKind, NodeKey, Outcome, SemanticStop, Stop, Undefined, Value,
+};
 use support::{
-    add, boom, completed_int, count, count_site, host_a, host_b, int, int_signature, lossy, meter,
-    population, ranged, refuse, site, spent, storage, BadRequest, ChargingRelay, Counts,
-    Expression, Finish, Relay, Toy, Yielding,
+    add, boom, bounds, bounds_with, completed_int, count, dup, exec, host_a, host_b, int,
+    int_signature, lossy, population, ranged, refuse, site, storage, BadRequest, ChargingRelay,
+    Counts, Echo, Expression, Finish, Relay, Toy, Yielding,
 };
 
 /// Step a session to its terminal result, counting the steps.
-fn drive(session: Session<'_, Toy>) -> (Result<Evaluation, CallFailure>, usize) {
+fn drive(session: Session<'_, '_, Toy>) -> (Result<Evaluation, CallFailure>, usize) {
     let mut steps = 0;
     let mut session = session;
     loop {
@@ -30,7 +31,7 @@ fn drive(session: Session<'_, Toy>) -> (Result<Evaluation, CallFailure>, usize) 
     }
 }
 
-fn runnable(progress: Progress<'_, Toy>) -> Session<'_, Toy> {
+fn runnable<'a, 'e>(progress: Progress<'a, 'e, Toy>) -> Session<'a, 'e, Toy> {
     match progress {
         Progress::Runnable(session) => session,
         Progress::Terminal(_) => panic!("the session ended before the expected suspension"),
@@ -69,24 +70,80 @@ fn chain(a: &Counts, b: &Counts) -> Registry<Toy> {
     registry
 }
 
-fn incomplete_at_call(evaluation: &Evaluation) -> bool {
+/// Whether `evaluation` ended as a cancellation with `cause`.
+fn cancelled_with(evaluation: &Evaluation, cause: CancelCause) -> bool {
     matches!(
         &evaluation.outcome,
-        FamilyOutcome::Evaluated(Outcome::Incomplete(denied))
-            if denied.limit_kind == LimitKind::WorkUnits
-                && denied.charge_point == ChargePoint::FunctionCall
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled { cause: found }))
+            if *found == cause
     )
+}
+
+/// A host body that trips `cancel` on its first resume, then either requests
+/// `target` or completes.
+struct Tripping {
+    cancel: Cancel,
+    cause: CancelCause,
+    target: Option<NodeKey>,
+}
+
+impl BodyFactory for Tripping {
+    fn begin(&self) -> Box<dyn Body> {
+        Box::new(TrippingBody {
+            cancel: self.cancel.clone(),
+            cause: self.cause,
+            target: self.target.clone(),
+        })
+    }
+}
+
+struct TrippingBody {
+    cancel: Cancel,
+    cause: CancelCause,
+    target: Option<NodeKey>,
+}
+
+impl Body for TrippingBody {
+    fn resume(
+        &mut self,
+        input: Resume,
+        _context: &mut LiveContext,
+        _exec: &mut Exec<'_>,
+    ) -> Result<Transition, BodyFailure> {
+        match input {
+            Resume::Start(arguments) => {
+                self.cancel.cancel(self.cause);
+                Ok(match self.target.clone() {
+                    Some(callee) => Transition::Call(ChildRequest {
+                        callee,
+                        arguments,
+                        site: site(),
+                    }),
+                    None => Transition::Done(Evaluation::completed(int(0))),
+                })
+            }
+            Resume::Child(child) => Ok(Transition::Done(*child)),
+            Resume::Again => Ok(Transition::Done(Evaluation::completed(int(0)))),
+        }
+    }
 }
 
 /// Toy-closure test of the scheduler behaviour its name states.
 #[test]
-fn a_hundred_thousand_deep_call_runs_on_a_small_stack_and_stops_at_its_fuel() {
+fn a_hundred_thousand_deep_call_runs_on_a_small_stack_and_stops_at_its_live_limit() {
     const DEPTH: u64 = 100_000;
+    // Each frame holds two occurrences, and the root's argument one more.
+    const PEAK: u64 = 2 * (DEPTH + 1);
+    let limit = |live_occurrences| SessionLimits {
+        live_occurrences,
+        held: 0,
+    };
     let outcome = thread::Builder::new()
         .stack_size(512 * 1024)
-        .spawn(|| {
+        .spawn(move || {
             let mut registry = Registry::new(Toy::default());
-            let mut measured = meter(u64::MAX);
+            let b = bounds();
+            let mut measured = exec(&b);
             let done = registry
                 .begin_call(
                     count(),
@@ -99,42 +156,30 @@ fn a_hundred_thousand_deep_call_runs_on_a_small_stack_and_stops_at_its_fuel() {
                 .run()
                 .expect("application");
             assert_eq!(completed_int(&done), Some(DEPTH));
-            let spend = spent(&measured);
-            assert_eq!(spend, DEPTH + 1, "one function.call per application");
+            assert_eq!(done.peak_live_occurrences, PEAK);
 
-            let mut short = meter(spend - 1);
+            let mut short = exec(&b);
             let denied = registry
-                .begin_call(
-                    count(),
-                    vec![int(DEPTH)],
-                    SessionLimits::default(),
-                    &(),
-                    &mut short,
-                )
+                .begin_call(count(), vec![int(DEPTH)], limit(PEAK - 1), &(), &mut short)
                 .expect("admitted call")
                 .run()
-                .expect("a denied charge is an evaluation, not a failure");
-            assert!(incomplete_at_call(&denied));
+                .expect("a reached limit is an evaluation, not a failure");
+            assert!(matches!(
+                &denied.outcome,
+                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
+                    limit: LimitKind::LiveOccurrences,
+                    ..
+                }))
+            ));
             assert_eq!(
                 denied.location,
-                Some(count_site(0)),
+                Some(support::count_site(0)),
                 "the denied call is the deepest request, applying COUNT to 0"
             );
-            assert_eq!(
-                spent(&short),
-                spend - 1,
-                "the denied charge is not recorded"
-            );
 
-            let mut exact = meter(spend);
+            let mut exact = exec(&b);
             let again = registry
-                .begin_call(
-                    count(),
-                    vec![int(DEPTH)],
-                    SessionLimits::default(),
-                    &(),
-                    &mut exact,
-                )
+                .begin_call(count(), vec![int(DEPTH)], limit(PEAK), &(), &mut exact)
                 .expect("admitted call")
                 .run()
                 .expect("application");
@@ -154,23 +199,23 @@ fn stepping_a_mixed_chain_matches_the_synchronous_run_and_resumes_each_caller_on
     let (a, b) = (Counts::default(), Counts::default());
     let mut registry = chain(&a, &b);
 
-    let mut run_meter = meter(1_000);
+    let bounded = bounds();
+    let mut run_exec = exec(&bounded);
     let run = registry
         .begin_call(
             host_a(),
             vec![int(n)],
             SessionLimits::default(),
             &(),
-            &mut run_meter,
+            &mut run_exec,
         )
         .expect("admitted call")
         .run()
         .expect("application");
-    let run_charges: Vec<_> = run_meter.admitted_charges().to_vec();
 
     let (a2, b2) = (Counts::default(), Counts::default());
     let mut registry = chain(&a2, &b2);
-    let mut step_meter = meter(1_000);
+    let mut step_exec = exec(&bounded);
     let (stepped, steps) = drive(
         registry
             .begin_call(
@@ -178,7 +223,7 @@ fn stepping_a_mixed_chain_matches_the_synchronous_run_and_resumes_each_caller_on
                 vec![int(n)],
                 SessionLimits::default(),
                 &(),
-                &mut step_meter,
+                &mut step_exec,
             )
             .expect("admitted call"),
     );
@@ -187,12 +232,6 @@ fn stepping_a_mixed_chain_matches_the_synchronous_run_and_resumes_each_caller_on
     // A saves its argument across the child and adds it to the result.
     assert_eq!(completed_int(&run), Some(2 * n));
     assert_eq!(completed_int(&stepped), Some(2 * n));
-    assert_eq!(step_meter.admitted_charges(), run_charges.as_slice());
-    // Two host calls and `n + 1` interpreted applications, each one charge.
-    assert_eq!(run_charges.len(), 2 + usize::try_from(n).unwrap() + 1);
-    assert!(run_charges
-        .iter()
-        .all(|c| c.point == ChargePoint::FunctionCall));
     assert!(steps > 3, "a body is suspended across several steps");
     // Each caller is resumed once to start and once for its child, and begun once.
     for counts in [&a, &b, &a2, &b2] {
@@ -202,73 +241,12 @@ fn stepping_a_mixed_chain_matches_the_synchronous_run_and_resumes_each_caller_on
 
 /// Toy-closure test of the scheduler behaviour its name states.
 #[test]
-fn one_unit_below_the_chain_spend_stops_at_the_denied_call_and_runs_no_more_body() {
-    let (a, b) = (Counts::default(), Counts::default());
-    let mut registry = chain(&a, &b);
-    let mut measured = meter(1_000);
-    drop(
-        registry
-            .begin_call(
-                host_a(),
-                vec![int(3)],
-                SessionLimits::default(),
-                &(),
-                &mut measured,
-            )
-            .expect("admitted call")
-            .run()
-            .expect("application"),
-    );
-    let w = spent(&measured);
-
-    let (a, b) = (Counts::default(), Counts::default());
-    let mut registry = chain(&a, &b);
-    let mut short = meter(w - 1);
-    let (denied, _) = drive(
-        registry
-            .begin_call(
-                host_a(),
-                vec![int(3)],
-                SessionLimits::default(),
-                &(),
-                &mut short,
-            )
-            .expect("admitted call"),
-    );
-    let denied = denied.expect("a denied charge is an evaluation");
-    assert!(incomplete_at_call(&denied));
-    assert_eq!(
-        spent(&short),
-        w - 1,
-        "earlier spend kept, denied charge unrecorded"
-    );
-    // Each host was resumed to start only: neither received its child.
-    assert_eq!((a.resumed(), b.resumed()), (1, 1));
-
-    let (a, b) = (Counts::default(), Counts::default());
-    let mut registry = chain(&a, &b);
-    let mut fresh = meter(w);
-    let ok = registry
-        .begin_call(
-            host_a(),
-            vec![int(3)],
-            SessionLimits::default(),
-            &(),
-            &mut fresh,
-        )
-        .expect("admitted call")
-        .run()
-        .expect("application");
-    assert_eq!(completed_int(&ok), Some(6));
-}
-
-/// Toy-closure test of the scheduler behaviour its name states.
-#[test]
-fn cancelling_after_a_request_is_saved_runs_no_further_charge_or_body() {
+fn cancelling_after_a_request_is_saved_runs_no_further_body() {
     let (a, b) = (Counts::default(), Counts::default());
     let mut registry = chain(&a, &b);
     let cancel = Cancel::new();
-    let mut m = meter(1_000).with_cancel(cancel.clone());
+    let bounded = bounds_with(cancel.clone());
+    let mut m = exec(&bounded);
     let session = registry
         .begin_call(
             host_a(),
@@ -278,49 +256,43 @@ fn cancelling_after_a_request_is_saved_runs_no_further_charge_or_body() {
             &mut m,
         )
         .expect("admitted call");
-    // Step 1 enters HOST_A (its call charge); step 2 runs its first
-    // transition, which saves the request for HOST_B and charges nothing.
+    // Step 1 enters HOST_A; step 2 runs its first transition, which saves the
+    // request for HOST_B.
     let session = runnable(session.step());
     let session = runnable(session.step());
     cancel.cancel(CancelCause::Requested);
-    let Progress::Terminal(Ok(denied)) = session.step() else {
-        panic!("expected the located incomplete result at the child's call charge");
-    };
-    // FR-262-AC-7: the denial is the result, at the request's call site.
-    let FamilyOutcome::Evaluated(Outcome::Incomplete(record)) = &denied.outcome else {
-        panic!("expected an incomplete outcome, got {:?}", denied.outcome);
-    };
-    assert_eq!(record.limit_kind, LimitKind::WorkUnits);
-    assert_eq!(record.charge_point, ChargePoint::FunctionCall);
-    assert_eq!(record.limit, record.consumed);
-    assert_eq!(denied.location, Some(site()));
+    // The cancellation is observed at the poll before the next dispatch: the
+    // child's first transition. Entering the child is not a dispatch.
+    let (result, _) = drive(session);
+    let stopped = result.expect("a cancellation is an evaluation");
+    // FR-262-AC-7: the stop is the result, at the request's call site.
+    assert!(cancelled_with(&stopped, CancelCause::Requested));
+    assert_eq!(stopped.location, Some(site()));
     assert_eq!(cancel.tripped(), Some(CancelCause::Requested));
-    assert_eq!(spent(&m), 1, "only the entered call was charged");
-    assert_eq!((a.resumed(), b.begun()), (1, 0));
+    assert_eq!((a.resumed(), b.resumed()), (1, 0));
 }
 
 /// Toy-closure test of the scheduler behaviour its name states.
 #[test]
-fn a_charge_denied_by_cancellation_is_an_incomplete_result_not_a_call_failure() {
-    let cell: Arc<OnceLock<Cancel>> = Arc::new(OnceLock::new());
-    let polls = Arc::new(AtomicUsize::new(0));
-    let cancel = Cancel::observing({
-        let (cell, polls) = (Arc::clone(&cell), Arc::clone(&polls));
-        move || {
-            if polls.fetch_add(1, Ordering::SeqCst) == 2 {
-                if let Some(handle) = cell.get() {
-                    handle.cancel(CancelCause::Deadline);
-                }
-            }
-        }
-    });
-    assert!(cell.set(cancel.clone()).is_ok());
-    let mut m = meter(1_000).with_cancel(cancel.clone());
+fn a_cancellation_observed_at_a_dispatch_is_a_stopped_result_not_a_call_failure() {
+    let cancel = Cancel::new();
+    let bounded = bounds_with(cancel.clone());
+    let mut m = exec(&bounded);
     let mut registry = Registry::new(Toy::default());
+    register(
+        &mut registry,
+        host_a(),
+        Tripping {
+            cancel: cancel.clone(),
+            cause: CancelCause::Deadline,
+            target: Some(host_b()),
+        },
+    );
+    register(&mut registry, host_b(), Echo);
     let (result, _) = drive(
         registry
             .begin_call(
-                count(),
+                host_a(),
                 vec![int(10)],
                 SessionLimits::default(),
                 &(),
@@ -328,12 +300,11 @@ fn a_charge_denied_by_cancellation_is_an_incomplete_result_not_a_call_failure() 
             )
             .expect("admitted call"),
     );
-    // The third `function.call` charge was the one cancellation denied; it is
-    // a denied charge like any other, and the handle reports the cause.
-    let denied = result.expect("a denied charge is an evaluation");
-    assert!(incomplete_at_call(&denied));
+    // The body tripped the handle during its own transition; the child's
+    // dispatch is the next one, and its poll ends the application.
+    let stopped = result.expect("a cancellation is an evaluation");
+    assert!(cancelled_with(&stopped, CancelCause::Deadline));
     assert_eq!(cancel.tripped(), Some(CancelCause::Deadline));
-    assert_eq!(spent(&m), 2);
 }
 
 /// Toy-closure test of the scheduler behaviour its name states.
@@ -353,7 +324,8 @@ fn a_child_undefined_outcome_propagates_through_a_direct_return_caller() {
         ),
         Admission::Accepted
     );
-    let mut m = meter(1_000);
+    let b = bounds();
+    let mut m = exec(&b);
     let result = registry
         .begin_call(
             host_a(),
@@ -367,7 +339,9 @@ fn a_child_undefined_outcome_propagates_through_a_direct_return_caller() {
         .expect("application");
     assert!(matches!(
         result.outcome,
-        FamilyOutcome::Evaluated(Outcome::Undefined(Undefined::DivisionByZero))
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+            Undefined::DivisionByZero
+        ))))
     ));
     assert_eq!(
         result.location,
@@ -382,7 +356,8 @@ fn a_child_undefined_outcome_propagates_through_a_direct_return_caller() {
 #[test]
 fn an_interpreted_frame_propagates_a_non_completed_child_without_a_value() {
     let mut registry = Registry::new(Toy::default());
-    let mut m = meter(1_000);
+    let b = bounds();
+    let mut m = exec(&b);
     let result = registry
         .begin_expression(
             Expression::Apply {
@@ -399,13 +374,10 @@ fn an_interpreted_frame_propagates_a_non_completed_child_without_a_value() {
         .expect("application");
     assert!(matches!(
         result.outcome,
-        FamilyOutcome::Evaluated(Outcome::Undefined(Undefined::DivisionByZero))
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+            Undefined::DivisionByZero
+        ))))
     ));
-    assert_eq!(
-        spent(&m),
-        1,
-        "the expression root charged nothing; its one application did"
-    );
 }
 
 /// Toy-closure test of the scheduler behaviour its name states.
@@ -425,7 +397,8 @@ fn dropping_a_suspended_session_executes_no_continuation() {
         ),
         Admission::Accepted
     );
-    let mut m = meter(1_000);
+    let b = bounds();
+    let mut m = exec(&b);
     let session = registry
         .begin_call(
             host_a(),
@@ -444,25 +417,20 @@ fn dropping_a_suspended_session_executes_no_continuation() {
         1,
         "the suspended caller was released, not resumed"
     );
-    assert_eq!(spent(&m), 1);
 }
 
-fn register(
-    registry: &mut Registry<Toy>,
-    callable: filament_exact::NodeKey,
-    factory: impl filament_eval::BodyFactory + 'static,
-) {
+fn register(registry: &mut Registry<Toy>, callable: NodeKey, factory: impl BodyFactory + 'static) {
     assert_eq!(
         registry.register(callable, &int_signature(), factory),
         Admission::Accepted
     );
 }
 
-/// Toy-closure test: a body charges its own kernel
+/// Toy-closure test: a body does its own bounded kernel
 /// work, saves a local, requests a child and continues with the child's value,
 /// keeping the child's loss record.
 #[test]
-fn a_charging_body_runs_each_transition_once_and_keeps_the_childs_losses() {
+fn a_working_body_runs_each_transition_once_and_keeps_the_childs_losses() {
     let counts = Counts::default();
     let toy = Toy::default();
     let binds = toy.binds();
@@ -475,7 +443,8 @@ fn a_charging_body_runs_each_transition_once_and_keeps_the_childs_losses() {
             counts: counts.clone(),
         },
     );
-    let mut m = meter(1_000);
+    let b = bounds();
+    let mut m = exec(&b);
     let (result, _) = drive(
         registry
             .begin_call(
@@ -506,48 +475,34 @@ fn a_charging_body_runs_each_transition_once_and_keeps_the_childs_losses() {
         1,
         "LOSSY entered once"
     );
-    let points: Vec<_> = m.admitted_charges().iter().map(|c| c.point).collect();
-    assert_eq!(
-        points,
-        [
-            ChargePoint::FunctionCall,
-            ChargePoint::IntegerArithmeticArithmetic,
-            ChargePoint::FunctionCall,
-            ChargePoint::IntegerArithmeticArithmetic,
-        ]
-    );
 }
 
-/// A cancellation a body's own kernel charge observes in the root body's last
-/// transition ends the session with that charge's located incomplete result,
-/// as one the scheduler's `function.call` charge sees does (FR-262-AC-10).
+/// A cancellation tripped by a child ends the root body before its last
+/// transition: the poll before that dispatch observes it (FR-262-AC-10).
 #[test]
-fn cancellation_observed_by_the_root_bodys_last_charge_is_an_incomplete_result() {
-    let cell: Arc<OnceLock<Cancel>> = Arc::new(OnceLock::new());
-    let polls = Arc::new(AtomicUsize::new(0));
-    let cancel = Cancel::observing({
-        let (cell, polls) = (Arc::clone(&cell), Arc::clone(&polls));
-        move || {
-            // Polls: 0 root call, 1 body start work, 2 COUNT call, 3 the body's
-            // work after its child: its last transition.
-            if polls.fetch_add(1, Ordering::SeqCst) == 3 {
-                if let Some(handle) = cell.get() {
-                    handle.cancel(CancelCause::Requested);
-                }
-            }
-        }
-    });
-    assert!(cell.set(cancel.clone()).is_ok());
+fn cancellation_tripped_by_a_child_stops_the_root_body_before_its_last_transition() {
+    let cancel = Cancel::new();
     let mut registry = Registry::new(Toy::default());
+    let root = Counts::default();
     register(
         &mut registry,
         host_a(),
         ChargingRelay {
-            target: count(),
-            counts: Counts::default(),
+            target: host_b(),
+            counts: root.clone(),
         },
     );
-    let mut m = meter(1_000).with_cancel(cancel.clone());
+    register(
+        &mut registry,
+        host_b(),
+        Tripping {
+            cancel: cancel.clone(),
+            cause: CancelCause::Requested,
+            target: None,
+        },
+    );
+    let bounded = bounds_with(cancel.clone());
+    let mut m = exec(&bounded);
     let (result, _) = drive(
         registry
             .begin_call(
@@ -559,22 +514,19 @@ fn cancellation_observed_by_the_root_bodys_last_charge_is_an_incomplete_result()
             )
             .expect("admitted call"),
     );
-    let denied = result.expect("a denied charge is an evaluation");
-    let FamilyOutcome::Evaluated(Outcome::Incomplete(record)) = &denied.outcome else {
-        panic!("expected an incomplete outcome, got {:?}", denied.outcome);
-    };
-    assert_eq!(record.limit_kind, LimitKind::WorkUnits);
-    assert_eq!(
-        record.charge_point,
-        ChargePoint::IntegerArithmeticArithmetic
-    );
-    assert_eq!(record.limit, record.consumed);
+    let stopped = result.expect("a cancellation is an evaluation");
+    assert!(cancelled_with(&stopped, CancelCause::Requested));
     assert_eq!(cancel.tripped(), Some(CancelCause::Requested));
+    assert_eq!(
+        root.resumed(),
+        1,
+        "the root body's last transition never runs"
+    );
 }
 
 /// A request naming an admitted callable with the wrong argument count is as
 /// broken as one naming an absent callable: an internal fault of stage
-/// `filament-eval`, with no charge for the child.
+/// `filament-eval`.
 #[test]
 fn a_body_requesting_a_callee_with_the_wrong_arity_is_an_internal_fault() {
     let mut registry = Registry::new(Toy::default());
@@ -586,7 +538,8 @@ fn a_body_requesting_a_callee_with_the_wrong_arity_is_an_internal_fault() {
             arguments: vec![int(1)],
         },
     );
-    let mut m = meter(1_000);
+    let b = bounds();
+    let mut m = exec(&b);
     let result = registry
         .begin_call(
             host_a(),
@@ -606,7 +559,6 @@ fn a_body_requesting_a_callee_with_the_wrong_arity_is_an_internal_fault() {
         }
         other => panic!("expected an internal fault, got {other:?}"),
     }
-    assert_eq!(spent(&m), 1, "only the root call was charged");
 }
 
 /// Toy-closure test: in `add(count(2), count(3))` the
@@ -617,7 +569,8 @@ fn argument_applications_run_left_to_right_before_the_outer_call() {
     let toy = Toy::default();
     let binds = toy.binds();
     let mut registry = Registry::new(toy);
-    let mut m = meter(1_000);
+    let b = bounds();
+    let mut m = exec(&b);
     let result = registry
         .begin_expression(
             Expression::Nested {
@@ -643,8 +596,6 @@ fn argument_applications_run_left_to_right_before_the_outer_call() {
         .chain([(add(), vec![2, 3])])
         .collect();
     assert_eq!(entered, expected);
-    // The expression root charged nothing itself: one call per entered body.
-    assert_eq!(spent(&m), u64::try_from(expected.len()).unwrap());
 }
 
 /// Toy-closure test: a child refusal propagates through
@@ -664,7 +615,8 @@ fn a_child_refusal_and_a_child_loss_survive_a_direct_return_caller() {
                 counts: counts.clone(),
             },
         );
-        let mut m = meter(1_000);
+        let b = bounds();
+        let mut m = exec(&b);
         let result = registry
             .begin_call(
                 host_a(),
@@ -680,7 +632,9 @@ fn a_child_refusal_and_a_child_loss_survive_a_direct_return_caller() {
         if target == refuse() {
             assert!(matches!(
                 result.outcome,
-                FamilyOutcome::Evaluated(Outcome::Refused(_))
+                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                    _
+                ))))
             ));
             assert_eq!(result.location, Some(site()));
         } else {
@@ -704,7 +658,8 @@ fn a_body_requesting_a_callee_that_is_not_admitted_is_an_internal_fault() {
             counts: Counts::default(),
         },
     );
-    let mut m = meter(1_000);
+    let b = bounds();
+    let mut m = exec(&b);
     let result = registry
         .begin_call(
             host_a(),
@@ -724,13 +679,12 @@ fn a_body_requesting_a_callee_that_is_not_admitted_is_an_internal_fault() {
         }
         other => panic!("expected an internal fault, got {other:?}"),
     }
-    assert_eq!(spent(&m), 1, "only the root call was charged");
 }
 
 fn run_bad_request(
-    callee: filament_exact::NodeKey,
-    arguments: &[filament_exact::Value],
-) -> (Result<Evaluation, CallFailure>, u64, usize) {
+    callee: NodeKey,
+    arguments: &[Value],
+) -> (Result<Evaluation, CallFailure>, usize) {
     let counts = Counts::default();
     let mut registry = Registry::new(Toy::default());
     register(
@@ -743,26 +697,27 @@ fn run_bad_request(
         },
     );
     // The relay forwards the one argument it is begun with to `callee`.
-    let mut m = meter(1_000);
+    let b = bounds();
+    let mut m = exec(&b);
     let result = registry
         .begin_call(
             host_a(),
-            vec![arguments.first().cloned().unwrap_or_else(|| int(0))],
+            vec![arguments.first().map_or_else(|| int(0), dup)],
             SessionLimits::default(),
             &(),
             &mut m,
         )
         .expect("the caller's own input is admitted")
         .run();
-    (result, spent(&m), counts.resumed())
+    (result, counts.resumed())
 }
 
 /// FR-262-AC-11 analogue: five invalid requests each end the session as an
-/// internal fault with no child charge, no child body and the requesting body
-/// not resumed; the sixth, valid, request is applied with one call charge.
+/// internal fault with no child body and the requesting body not resumed; the
+/// sixth, valid, request is applied.
 #[test]
 fn invalid_child_requests_fault_and_a_valid_one_is_applied() {
-    let invalid: [(&str, filament_exact::NodeKey, Vec<filament_exact::Value>); 4] = [
+    let invalid: [(&str, NodeKey, Vec<Value>); 4] = [
         ("absent callee", support::absent(), vec![int(1)]),
         ("argument out of range", ranged(), vec![int(10)]),
         (
@@ -777,7 +732,7 @@ fn invalid_child_requests_fault_and_a_valid_one_is_applied() {
         ),
     ];
     for (what, callee, arguments) in invalid {
-        let (result, spend, resumed) = run_bad_request(callee, &arguments);
+        let (result, resumed) = run_bad_request(callee, &arguments);
         match result {
             Err(CallFailure::Fault(fault)) => assert_eq!(
                 (fault.stage(), fault.invariant()),
@@ -786,7 +741,6 @@ fn invalid_child_requests_fault_and_a_valid_one_is_applied() {
             ),
             other => panic!("{what}: expected an internal fault, got {other:?}"),
         }
-        assert_eq!(spend, 1, "{what}: only the root call was charged");
         assert_eq!(resumed, 1, "{what}: the requesting body is not resumed");
     }
     // Wrong argument count.
@@ -799,7 +753,8 @@ fn invalid_child_requests_fault_and_a_valid_one_is_applied() {
             arguments: vec![int(1), int(2)],
         },
     );
-    let mut m = meter(1_000);
+    let b = bounds();
+    let mut m = exec(&b);
     let result = registry
         .begin_call(
             host_a(),
@@ -812,37 +767,35 @@ fn invalid_child_requests_fault_and_a_valid_one_is_applied() {
         .run();
     assert!(matches!(result, Err(CallFailure::Fault(_))));
     // The valid request: the ranged callee at its bound and the population
-    // analogue at the declared maximum are applied, one call charge each.
+    // analogue at the declared maximum are applied.
     for (callee, argument) in [(ranged(), 9), (population(), 3)] {
-        let (result, spend, resumed) = run_bad_request(callee, &[int(argument)]);
+        let (result, resumed) = run_bad_request(callee, &[int(argument)]);
         assert_eq!(completed_int(&result.expect("applied")), Some(argument));
-        assert_eq!(spend, 2);
         assert_eq!(resumed, 2);
     }
 }
 
 /// A membership check that cannot decide for want of storage ends the session
-/// as `CallFailure::Storage` with the callee's parameter index, before the
-/// child's call charge (FR-262-AC-11).
+/// as `CallFailure::Storage` with the callee's parameter index (FR-262-AC-11).
 #[test]
 fn an_undecidable_membership_ends_the_session_as_a_storage_failure() {
-    let (result, spend, resumed) = run_bad_request(storage(), &[int(1)]);
+    let (result, resumed) = run_bad_request(storage(), &[int(1)]);
     match result {
         Err(CallFailure::Storage { parameter: 0, .. }) => {}
         other => panic!("expected CallFailure::Storage at parameter 0, got {other:?}"),
     }
-    assert_eq!((spend, resumed), (1, 1));
+    assert_eq!(resumed, 1);
 }
 
-/// FR-262-AC-10, third clause: a cancellation between two steps does not stop
-/// a transition that makes no charge; the session ends at the first charge
-/// after it.
+/// FR-262-AC-10, third clause: a cancellation between two steps is observed
+/// at the poll before the next dispatch, which ends the session.
 #[test]
-fn a_chargeless_transition_runs_after_a_cancellation_and_the_next_charge_ends_the_session() {
+fn a_cancellation_between_steps_ends_the_session_at_the_next_dispatch() {
     let mut registry = Registry::new(Toy::default());
     register(&mut registry, host_a(), Yielding { target: count() });
     let cancel = Cancel::new();
-    let mut m = meter(1_000).with_cancel(cancel.clone());
+    let bounded = bounds_with(cancel.clone());
+    let mut m = exec(&bounded);
     let session = registry
         .begin_call(
             host_a(),
@@ -852,17 +805,14 @@ fn a_chargeless_transition_runs_after_a_cancellation_and_the_next_charge_ends_th
             &mut m,
         )
         .expect("admitted call");
-    // Enter the host (its call charge), then its first transition (a yield).
+    // Enter the host, then run its first transition (a yield).
     let session = runnable(session.step());
     let session = runnable(session.step());
     cancel.cancel(CancelCause::Deadline);
-    // The next transition saves the child request and charges nothing: it runs.
-    let session = runnable(session.step());
-    // The child's call charge is the first charge after the cancellation.
-    let Progress::Terminal(Ok(denied)) = session.step() else {
-        panic!("expected the incomplete result at the child's call charge");
+    // The next transition is a dispatch: its poll observes the cancellation.
+    let Progress::Terminal(Ok(stopped)) = session.step() else {
+        panic!("expected the stopped result at the next dispatch");
     };
-    assert!(incomplete_at_call(&denied));
+    assert!(cancelled_with(&stopped, CancelCause::Deadline));
     assert_eq!(cancel.tripped(), Some(CancelCause::Deadline));
-    assert_eq!(spent(&m), 1);
 }

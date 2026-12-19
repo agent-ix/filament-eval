@@ -82,8 +82,13 @@ pub fn int(n: i64) -> Value {
 }
 
 pub fn interval(low: i64, high: i64) -> IntegerInterval {
-    IntegerInterval::construct(Integer::from(low), Integer::from(high), &bounds(), &storage())
-        .expect("a non-empty interval")
+    IntegerInterval::construct(
+        Integer::from(low),
+        Integer::from(high),
+        &bounds(),
+        &storage(),
+    )
+    .expect("a non-empty interval")
 }
 
 /// An owned copy of `interval`.
@@ -189,7 +194,12 @@ impl Body {
             )
             .expect("integer equality checks");
         self.add(
-            NodeKind::Equality(EqualityOperator::Equal, std::sync::Arc::new(checked), left, right),
+            NodeKind::Equality(
+                EqualityOperator::Equal,
+                std::sync::Arc::new(checked),
+                left,
+                right,
+            ),
             ValueType::Boolean,
         )
     }

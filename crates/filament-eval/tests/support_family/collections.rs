@@ -35,8 +35,7 @@ fn completed(outcome: Outcome<Value>) -> Value {
 
 /// The `ValueType` of `collection_type`.
 pub fn collection_value_type(collection_type: CollectionType) -> ValueType {
-    ValueType::collection(collection_type, &bounds(), &storage())
-        .expect("a collection type")
+    ValueType::collection(collection_type, &bounds(), &storage()).expect("a collection type")
 }
 
 /// `kind<Integer>` as a `ValueType`, with an optional inclusive bound.

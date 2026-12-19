@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The clause-only nodes through the clause entry: `Pre`, `PopulationObjects`
-//! and `History` with FSL FR-406's reads, charges and results, the entry's
+//! and `History` with FSL FR-406's reads and results, the entry's
 //! refusal of an unhandled node in clause-node order, and the value entry's
 //! fault for these nodes.
 
@@ -14,8 +14,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use clause_support::{
-    body_request, expression_request, limits, location, object_type, population, population_type,
-    reference, run_clause_entry, run_value_entry, Run, StubEnvironment,
+    body_request, copy_reference, expression_request, location, object_type, population,
+    population_type, reference, run_clause_entry, run_value_entry, Run, StubEnvironment,
 };
 use filament_checked::model::expression::CheckedExpression;
 use filament_checked::model::observation::Observation;
@@ -23,13 +23,24 @@ use filament_checked::node::Arithmetic;
 use filament_checked::NodeKind;
 use filament_eval::interp::clause::{ReadMap, Regime, Side};
 use filament_eval::interp::env::ObservedRead;
-use filament_eval::{CallFailure, FamilyOutcome, FamilyResult, SessionLimits, UnsupportedCause};
+use filament_eval::{
+    BodyFailure, CallFailure, FamilyOutcome, FamilyResult, SessionLimits, UnsupportedCause,
+};
 use filament_exact::{
-    form, CollectionKind, CollectionType, Meter, ObjectReference, Outcome, Value, ValueType,
+    form_collection, CollectionKind, CollectionType, ObjectReference, Outcome, Stop, Value,
+    ValueLimits, ValueType,
 };
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use ix_trace_rs::trace;
-use term::{completed_int, expression, int, key, Body, Package};
+use term::{bounds, completed_int, int, key, limits, storage, Body, Package};
+
+/// A checked expression over `parameters`, shared across entries.
+fn expression(
+    parameters: Vec<ValueType>,
+    body: filament_checked::CheckedBody,
+) -> Arc<CheckedExpression> {
+    Arc::new(term::expression(parameters, body))
+}
 
 const REGIMES: [Regime; 2] = [Regime::Value, Regime::Clause];
 
@@ -37,30 +48,34 @@ fn no_package() -> Package {
     Package::new(Vec::new())
 }
 
-fn run_with(request: filament_eval::interp::clause::ClauseRequest, work_units: u64) -> Run {
+fn run_with(request: filament_eval::interp::clause::ClauseRequest) -> Run {
     run_clause_entry(
         &no_package(),
         request,
         Vec::new(),
-        limits(work_units),
+        &bounds(),
         SessionLimits::default(),
     )
 }
 
-/// The value and the admitted charges of forming `members` as the population's
-/// collection, by a direct kernel call with a fresh meter.
-fn kernel_formation(members: &[ObjectReference]) -> (Value, Vec<filament_exact::AdmittedCharge>) {
+/// The value of forming `members` as the population's collection, by a direct
+/// kernel call.
+fn kernel_formation(members: &[ObjectReference]) -> Value {
     let collection = CollectionType::new(
         CollectionKind::Set,
         ValueType::Reference(object_type()),
         None,
     );
-    let mut meter = Meter::new(limits(10_000));
-    let occurrences = members.iter().cloned().map(Value::Reference).collect();
-    let Outcome::Completed(value) = form(&collection, occurrences, &mut meter) else {
+    let occurrences = members
+        .iter()
+        .map(|member| Value::Reference(copy_reference(member)))
+        .collect();
+    let Outcome::Completed(value) =
+        form_collection(&collection, occurrences, &bounds(), &storage())
+    else {
         panic!("the kernel forms the collection");
     };
-    (value, meter.admitted_charges().to_vec())
+    value
 }
 
 fn completed(run: &Run) -> &Value {
@@ -82,7 +97,7 @@ fn population_objects_body(name: &str) -> (filament_checked::CheckedBody, usize)
     (body.finish(), node.index())
 }
 
-fn population_objects_expression(name: &str) -> CheckedExpression {
+fn population_objects_expression(name: &str) -> Arc<CheckedExpression> {
     expression(Vec::new(), population_objects_body(name).0)
 }
 
@@ -90,21 +105,20 @@ fn population_objects_expression(name: &str) -> CheckedExpression {
 #[trace("FR-017-AC-4")]
 fn population_objects_forms_the_members_in_the_environment_order() {
     let (a, b) = (reference("a"), reference("b"));
-    let (expected, expected_charges) = kernel_formation(&[a.clone(), b.clone()]);
+    let expected = kernel_formation(&[copy_reference(&a), copy_reference(&b)]);
     for regime in REGIMES {
-        let environment = Arc::new(
-            StubEnvironment::default().own_population(population("P"), vec![a.clone(), b.clone()]),
-        );
+        let environment = Arc::new(StubEnvironment::default().own_population(
+            population("P"),
+            vec![copy_reference(&a), copy_reference(&b)],
+        ));
         let request = expression_request(&population_objects_expression("P"), regime)
             .with_environment(environment.clone());
-        let run = run_with(request, 10_000);
+        let run = run_with(request);
         assert_eq!(
             format!("{:?}", completed(&run)),
             format!("{expected:?}"),
             "{regime:?}"
         );
-        // The formation's charges and nothing else: the node adds none of its own.
-        assert_eq!(run.charges, expected_charges, "{regime:?}");
         // One membership read, on the own side, under the post anchor.
         assert_eq!(
             environment.reports(),
@@ -127,16 +141,16 @@ fn population_objects_is_the_same_on_ten_runs() {
     let members = vec![reference("a"), reference("b"), reference("c")];
     let mut runs = Vec::new();
     for _ in 0..10 {
-        let environment =
-            Arc::new(StubEnvironment::default().own_population(population("P"), members.clone()));
+        let environment = Arc::new(StubEnvironment::default().own_population(
+            population("P"),
+            members.iter().map(copy_reference).collect(),
+        ));
         let request = expression_request(&population_objects_expression("P"), Regime::Clause)
             .with_environment(environment);
-        runs.push(run_with(request, 10_000));
+        runs.push(run_with(request));
     }
     for run in &runs[1..] {
         assert_eq!(run.rendered(), runs[0].rendered());
-        assert_eq!(run.charges, runs[0].charges);
-        assert_eq!(run.consumed, runs[0].consumed);
     }
 }
 
@@ -146,7 +160,7 @@ fn population_objects_reads_the_side_the_read_map_gives() {
     let (own_member, pre_member) = (reference("own"), reference("pre"));
     let (body, index) = population_objects_body("P");
     let expression = expression(Vec::new(), body);
-    let (expected, _) = kernel_formation(std::slice::from_ref(&pre_member));
+    let expected = kernel_formation(std::slice::from_ref(&pre_member));
     let environment = Arc::new(
         StubEnvironment::default()
             .own_population(population("P"), vec![own_member])
@@ -156,7 +170,7 @@ fn population_objects_reads_the_side_the_read_map_gives() {
     let request = expression_request(&expression, Regime::Clause)
         .with_environment(environment.clone())
         .with_read_map(read_map);
-    let run = run_with(request, 10_000);
+    let run = run_with(request);
     assert_eq!(format!("{:?}", completed(&run)), format!("{expected:?}"));
     let reports = environment.reports();
     assert_eq!(reports.len(), 1);
@@ -193,13 +207,14 @@ fn pre_sets_the_population_anchor_for_its_operand_and_restores_it() {
         population_type(),
     );
     let expression = expression(Vec::new(), body.finish());
-    let (expected, expected_one) = kernel_formation(&[a.clone(), b.clone()]);
+    let expected = kernel_formation(&[copy_reference(&a), copy_reference(&b)]);
     for regime in REGIMES {
-        let environment = Arc::new(
-            StubEnvironment::default().own_population(population("P"), vec![a.clone(), b.clone()]),
-        );
+        let environment = Arc::new(StubEnvironment::default().own_population(
+            population("P"),
+            vec![copy_reference(&a), copy_reference(&b)],
+        ));
         let request = expression_request(&expression, regime).with_environment(environment.clone());
-        let run = run_with(request, 10_000);
+        let run = run_with(request);
         assert_eq!(
             format!("{:?}", completed(&run)),
             format!("{expected:?}"),
@@ -215,10 +230,6 @@ fn pre_sets_the_population_anchor_for_its_operand_and_restores_it() {
             vec![Observation::Pre, Observation::Post],
             "{regime:?}"
         );
-        // `Pre` charges nothing: the two formations are the only charges.
-        let mut both = expected_one.clone();
-        both.extend(expected_one.iter().copied());
-        assert_eq!(run.charges, both, "{regime:?}");
     }
 }
 
@@ -239,19 +250,17 @@ fn pre_returns_its_operands_value_with_no_charge_of_its_own() {
         &package,
         &plain,
         Vec::new(),
-        limits(10_000),
+        &bounds(),
         SessionLimits::default(),
     );
     assert_eq!(completed_int(baseline.evaluation()), Some(term::big(3)));
     for regime in REGIMES {
-        let run = run_with(expression_request(&wrapped, regime), 10_000);
+        let run = run_with(expression_request(&wrapped, regime));
         assert_eq!(
             completed_int(run.evaluation()),
             Some(term::big(3)),
             "{regime:?}"
         );
-        assert_eq!(run.charges, baseline.charges, "{regime:?}");
-        assert_eq!(run.consumed, baseline.consumed, "{regime:?}");
     }
 }
 
@@ -261,61 +270,60 @@ fn population_objects_unlisted_or_without_environment_is_a_fault() {
     let expression = population_objects_expression("P");
     let unlisted =
         Arc::new(StubEnvironment::default().own_population(population("Q"), vec![reference("a")]));
-    let run = run_with(
-        expression_request(&expression, Regime::Clause).with_environment(unlisted),
-        10_000,
-    );
+    let run = run_with(expression_request(&expression, Regime::Clause).with_environment(unlisted));
     assert_eq!(
         run.failure(),
-        &CallFailure::Fault(InternalFault::new(
+        &CallFailure::Body(Box::new(BodyFailure::Fault(InternalFault::new(
             "filament-eval",
             "population-members-unobserved"
-        ))
+        ))))
     );
-    let run = run_with(expression_request(&expression, Regime::Clause), 10_000);
+    let run = run_with(expression_request(&expression, Regime::Clause));
     assert_eq!(
         run.failure(),
-        &CallFailure::Fault(InternalFault::new(
+        &CallFailure::Body(Box::new(BodyFailure::Fault(InternalFault::new(
             "filament-eval",
             "clause-environment-absent"
-        ))
+        ))))
     );
 }
 
 #[test]
 #[trace("FR-017-AC-4")]
-fn population_objects_reports_the_read_before_its_first_charge() {
-    // A meter that denies the formation's first charge: the membership read is
-    // still reported, once.
+fn population_objects_reports_the_read_before_the_formation_stops() {
+    // Bounds that deny the formation's first value occurrence: the membership
+    // read is still reported, once.
     let environment =
         Arc::new(StubEnvironment::default().own_population(population("P"), vec![reference("a")]));
     let request = expression_request(&population_objects_expression("P"), Regime::Clause)
         .with_environment(environment.clone());
-    let scalar = filament_exact::ScalarLimits {
-        value_occurrences: 0,
-        ..limits(10_000)
-    };
+    let denied = filament_exact::Bounds::new(
+        ValueLimits {
+            value_occurrences: 0,
+            ..limits()
+        },
+        filament_exact::Cancel::new(),
+    );
     let run = run_clause_entry(
         &no_package(),
         request,
         Vec::new(),
-        scalar,
+        &denied,
         SessionLimits::default(),
     );
     assert!(matches!(
         run.evaluation().outcome,
-        FamilyOutcome::Evaluated(Outcome::Incomplete(_))
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit { .. }))
     ));
-    assert!(run.charges.is_empty(), "the denied charge is unrecorded");
     assert_eq!(environment.reports().len(), 1);
 }
 
 /// `history(r, past)` over the literal reference `r`: the body, and the arena
 /// index of the history node.
-fn history_expression(object: &ObjectReference) -> (CheckedExpression, usize) {
+fn history_expression(object: &ObjectReference) -> (Arc<CheckedExpression>, usize) {
     let mut body = Body::new();
     let operand = body.literal(
-        Value::Reference(object.clone()),
+        Value::Reference(copy_reference(&object)),
         ValueType::Reference(object_type()),
     );
     let node = body.add(
@@ -335,22 +343,22 @@ fn history_returns_the_value_the_environment_holds_with_no_charge() {
     let object = reference("r");
     let (expression, index) = history_expression(&object);
     for regime in REGIMES {
-        let own = Arc::new(StubEnvironment::default().own_history(object.clone(), "past", int(7)));
-        let run = run_with(
-            expression_request(&expression, regime).with_environment(own),
-            10_000,
-        );
+        let own = Arc::new(StubEnvironment::default().own_history(
+            copy_reference(&object),
+            "past",
+            int(7),
+        ));
+        let run = run_with(expression_request(&expression, regime).with_environment(own));
         assert_eq!(
             completed_int(run.evaluation()),
             Some(term::big(7)),
             "{regime:?}"
         );
-        assert!(run.charges.is_empty(), "{regime:?}");
     }
     // The read map's side: the pre side holds 5 where the own side holds 7.
     let both = Arc::new(
         StubEnvironment::default()
-            .own_history(object.clone(), "past", int(7))
+            .own_history(copy_reference(&object), "past", int(7))
             .pre_history(object, "past", int(5)),
     );
     let read_map: ReadMap = [(location(index), Observation::Pre)].into_iter().collect();
@@ -358,7 +366,6 @@ fn history_returns_the_value_the_environment_holds_with_no_charge() {
         expression_request(&expression, Regime::Clause)
             .with_environment(both)
             .with_read_map(read_map),
-        10_000,
     );
     assert_eq!(completed_int(run.evaluation()), Some(term::big(5)));
 }
@@ -370,10 +377,8 @@ fn history_without_a_value_is_refused_naming_the_field() {
     let (expression, index) = history_expression(&object);
     let environment = Arc::new(StubEnvironment::default());
     for regime in REGIMES {
-        let run = run_with(
-            expression_request(&expression, regime).with_environment(environment.clone()),
-            10_000,
-        );
+        let run =
+            run_with(expression_request(&expression, regime).with_environment(environment.clone()));
         let evaluation = run.evaluation();
         let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) = &evaluation.outcome
         else {
@@ -391,7 +396,6 @@ fn history_without_a_value_is_refused_naming_the_field() {
             Some(BTreeMap::from([("history", "past".to_owned())]))
         );
         assert_eq!(evaluation.location, Some(location(index)), "{regime:?}");
-        assert!(run.charges.is_empty(), "{regime:?}");
     }
 }
 
@@ -402,7 +406,7 @@ fn history_reads_follow_the_read_map_and_report_once_in_evaluation_order() {
     let second_object = reference("second");
     let mut body = Body::new();
     let first_ref = body.literal(
-        Value::Reference(first_object.clone()),
+        Value::Reference(copy_reference(&first_object)),
         ValueType::Reference(object_type()),
     );
     let first = body.add(
@@ -414,7 +418,7 @@ fn history_reads_follow_the_read_map_and_report_once_in_evaluation_order() {
         ValueType::Integer,
     );
     let second_ref = body.literal(
-        Value::Reference(second_object.clone()),
+        Value::Reference(copy_reference(&second_object)),
         ValueType::Reference(object_type()),
     );
     let second = body.add(
@@ -435,17 +439,16 @@ fn history_reads_follow_the_read_map_and_report_once_in_evaluation_order() {
     .collect();
     let environment = Arc::new(
         StubEnvironment::default()
-            .own_history(first_object.clone(), "first", int(10))
-            .own_history(second_object.clone(), "second", int(20))
-            .pre_history(first_object.clone(), "first", int(1))
-            .pre_history(second_object.clone(), "second", int(2)),
+            .own_history(copy_reference(&first_object), "first", int(10))
+            .own_history(copy_reference(&second_object), "second", int(20))
+            .pre_history(copy_reference(&first_object), "first", int(1))
+            .pre_history(copy_reference(&second_object), "second", int(2)),
     );
 
     let clause_run = run_with(
         expression_request(&expression, Regime::Clause)
             .with_read_map(read_map.clone())
             .with_environment(environment.clone()),
-        10_000,
     );
     assert_eq!(completed_int(clause_run.evaluation()), Some(term::big(3)));
     assert_eq!(
@@ -455,7 +458,7 @@ fn history_reads_follow_the_read_map_and_report_once_in_evaluation_order() {
                 Side::Pre,
                 Observation::Pre,
                 ObservedRead::Field {
-                    object: first_object.clone(),
+                    object: copy_reference(&first_object),
                     owner: object_type(),
                     attribute: "first".into(),
                 },
@@ -464,7 +467,7 @@ fn history_reads_follow_the_read_map_and_report_once_in_evaluation_order() {
                 Side::Pre,
                 Observation::Pre,
                 ObservedRead::Field {
-                    object: second_object.clone(),
+                    object: copy_reference(&second_object),
                     owner: object_type(),
                     attribute: "second".into(),
                 },
@@ -474,16 +477,15 @@ fn history_reads_follow_the_read_map_and_report_once_in_evaluation_order() {
 
     let value_environment = Arc::new(
         StubEnvironment::default()
-            .own_history(first_object.clone(), "first", int(10))
-            .own_history(second_object.clone(), "second", int(20))
-            .pre_history(first_object.clone(), "first", int(1))
-            .pre_history(second_object.clone(), "second", int(2)),
+            .own_history(copy_reference(&first_object), "first", int(10))
+            .own_history(copy_reference(&second_object), "second", int(20))
+            .pre_history(copy_reference(&first_object), "first", int(1))
+            .pre_history(copy_reference(&second_object), "second", int(2)),
     );
     let value_run = run_with(
         expression_request(&expression, Regime::Value)
             .with_read_map(read_map)
             .with_environment(value_environment.clone()),
-        10_000,
     );
     assert_eq!(completed_int(value_run.evaluation()), Some(term::big(30)));
     assert_eq!(
@@ -526,14 +528,13 @@ fn the_value_entry_still_faults_for_every_clause_only_node_with_no_charge() {
         &package,
         &pre_all_instances,
         vec![int(0)],
-        limits(10_000),
+        &bounds(),
         SessionLimits::default(),
     );
     let fault = CallFailure::Fault(InternalFault::new("filament-eval", "outside-value-family"));
     // Admission checks the clause-only kinds before its argument: the fault
     // is raised before any charge whatever the argument is.
     assert_eq!(run.failure(), &fault);
-    assert!(run.charges.is_empty());
     for expression in [
         population_objects_expression("P"),
         history_expression(&reference("r")).0,
@@ -542,11 +543,10 @@ fn the_value_entry_still_faults_for_every_clause_only_node_with_no_charge() {
             &package,
             &expression,
             Vec::new(),
-            limits(10_000),
+            &bounds(),
             SessionLimits::default(),
         );
         assert_eq!(run.failure(), &fault);
-        assert!(run.charges.is_empty());
     }
 }
 
@@ -623,21 +623,19 @@ fn an_unhandled_node_is_unsupported_in_clause_node_order_before_any_charge() {
             &package,
             expression_request(&callee_first, regime),
             vec![int(1)],
-            limits(10_000),
+            &bounds(),
             SessionLimits::default(),
         );
         assert_eq!(unsupported_form(&run), "seq", "{regime:?}");
-        assert!(run.charges.is_empty());
         let named_first = build(true);
         let run = run_clause_entry(
             &package,
             expression_request(&named_first, regime),
             vec![int(1)],
-            limits(10_000),
+            &bounds(),
             SessionLimits::default(),
         );
         assert_eq!(unsupported_form(&run), "named_population", "{regime:?}");
-        assert!(run.charges.is_empty());
     }
 
     // A body form scans only from its root: rooted at the call, the sibling
@@ -647,16 +645,15 @@ fn an_unhandled_node_is_unsupported_in_clause_node_order_before_any_charge() {
     let x = body.local(0, ValueType::Integer);
     let call = body.call(0, vec![x]);
     body.arithmetic(Arithmetic::Add, named, call);
-    let body = body.finish();
+    let body = Arc::new(body.finish());
     let run = run_clause_entry(
         &package,
         clause_support::body_request_at(0, &body, call, vec![Some(int(1))], 2, Regime::Clause),
         Vec::new(),
-        limits(10_000),
+        &bounds(),
         SessionLimits::default(),
     );
     assert_eq!(unsupported_form(&run), "seq");
-    assert!(run.charges.is_empty());
 }
 
 #[test]
@@ -669,7 +666,7 @@ fn a_body_form_evaluates_over_its_frame_from_a_subnode() {
     let sum = body.arithmetic(Arithmetic::Add, first, second);
     let hundred = body.int(100);
     body.arithmetic(Arithmetic::Add, sum, hundred);
-    let body = body.finish();
+    let body = Arc::new(body.finish());
     for regime in REGIMES {
         let run = run_clause_entry(
             &no_package(),
@@ -682,7 +679,7 @@ fn a_body_form_evaluates_over_its_frame_from_a_subnode() {
                 regime,
             ),
             Vec::new(),
-            limits(10_000),
+            &bounds(),
             SessionLimits::default(),
         );
         assert_eq!(
@@ -696,11 +693,10 @@ fn a_body_form_evaluates_over_its_frame_from_a_subnode() {
         &no_package(),
         body_request(0, &body, Vec::new(), 2, Regime::Clause),
         vec![int(1)],
-        limits(10_000),
+        &bounds(),
         SessionLimits::default(),
     );
     assert!(matches!(run.failure(), CallFailure::Input(_)));
-    assert!(run.charges.is_empty());
 }
 
 #[test]
@@ -728,11 +724,10 @@ fn an_unhandled_node_in_an_imported_callee_is_unsupported_before_any_charge() {
             &mut registry,
             expression_request(&expression, regime),
             vec![int(1)],
-            limits(10_000),
+            &bounds(),
             SessionLimits::default(),
         );
         assert_eq!(unsupported_form(&run), "seq", "{regime:?}");
-        assert!(run.charges.is_empty(), "{regime:?}");
     }
 }
 
@@ -771,7 +766,7 @@ fn a_callee_the_closure_does_not_hold_is_a_fault_before_any_charge() {
                 &package,
                 expression_request(&expression, regime),
                 vec![int(1)],
-                limits(10_000),
+                &bounds(),
                 SessionLimits::default(),
             );
             assert_eq!(
@@ -779,7 +774,6 @@ fn a_callee_the_closure_does_not_hold_is_a_fault_before_any_charge() {
                 &CallFailure::Fault(InternalFault::new("filament-eval", invariant)),
                 "{regime:?}"
             );
-            assert!(run.charges.is_empty(), "{regime:?}");
         }
     }
 }
@@ -789,8 +783,6 @@ fn a_callee_the_closure_does_not_hold_is_a_fault_before_any_charge() {
 fn clause_nodes_evaluate_in_both_regimes_and_fault_through_the_value_entry() {
     let object = reference("r");
     let member = reference("a");
-    let (_, member_charges) = kernel_formation(std::slice::from_ref(&member));
-
     let wrapped = {
         let mut body = Body::new();
         let (one, two) = (body.int(1), body.int(2));
@@ -808,7 +800,7 @@ fn clause_nodes_evaluate_in_both_regimes_and_fault_through_the_value_entry() {
 
     for regime in REGIMES {
         // Pre returns its operand's value.
-        let run = run_with(expression_request(&wrapped, regime), 10_000);
+        let run = run_with(expression_request(&wrapped, regime));
         assert_eq!(
             completed_int(run.evaluation()),
             Some(term::big(3)),
@@ -817,24 +809,22 @@ fn clause_nodes_evaluate_in_both_regimes_and_fault_through_the_value_entry() {
 
         // PopulationObjects forms the environment's members.
         let environment = Arc::new(
-            StubEnvironment::default().own_population(population("P"), vec![member.clone()]),
+            StubEnvironment::default()
+                .own_population(population("P"), vec![copy_reference(&member)]),
         );
-        let run = run_with(
-            expression_request(&objects, regime).with_environment(environment),
-            10_000,
-        );
+        let run = run_with(expression_request(&objects, regime).with_environment(environment));
         assert!(matches!(
             run.evaluation().outcome,
             FamilyOutcome::Evaluated(Outcome::Completed(_))
         ));
-        assert_eq!(run.charges, member_charges, "{regime:?}");
 
         // History returns its value, and a missing one the named cause.
-        let held = Arc::new(StubEnvironment::default().own_history(object.clone(), "past", int(7)));
-        let run = run_with(
-            expression_request(&history, regime).with_environment(held),
-            10_000,
-        );
+        let held = Arc::new(StubEnvironment::default().own_history(
+            copy_reference(&object),
+            "past",
+            int(7),
+        ));
+        let run = run_with(expression_request(&history, regime).with_environment(held));
         assert_eq!(
             completed_int(run.evaluation()),
             Some(term::big(7)),
@@ -843,7 +833,6 @@ fn clause_nodes_evaluate_in_both_regimes_and_fault_through_the_value_entry() {
         let run = run_with(
             expression_request(&history, regime)
                 .with_environment(Arc::new(StubEnvironment::default())),
-            10_000,
         );
         let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) =
             &run.evaluation().outcome
@@ -856,9 +845,8 @@ fn clause_nodes_evaluate_in_both_regimes_and_fault_through_the_value_entry() {
         );
 
         // NamedPopulation is the typed Unsupported entry, before any charge.
-        let run = run_with(expression_request(&named, regime), 10_000);
+        let run = run_with(expression_request(&named, regime));
         assert_eq!(unsupported_form(&run), "named_population", "{regime:?}");
-        assert!(run.charges.is_empty());
     }
 
     // Through the value entry each of the four faults, with no charge.
@@ -868,10 +856,9 @@ fn clause_nodes_evaluate_in_both_regimes_and_fault_through_the_value_entry() {
             &no_package(),
             expression,
             Vec::new(),
-            limits(10_000),
+            &bounds(),
             SessionLimits::default(),
         );
         assert_eq!(run.failure(), &fault);
-        assert!(run.charges.is_empty());
     }
 }

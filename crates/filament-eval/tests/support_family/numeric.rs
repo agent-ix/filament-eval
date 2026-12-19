@@ -297,7 +297,6 @@ use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::quantity::UnitTable;
 use filament_semantic_value::unit::{DimensionNode, NominalDeclaration, UnitGraph, UnitNode};
 
-
 /// The unit `s`, the canonical root of the base dimension `T`.
 pub fn second() -> UnitId {
     unit_graph()
@@ -348,8 +347,7 @@ fn unit_graph() -> UnitGraph {
 
 /// A type environment whose unit table holds `s` and `ms`.
 pub fn unit_types() -> TypeEnvironment {
-    let table = UnitTable::declared(&unit_graph(), &bounds(), &storage())
-        .expect("a unit table");
+    let table = UnitTable::declared(&unit_graph(), &bounds(), &storage()).expect("a unit table");
     TypeEnvironment::default().with_units(table)
 }
 
@@ -377,7 +375,9 @@ pub fn quantity_node(body: &mut Body, kind: NodeKind<NodeId>, unit: UnitId) -> N
 /// The quantity a completed evaluation holds.
 pub fn quantity_result(evaluation: &Evaluation) -> Option<Quantity> {
     match &evaluation.outcome {
-        FamilyOutcome::Evaluated(Outcome::Completed(Value::Quantity(value))) => value.checked_copy(&bounds(), &storage()).ok(),
+        FamilyOutcome::Evaluated(Outcome::Completed(Value::Quantity(value))) => {
+            value.checked_copy(&bounds(), &storage()).ok()
+        }
         _ => None,
     }
 }

@@ -22,8 +22,8 @@ use filament_eval::interp::env::{ClosureEnvironment, ObservedRead, QueryAnswer, 
 use filament_eval::interp::input::InterpInput;
 use filament_eval::interp::view::UnitView;
 use filament_eval::interp::FunctionClosure;
-use filament_eval::{CallFailure, Evaluation, Registry, SessionLimits};
 use filament_eval::Exec;
+use filament_eval::{CallFailure, Evaluation, Registry, SessionLimits};
 use filament_exact::{
     Bounds, CollectionKind, CollectionType, EffectiveId, ObjectId, ObjectReference,
     OriginalDeclarationKey, PopulationId, UniverseId, Value, ValueType,
@@ -56,8 +56,7 @@ pub fn reference(name: &str) -> ObjectReference {
     ObjectReference::construct(
         UniverseId::construct(key(900), &bounds(), &storage()).expect("a fixture universe"),
         object_type(),
-        ObjectId::construct(name.into(), &bounds(), &storage())
-            .expect("a fixture object name"),
+        ObjectId::construct(name.into(), &bounds(), &storage()).expect("a fixture object name"),
         &bounds(),
         &storage(),
     )

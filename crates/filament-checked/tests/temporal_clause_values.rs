@@ -2,13 +2,15 @@
 //! FR-400's span-free temporal clause values.
 #![cfg(feature = "construct")]
 
+mod common;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::construct;
 use filament_checked::model::temporal::{
     Activation, ModelTimeBinding, TemporalClaim, TemporalProfile, TimeSourceKind,
 };
-use filament_exact::{EffectiveId, Integer, OriginalDeclarationKey, Rational};
+use filament_exact::{Integer, Rational};
 use filament_semantic_value::bound::DomainKind;
 use filament_semantic_value::fairness::FairnessKind;
 use ix_trace_rs::trace;
@@ -16,7 +18,7 @@ use ix_trace_rs::trace;
 #[trace("FR-400-AC-8")]
 #[test]
 fn temporal_clause_values_preserve_profile_claim_and_clock_data() {
-    let object = EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "counter"));
+    let object = common::effective("fixture", "counter");
     let population = construct::population_domain(object.clone(), 2, Some(7));
     let temporal_claim: TemporalClaim = construct::temporal_claim(
         BTreeMap::from([((0, vec![1, 3]), DomainKind::Integer)]),
@@ -29,7 +31,7 @@ fn temporal_clause_values_preserve_profile_claim_and_clock_data() {
         "counter-model".to_owned(),
         TimeSourceKind::Tick {
             operation: "advance".to_owned(),
-            period: Rational::from_integer(Integer::from(3_i64)),
+            period: period(),
         },
         "seconds".to_owned(),
     );
@@ -63,7 +65,18 @@ fn temporal_clause_values_preserve_profile_claim_and_clock_data() {
         clock.source(),
         &TimeSourceKind::Tick {
             operation: "advance".to_owned(),
-            period: Rational::from_integer(Integer::from(3_i64)),
+            period: period(),
         }
     );
+}
+
+/// The exact period `3/1`.
+fn period() -> Rational {
+    Rational::from_parts(
+        &Integer::from(3_i64),
+        &Integer::from(1_i64),
+        &common::bounds(),
+        &common::storage(),
+    )
+    .expect("an exact period")
 }

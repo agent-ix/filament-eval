@@ -7,16 +7,16 @@ use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex};
 
 use filament_eval::{
-    Admission, Body, BodyFactory, BodyFailure, Evaluation, Exec, FamilyOutcome, LiveContext, Registry,
-    Resume, SessionLimits, StopAtStep, Transition,
+    Admission, Body, BodyFactory, BodyFailure, Evaluation, Exec, FamilyOutcome, LiveContext,
+    Registry, Resume, SessionLimits, StopAtStep, Transition,
 };
 use filament_exact::{CancelCause, Integer, LimitKind, Needed, Outcome, Stop, Value};
 use ix_trace_rs::trace;
 use support::{
-    add, bounds, completed_int, dups, exec, host_b, int, live_child_three, live_child_two, live_done_three,
-    live_done_two, native_carry_call, native_chain, native_nested_fit, native_nested_over,
-    native_peak_then_call, nested_fit_child, nested_over_child, signature_of_arity, site,
-    Toy,
+    add, bounds, completed_int, dups, exec, host_b, int, live_child_three, live_child_two,
+    live_done_three, live_done_two, native_carry_call, native_chain, native_nested_fit,
+    native_nested_over, native_peak_then_call, nested_fit_child, nested_over_child,
+    signature_of_arity, site, Toy,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -608,7 +608,10 @@ fn interpreted_and_registry_paths_agree_for_three_occurrence_child_frames() {
             FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit { .. }))
         ));
     }
-    assert_eq!(live_stop_of(&native_stopped), live_stop_of(&registry_stopped));
+    assert_eq!(
+        live_stop_of(&native_stopped),
+        live_stop_of(&registry_stopped)
+    );
     assert_eq!(depth(&registry_stopped), 1);
     assert_eq!(native_stopped.location, registry_stopped.location);
     assert_eq!(

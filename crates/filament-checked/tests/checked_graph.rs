@@ -2,6 +2,8 @@
 //! The checked graph's lookups, their charges and its constructed content.
 #![cfg(feature = "construct")]
 
+mod common;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -19,7 +21,7 @@ use filament_checked::model::time_unit::TimeUnitScale;
 use filament_checked::node::{CheckedLiteral, NodeKind};
 use filament_checked::{CheckedBody, CheckedGraph};
 use filament_exact::{
-    EffectiveId, Identifier, NodeKey, Origin, OriginalDeclarationKey, PathSegment, Rational, Role,
+    Integer, NodeKey, Origin, Rational,
     Value, ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
@@ -31,7 +33,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use ix_trace_rs::trace;
 
 fn node(name: &str) -> NodeKey {
-    NodeKey::new("pkg", vec![PathSegment::Text(name.to_owned())], 0).expect("a node key")
+    common::node_key("pkg", name, 0)
 }
 
 fn declaration(name: &str) -> DeclarationKey {
@@ -42,7 +44,7 @@ fn declaration(name: &str) -> DeclarationKey {
 }
 
 fn origin(ordinal: u64) -> Origin {
-    Origin::new(Role::new("expression"), ordinal)
+    common::origin("expression", ordinal)
 }
 
 /// A location whose owner name is `f`, so each side of a comparison costs one
@@ -562,15 +564,17 @@ fn join_function_and_protocol_key_lookups_admit_their_work() {
 #[trace("FR-230-AC-5", "FR-400-AC-76")]
 #[test]
 fn a_time_unit_resolves_in_the_checkers_order() {
-    let scale = Rational::from_integer(filament_exact::Integer::from(60_i64));
-    let units = BTreeMap::from([
-        ("minute".to_owned(), Some(scale.clone())),
-        ("metre".to_owned(), None),
-        ("lib::tick".to_owned(), Some(scale.clone())),
-    ]);
+    let scale = sixty();
+    let units = || {
+        BTreeMap::from([
+            ("minute".to_owned(), Some(sixty())),
+            ("metre".to_owned(), None),
+            ("lib::tick".to_owned(), Some(sixty())),
+        ])
+    };
     let mut owned = parts("pkg");
     owned.time_units =
-        construct::time_unit_table(false, BTreeSet::from(["lib".to_owned()]), units.clone());
+        construct::time_unit_table(false, BTreeSet::from(["lib".to_owned()]), units());
     let owned = graph(owned);
     assert_eq!(
         owned.time_unit_scale("minute"),
@@ -582,7 +586,7 @@ fn a_time_unit_resolves_in_the_checkers_order() {
     );
     assert_eq!(owned.time_unit_scale("lib::none"), TimeUnitScale::Unknown);
 
-    let base = construct::time_unit_table(true, BTreeSet::new(), units);
+    let base = construct::time_unit_table(true, BTreeSet::new(), units());
     assert_eq!(base.scale("minute"), TimeUnitScale::Scale(&scale));
     assert_eq!(base.scale("metre"), TimeUnitScale::Unreadable);
     assert_eq!(base.scale("hour"), TimeUnitScale::Unknown);
@@ -590,9 +594,9 @@ fn a_time_unit_resolves_in_the_checkers_order() {
 
 #[test]
 fn an_alias_two_packages_bind_names_no_model() {
-    let population = Identifier::new("accounts").expect("an identifier");
+    let population = common::identifier("accounts");
     let domain = construct::population_domain(
-        EffectiveId::new(None, OriginalDeclarationKey::new("source", "Account")),
+        common::effective("source", "Account"),
         0,
         None,
     );
@@ -703,7 +707,7 @@ fn stack_safe_decodable_argument_matches_recursive() {
                 "{value_type:?}"
             );
             decodable += usize::from(decodable_argument(&value_type));
-            value_type = ValueType::option(value_type);
+            value_type = option(value_type);
         }
     }
     assert_eq!(decodable, 3 * 8);
@@ -715,7 +719,7 @@ fn stack_safe_decodable_argument_deep() {
     std::thread::Builder::new()
         .stack_size(512 * 1024)
         .spawn(|| {
-            let deep = |leaf| (0..100_000).fold(leaf, |inner, _| ValueType::option(inner));
+            let deep = |leaf| (0..100_000).fold(leaf, |inner, _| option(inner));
             assert!(decodable_argument(&deep(ValueType::Integer)));
             assert!(!decodable_argument(&deep(ValueType::Uuid)));
         })
@@ -729,4 +733,20 @@ fn a_graph_writes_debug_text_without_its_identity_token() {
     let text = format!("{:?}", graph(points()));
     assert!(text.contains("CheckedGraph"), "{text}");
     assert!(!text.contains("GraphIdentity"), "{text}");
+}
+
+/// The rational `60`.
+fn sixty() -> Rational {
+    Rational::from_parts(
+        &Integer::from(60_i64),
+        &Integer::from(1_i64),
+        &common::bounds(),
+        &common::storage(),
+    )
+    .expect("a rational")
+}
+
+/// `Option<payload>` under generous bounds.
+fn option(payload: ValueType) -> ValueType {
+    ValueType::option(payload, &common::bounds(), &common::storage()).expect("an option type")
 }

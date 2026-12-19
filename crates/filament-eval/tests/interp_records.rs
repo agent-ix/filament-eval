@@ -198,7 +198,9 @@ fn option_some_wraps_its_payload() {
 /// The integer a present slot holds.
 fn present_int(slot: &FieldValue) -> Option<filament_exact::Integer> {
     match slot {
-        FieldValue::Present(Value::Integer(value)) => value.checked_copy(&term::bounds(), &term::storage()).ok(),
+        FieldValue::Present(Value::Integer(value)) => {
+            value.checked_copy(&term::bounds(), &term::storage()).ok()
+        }
         _ => None,
     }
 }

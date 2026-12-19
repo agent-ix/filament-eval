@@ -398,8 +398,7 @@ impl CheckedClosure for Toy {
     type Task = (Task, Vec<Value>);
 
     fn admits_signature(&self, callable: &NodeKey, expected: &Signature) -> Option<bool> {
-        Self::admitted(callable)
-            .then(|| *expected == signature_of_arity(Self::arity(callable)))
+        Self::admitted(callable).then(|| *expected == signature_of_arity(Self::arity(callable)))
     }
 
     fn root_call_site(&self, callable: &NodeKey) -> Option<ExpressionLocation> {
@@ -614,9 +613,9 @@ impl CheckedClosure for Toy {
             Task::RecursiveUndefined => match delivered {
                 Some(child) => Ok(Transition::Done(child)),
                 None if argument <= 1 => Ok(Transition::Done(Evaluation {
-                    outcome: FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
-                        Undefined::DivisionByZero,
-                    )))),
+                    outcome: FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+                        SemanticStop::Undefined(Undefined::DivisionByZero),
+                    ))),
                     location: Some(site()),
                     losses: Vec::new(),
                     stop: None,
@@ -644,53 +643,43 @@ impl CheckedClosure for Toy {
                     site: site(),
                 }))
             }
-            Task::LiveOpen => {
-                match context.open(&Integer::from(4_u64)) {
-                    Ok(occurrences) => {
-                        context.close(occurrences);
-                        Ok(Transition::Done(Evaluation::completed(int(context.live()))))
-                    }
-                    Err(stop) => Ok(Transition::Done(Evaluation {
-                        outcome: FamilyOutcome::Evaluated(Outcome::Stopped(stop)),
-                        location: Some(site()),
-                        losses: Vec::new(),
-                        stop: None,
-                        peak_live_occurrences: 0,
-                    })),
+            Task::LiveOpen => match context.open(&Integer::from(4_u64)) {
+                Ok(occurrences) => {
+                    context.close(occurrences);
+                    Ok(Transition::Done(Evaluation::completed(int(context.live()))))
                 }
-            }
+                Err(stop) => Ok(Transition::Done(Evaluation {
+                    outcome: FamilyOutcome::Evaluated(Outcome::Stopped(stop)),
+                    location: Some(site()),
+                    losses: Vec::new(),
+                    stop: None,
+                    peak_live_occurrences: 0,
+                })),
+            },
             Task::NestedCall {
                 callable,
                 arguments: nested_arguments,
                 open_occurrences,
             } => {
                 let opened = match open_occurrences {
-                    Some(occurrences) => {
-                        match context.open(&Integer::from(*occurrences)) {
-                            Ok(opened) => Some(opened),
-                            Err(stop) => {
-                                return Ok(Transition::Done(Evaluation {
-                                    outcome: FamilyOutcome::Evaluated(Outcome::Stopped(stop)),
-                                    location: Some(site()),
-                                    losses: Vec::new(),
-                                    stop: None,
-                                    peak_live_occurrences: 0,
-                                }));
-                            }
+                    Some(occurrences) => match context.open(&Integer::from(*occurrences)) {
+                        Ok(opened) => Some(opened),
+                        Err(stop) => {
+                            return Ok(Transition::Done(Evaluation {
+                                outcome: FamilyOutcome::Evaluated(Outcome::Stopped(stop)),
+                                location: Some(site()),
+                                losses: Vec::new(),
+                                stop: None,
+                                peak_live_occurrences: 0,
+                            }));
                         }
-                    }
+                    },
                     None => None,
                 };
                 let limits = context.nested();
                 let mut registry = filament_eval::Registry::new(Toy::default());
                 let nested = registry
-                    .begin_call(
-                        callable.clone(),
-                        dups(nested_arguments),
-                        limits,
-                        &(),
-                        exec,
-                    )
+                    .begin_call(callable.clone(), dups(nested_arguments), limits, &(), exec)
                     .map_err(|_| fault("nested-call-not-admitted"))?
                     .run()
                     .map_err(|_| fault("nested-call-failed"))?;
@@ -757,9 +746,9 @@ impl CheckedClosure for Toy {
                 peak_live_occurrences: 0,
             })),
             Task::Boom => Ok(Transition::Done(Evaluation {
-                outcome: FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
-                        Undefined::DivisionByZero,
-                    )))),
+                outcome: FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+                    SemanticStop::Undefined(Undefined::DivisionByZero),
+                ))),
                 location: Some(site()),
                 losses: Vec::new(),
                 stop: None,
@@ -771,12 +760,12 @@ impl CheckedClosure for Toy {
             .iter()
             .sum())))),
             Task::Refuse => Ok(Transition::Done(Evaluation {
-                outcome: FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
-                    Refusal::IeeeNanPayloadNotRepresentable {
+                outcome: FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+                    SemanticStop::Refused(Refusal::IeeeNanPayloadNotRepresentable {
                         target: IeeeWidth::Binary32,
                         source: IeeeWidth::Binary64,
-                    },
-                    )))),
+                    }),
+                ))),
                 location: Some(site()),
                 losses: Vec::new(),
                 stop: None,

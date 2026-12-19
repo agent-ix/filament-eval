@@ -58,3 +58,42 @@ pub fn node_key(package: &str, segment: &str, ordinal: u64) -> filament_exact::N
     )
     .expect("a node key")
 }
+
+/// A role with the given spelling.
+pub fn role(name: &str) -> filament_exact::Role {
+    filament_exact::Role::construct(name.into(), &bounds(), &storage()).expect("a role")
+}
+
+/// An origin with the given role spelling and ordinal.
+pub fn origin(role_name: &str, ordinal: u64) -> filament_exact::Origin {
+    filament_exact::Origin::construct(role(role_name), ordinal, &bounds(), &storage())
+        .expect("an origin")
+}
+
+/// A lexical identifier.
+pub fn identifier(text: &str) -> filament_exact::Identifier {
+    filament_exact::Identifier::construct(text.to_owned(), &bounds(), &storage())
+        .expect("a valid identifier")
+}
+
+/// An integer interval `[low, high]`.
+pub fn interval(low: i64, high: i64) -> filament_exact::IntegerInterval {
+    filament_exact::IntegerInterval::construct(
+        filament_exact::Integer::from(low),
+        filament_exact::Integer::from(high),
+        &bounds(),
+        &storage(),
+    )
+    .expect("a non-empty interval")
+}
+
+/// The rational `value / 1`.
+pub fn rational(value: i64) -> filament_exact::Rational {
+    filament_exact::Rational::from_parts(
+        &filament_exact::Integer::from(value),
+        &filament_exact::Integer::from(1_i64),
+        &bounds(),
+        &storage(),
+    )
+    .expect("a rational")
+}

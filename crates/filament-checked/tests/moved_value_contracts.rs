@@ -2,6 +2,8 @@
 //! FR-400 source-free checked values retain evaluator-readable data.
 #![cfg(feature = "construct")]
 
+mod common;
+
 use std::collections::BTreeMap;
 
 use filament_checked::construct;
@@ -30,7 +32,7 @@ use filament_checked::model::timed::{
 };
 use filament_checked::node::{CheckedLiteral, NodeKind};
 use filament_exact::{
-    EffectiveId, Identifier, Integer, NodeKey, OriginalDeclarationKey, PathSegment, Rational, Value,
+    NodeKey, PathSegment, Rational, Value,
 };
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner, OperationClauseKind};
 use filament_semantic_value::protocol::{ChannelCapacity, ChannelDelivery, ChannelOverflow};
@@ -45,7 +47,7 @@ fn protocol_node_identity_keeps_downstream_const_patterns() {
 }
 
 fn node(name: &str) -> NodeKey {
-    NodeKey::new("fixture", vec![PathSegment::Text(name.to_owned())], 0).unwrap()
+    common::node_key("fixture", name, 0)
 }
 
 fn key(name: &str) -> DeclarationKey {
@@ -58,12 +60,12 @@ fn key(name: &str) -> DeclarationKey {
 fn operation(name: &str) -> OperationKey {
     OperationKey {
         declaring: key("Counter"),
-        operation: Identifier::new(name).expect("fixture operation identifier"),
+        operation: common::identifier(name),
     }
 }
 
 fn rational(value: i64) -> Rational {
-    Rational::from_integer(Integer::from(value))
+    common::rational(value)
 }
 
 fn boolean_body(owner: &str) -> (filament_checked::node::CheckedBody, ExpressionLocation) {
@@ -83,7 +85,7 @@ fn boolean_body(owner: &str) -> (filament_checked::node::CheckedBody, Expression
 fn occurrence(name: &str) -> filament_semantic_value::provenance::OccurrenceKey {
     filament_semantic_value::provenance::OccurrenceKey::new(
         node(name),
-        filament_exact::Origin::new(filament_exact::Role::new("claim"), 0),
+        common::origin("claim", 0),
     )
 }
 
@@ -129,7 +131,7 @@ fn expression_construct_preserves_parameter_order_body_and_slots() {
 fn operation_clause_construct_preserves_position_observations_and_result_flag() {
     let (body, location) = boolean_body("operation clause");
     let observations = construct::observations(vec![(location.clone(), Observation::Post)]);
-    let declaring = EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "Counter"));
+    let declaring = common::effective("fixture", "Counter");
     let clause: CheckedOperationClause = construct::checked_operation_clause(
         key("increment"),
         declaring.clone(),
@@ -167,7 +169,7 @@ fn operation_clause_construct_preserves_position_observations_and_result_flag() 
 #[trace("FR-400-AC-8")]
 #[test]
 fn plan_construct_preserves_identity_declarations_and_order() {
-    let object = EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "Counter"));
+    let object = common::effective("fixture", "Counter");
     let operation = construct::plan_operation(
         object.clone(),
         "advance".to_owned(),
@@ -327,7 +329,7 @@ fn protocol_channel_construct_preserves_each_evaluator_premise() {
     assert_eq!(channel.to(), "consumer");
     assert_eq!(channel.carries(), &filament_exact::ValueType::Integer);
     assert_eq!(channel.connection(), Some(&key("connection")));
-    assert_eq!(channel.ordering(), &CheckedOrdering::Unordered);
+    assert!(matches!(channel.ordering(), CheckedOrdering::Unordered));
     assert_eq!(channel.delivery(), ChannelDelivery::AtMostOnce);
     assert_eq!(channel.capacity(), &ChannelCapacity::Literal(4));
     assert_eq!(channel.overflow(), ChannelOverflow::Block);
@@ -489,7 +491,7 @@ fn checked_protocol_construct_preserves_subrecord_order_and_node_identities() {
     assert!(protocol.memory().parallels().is_empty());
     assert!(protocol.memory().fences().is_empty());
     assert!(protocol.memory().accesses().is_empty());
-    assert_eq!(protocol.terminal(), &CheckedTerminalMember::Any);
+    assert!(matches!(protocol.terminal(), CheckedTerminalMember::Any));
     assert_eq!(protocol.scheduling(), CheckedScheduling::Adversarial);
     assert!(
         matches!(protocol.obligations().activation(), CheckedActivation::OnEach { binder, .. } if binder == "item")
@@ -557,8 +559,8 @@ fn protocol_node_key_projection_preserves_only_evaluator_identities() {
 fn dispatch_table_projection_preserves_candidate_indices_and_receiver_order() {
     use filament_checked::model::dispatch::DispatchTable;
 
-    let first = EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "Base"));
-    let second = EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "Derived"));
+    let first = common::effective("fixture", "Base");
+    let second = common::effective("fixture", "Derived");
     let table: DispatchTable = construct::dispatch_table(
         vec![
             (
@@ -692,14 +694,14 @@ fn checked_task_sets_preserve_claim_release_and_mode_switch_order() {
     let operation_a = construct::probabilistic_operation(
         "model".to_owned(),
         key("advance"),
-        EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "Counter")),
+        common::effective("fixture", "Counter"),
         None,
         "advance".to_owned(),
     );
     let operation_b = construct::probabilistic_operation(
         "model".to_owned(),
         key("finish"),
-        EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "Counter")),
+        common::effective("fixture", "Counter"),
         None,
         "finish".to_owned(),
     );
@@ -766,7 +768,7 @@ fn probabilistic_model_preserves_values_and_declaration_order_without_sites() {
     let operation = construct::probabilistic_operation(
         "model".to_owned(),
         key("advance"),
-        EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "Counter")),
+        common::effective("fixture", "Counter"),
         None,
         "advance".to_owned(),
     );
@@ -777,7 +779,7 @@ fn probabilistic_model_preserves_values_and_declaration_order_without_sites() {
         1,
         filament_exact::ValueType::Integer,
         vec![construct::support_value(
-            CheckedLiteral(Value::Integer(Integer::from(7_i64))),
+            CheckedLiteral(Value::Integer(filament_exact::Integer::from(7_i64))),
             rational(3),
             rational(1),
         )],
@@ -839,10 +841,14 @@ fn probabilistic_model_preserves_values_and_declaration_order_without_sites() {
         model.random_parameters()[0].value_type(),
         &filament_exact::ValueType::Integer
     );
-    assert_eq!(
-        model.random_parameters()[0].support()[0].value(),
-        &CheckedLiteral(Value::Integer(Integer::from(7_i64)))
-    );
+    assert!(model.random_parameters()[0].support()[0]
+        .value()
+        .equals(
+            &CheckedLiteral(Value::Integer(filament_exact::Integer::from(7_i64))),
+            &common::bounds(),
+            &common::storage()
+        )
+        .expect("a comparison"));
     assert_eq!(
         model.random_parameters()[0].support()[0].weight(),
         &rational(3)
@@ -964,13 +970,15 @@ fn temporal_aggregate_construct_preserves_each_optional_expression_and_slots() {
 #[trace("FR-400-AC-8")]
 #[test]
 fn temporal_clause_construct_preserves_claim_formula_and_activation_projection() {
-    let formula = construct::checked_formula(
-        vec![
-            FormulaNode::Constant(false),
-            FormulaNode::Not(FormulaNodeId::from_arena_index(0)),
-        ],
-        FormulaNodeId::from_arena_index(1),
-    );
+    let formula = || {
+        construct::checked_formula(
+            vec![
+                FormulaNode::Constant(false),
+                FormulaNode::Not(FormulaNodeId::from_arena_index(0)),
+            ],
+            FormulaNodeId::from_arena_index(1),
+        )
+    };
     let claim = construct::temporal_claim(BTreeMap::new(), true, vec![], Default::default(), true);
     let clause = construct::checked_temporal_clause(
         "eventually".to_owned(),
@@ -979,7 +987,7 @@ fn temporal_clause_construct_preserves_claim_formula_and_activation_projection()
         "clock".to_owned(),
         node("clock-binding"),
         None,
-        formula.clone(),
+        formula(),
         filament_checked::model::temporal::Activation::Each { guarded: true },
         Some(("enabled".to_owned(), filament_exact::ValueType::Boolean)),
         vec![("saved".to_owned(), filament_exact::ValueType::Integer)],
@@ -990,7 +998,10 @@ fn temporal_clause_construct_preserves_claim_formula_and_activation_projection()
         BTreeMap::new(),
         None,
         false,
-    );
+        &common::bounds(),
+        &common::storage(),
+    )
+    .expect("a temporal clause");
 
     assert_eq!(clause.name(), "eventually");
     assert_eq!(clause.profile(), TemporalProfile::InfiniteTrace);
@@ -1001,7 +1012,7 @@ fn temporal_clause_construct_preserves_claim_formula_and_activation_projection()
     assert_eq!(clause.clock(), "clock");
     assert_eq!(clause.clock_binding(), &node("clock-binding"));
     assert_eq!(clause.horizon(), None);
-    assert_eq!(clause.formula().nodes(), formula.nodes());
+    assert_eq!(clause.formula().nodes(), formula().nodes());
     assert_eq!(
         clause.activation(),
         filament_checked::model::temporal::Activation::Each { guarded: true }
@@ -1173,7 +1184,7 @@ fn probabilistic_claim_activation_preserves_absent_guard() {
         None,
     );
 
-    assert_eq!(activation.guard(), None);
+    assert!(activation.guard().is_none());
     assert_eq!(activation.guard_slots(), 0);
 }
 
@@ -1205,7 +1216,7 @@ fn probabilistic_claim_activation_preserves_package_guard_and_slots() {
 #[test]
 fn probabilistic_claim_activation_preserves_source_guard_body_and_slots() {
     let (guard_body, _) = boolean_body("activation_guard");
-    let expected_body = guard_body.clone();
+    let (expected_body, _) = boolean_body("activation_guard");
     let guard = construct::checked_probabilistic_predicate(Some(guard_body), None, 4);
     let activation = construct::claim_activation(
         Some("item".to_owned()),
@@ -1214,8 +1225,8 @@ fn probabilistic_claim_activation_preserves_source_guard_body_and_slots() {
     );
 
     assert_eq!(
-        activation.guard().and_then(|predicate| predicate.body()),
-        Some(&expected_body)
+        format!("{:?}", activation.guard().and_then(|predicate| predicate.body())),
+        format!("{:?}", Some(&expected_body))
     );
     assert_eq!(activation.guard_slots(), 4);
 }
@@ -1223,7 +1234,7 @@ fn probabilistic_claim_activation_preserves_source_guard_body_and_slots() {
 #[trace("FR-400-AC-8")]
 #[test]
 fn state_graph_claim_construct_preserves_form_variant_and_outer_claim() {
-    let object = EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "Counter"));
+    let object = common::effective("fixture", "Counter");
     let target = construct::checked_state_predicate_package(construct::package_predicate(
         node("target"),
         2,
@@ -1268,7 +1279,7 @@ fn hyper_clause_construct_preserves_formula_identity_and_evaluator_order() {
     let parameter = construct::hyper_object_parameter(
         "left".to_owned(),
         "left".to_owned(),
-        EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "Counter")),
+        common::effective("fixture", "Counter"),
     );
     let quantifier = construct::checked_quantifier(
         QuantifierKind::Forall,
@@ -1276,21 +1287,25 @@ fn hyper_clause_construct_preserves_formula_identity_and_evaluator_order() {
         "left".to_owned(),
         vec![],
     );
-    let formula = construct::checked_formula(
-        vec![filament_checked::model::temporal::FormulaNode::Constant(
-            true,
-        )],
-        filament_checked::model::temporal::FormulaNodeId::from_arena_index(0),
-    );
-    let identity: HyperIdentity = construct::hyper_identity(
-        vec!["left".to_owned()],
-        vec![parameter.clone()],
-        vec![(QuantifierKind::Forall, "left".to_owned(), vec![])],
-        vec![],
-        vec![],
-        vec![operation("advance")],
-        vec![1, 3, 5],
-    );
+    let formula = || {
+        construct::checked_formula(
+            vec![filament_checked::model::temporal::FormulaNode::Constant(
+                true,
+            )],
+            filament_checked::model::temporal::FormulaNodeId::from_arena_index(0),
+        )
+    };
+    let identity = || -> HyperIdentity {
+        construct::hyper_identity(
+            vec!["left".to_owned()],
+            vec![parameter.clone()],
+            vec![(QuantifierKind::Forall, "left".to_owned(), vec![])],
+            vec![],
+            vec![],
+            vec![operation("advance")],
+            vec![1, 3, 5],
+        )
+    };
     let claim = construct::temporal_claim(BTreeMap::new(), false, vec![], Default::default(), true);
     let clause: CheckedHyperClause = construct::checked_hyper_clause(
         "same_step".to_owned(),
@@ -1298,7 +1313,7 @@ fn hyper_clause_construct_preserves_formula_identity_and_evaluator_order() {
         vec![quantifier],
         vec![parameter.clone()],
         vec![operation("advance")],
-        formula.clone(),
+        formula(),
         Some(HyperForm::Universal),
         construct::copy_group(vec![vec!["left".to_owned(), "right".to_owned()]], vec![]),
         vec![],
@@ -1306,7 +1321,7 @@ fn hyper_clause_construct_preserves_formula_identity_and_evaluator_order() {
         vec![],
         BTreeMap::new(),
         BTreeMap::from([(2, (node("package-atom"), 1))]),
-        identity.clone(),
+        identity(),
         Some(node("hyper")),
         None,
         claim.clone(),
@@ -1331,9 +1346,9 @@ fn hyper_clause_construct_preserves_formula_identity_and_evaluator_order() {
         filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
     );
     assert_eq!(clause.quantifiers().len(), 1);
-    assert_eq!(clause.parameters(), &[parameter]);
+    assert_eq!(clause.parameters(), std::slice::from_ref(&parameter));
     assert_eq!(clause.align_skip(), &[operation("advance")]);
-    assert_eq!(clause.formula().nodes(), formula.nodes());
+    assert_eq!(clause.formula().nodes(), formula().nodes());
     assert_eq!(clause.form(), Some(HyperForm::Universal));
     assert_eq!(
         clause.copy_group().classes(),
@@ -1346,10 +1361,11 @@ fn hyper_clause_construct_preserves_formula_identity_and_evaluator_order() {
         clause.package_atoms(),
         &BTreeMap::from([(2, (node("package-atom"), 1))])
     );
-    assert_eq!(clause.identity().aliases(), identity.aliases());
-    assert_eq!(clause.identity().parameters(), identity.parameters());
-    assert_eq!(clause.identity().prefix(), identity.prefix());
-    assert_eq!(clause.identity().align_skip(), identity.align_skip());
+    let expected = identity();
+    assert_eq!(clause.identity().aliases(), expected.aliases());
+    assert_eq!(clause.identity().parameters(), expected.parameters());
+    assert_eq!(clause.identity().prefix(), expected.prefix());
+    assert_eq!(clause.identity().align_skip(), expected.align_skip());
     assert_eq!(clause.identity().body(), [1, 3, 5]);
     assert_eq!(clause.node(), Some(&node("hyper")));
     assert!(clause.occurrence().is_none());
@@ -1359,13 +1375,13 @@ fn hyper_clause_construct_preserves_formula_identity_and_evaluator_order() {
 #[test]
 fn package_step_predicates_and_align_skip_build_read_and_affect_identity_equality() {
     let build = |skip: &str| {
-        let op = StepRead::Operation {
+        let op = || StepRead::Operation {
             trace: "left".to_owned(),
         };
         let predicate = construct::package_step_predicate(
             vec!["left".to_owned()],
-            vec![op.clone(), StepRead::Stutter],
-            vec![op, StepRead::Stutter],
+            vec![op(), StepRead::Stutter],
+            vec![op(), StepRead::Stutter],
             node("mu-condition"),
             2,
         );
@@ -1413,7 +1429,7 @@ fn package_step_predicates_and_align_skip_build_read_and_affect_identity_equalit
         vec![],
         BTreeMap::new(),
         BTreeMap::new(),
-        identity.clone(),
+        build("advance"),
         None,
         None,
         construct::temporal_claim(BTreeMap::new(), false, vec![], Default::default(), true),
@@ -1525,20 +1541,25 @@ fn model_relation_construct_preserves_execution_aliases_and_identity() {
 #[test]
 fn scope_projection_preserves_field_identity_and_slot_order() {
     let record = node("Record");
-    let owner = EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "Record"));
+    let owner = common::effective("fixture", "Record");
     let first = filament_checked::node::RecordField::new(record.clone(), "first");
     let second = filament_checked::node::RecordField::new(record.clone(), "second");
     let declaration = filament_semantic_value::enumeration::EnumDeclaration::new(
         node("Status"),
         true,
         vec!["Ready".to_owned(), "Done".to_owned()],
+        &common::bounds(),
+        &common::storage(),
     )
+    .expect("within bounds")
     .expect("fixture enum is admitted");
     let ready = declaration
-        .member("Ready", node("Status/Ready"))
+        .member("Ready", node("Status/Ready"), &common::bounds(), &common::storage())
+        .expect("within bounds")
         .expect("member is declared");
     let done = declaration
-        .member("Done", node("Status/Done"))
+        .member("Done", node("Status/Done"), &common::bounds(), &common::storage())
+        .expect("within bounds")
         .expect("member is declared");
     let enum_binding = construct::checked_enum_binding(
         "Status".to_owned(),
@@ -1546,8 +1567,13 @@ fn scope_projection_preserves_field_identity_and_slot_order() {
         true,
         vec![ready.clone(), done.clone()],
     );
-    let variant_id = filament_exact::VariantId::new(node("State"), "Ready")
-        .expect("fixture variant has a nonempty case name");
+    let variant_id = filament_exact::VariantId::construct(
+        node("State"),
+        "Ready".to_owned(),
+        &common::bounds(),
+        &common::storage(),
+    )
+    .expect("fixture variant has a nonempty case name");
     let variant_case =
         construct::checked_variant_case(owner.clone(), "Ready".to_owned(), variant_id.clone());
     let variant_type = construct::checked_variant_type(
@@ -1565,7 +1591,7 @@ fn scope_projection_preserves_field_identity_and_slot_order() {
     );
     let mut operations = construct::operation_table();
     construct::declare_operations(&mut operations, owner.clone(), vec![declaration_op]);
-    let selected_owner = EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "Base"));
+    let selected_owner = common::effective("fixture", "Base");
     let dispatch = filament_checked::model::dispatch::DispatchOperation {
         receiver_type: owner.clone(),
         member: "advance".to_owned(),
@@ -1577,8 +1603,7 @@ fn scope_projection_preserves_field_identity_and_slot_order() {
         table: 2,
     };
     let scope: CheckedScopeView = construct::checked_scope_view(
-        filament_semantic_value::declaration::TypeEnvironment::new([], [])
-            .expect("empty type environment is admitted"),
+        filament_semantic_value::declaration::TypeEnvironment::default(),
         vec![variant_type],
         vec![enum_binding],
         operations,
@@ -1623,7 +1648,7 @@ fn scope_projection_preserves_field_identity_and_slot_order() {
 fn timed_model_projection_preserves_nested_clock_semantics_and_order() {
     use filament_checked::model::timed::{CheckedClockField, CheckedClockWritten as Written};
 
-    let owner = EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "Timer"));
+    let owner = common::effective("fixture", "Timer");
     let first_id = filament_checked::model::timed::ClockId::from_index(0);
     let second_id = filament_checked::model::timed::ClockId::from_index(1);
     let shape = construct::clock_collection_shape(true, false, 0, Some(3), false);
@@ -1649,15 +1674,17 @@ fn timed_model_projection_preserves_nested_clock_semantics_and_order() {
         vec!["items".to_owned()],
         ClockSlotRef::Family,
     );
-    let constraint = construct::checked_clock_constraint(
-        second_id,
-        vec![ClockPlaceStep::Field("peer".to_owned())],
-        vec![ClockSlotRef::Family],
-        Some(binding.clone()),
-        ClockOp::LessOrEqual,
-        rational(8),
-        Some(2),
-    );
+    let constraint = || {
+        construct::checked_clock_constraint(
+            second_id,
+            vec![ClockPlaceStep::Field("peer".to_owned())],
+            vec![ClockSlotRef::Family],
+            Some(binding.clone()),
+            ClockOp::LessOrEqual,
+            rational(8),
+            Some(2),
+        )
+    };
     let predicate = construct::checked_timed_predicate(
         vec![
             ("self".to_owned(), filament_exact::ValueType::Boolean),
@@ -1697,7 +1724,7 @@ fn timed_model_projection_preserves_nested_clock_semantics_and_order() {
         vec![],
         vec![binding.clone()],
         false,
-        vec![constraint.clone()],
+        vec![constraint()],
         vec![],
     );
     let family = construct::checked_clock_family(vec!["items".to_owned()], true, vec![family_part]);
@@ -1708,12 +1735,16 @@ fn timed_model_projection_preserves_nested_clock_semantics_and_order() {
         vec![binding.clone()],
         vec![binding.clone()],
         true,
-        vec![constraint.clone()],
+        vec![constraint()],
         vec![family],
     );
-    let declaration = construct::operation_declaration("advance", vec![], None, Default::default());
-    let operation = construct::clause_operation(owner.clone(), declaration);
-    let guard = construct::checked_clock_guard("before".to_owned(), operation.clone(), vec![part]);
+    let operation = || {
+        construct::clause_operation(
+            owner.clone(),
+            construct::operation_declaration("advance", vec![], None, Default::default()),
+        )
+    };
+    let guard = construct::checked_clock_guard("before".to_owned(), operation(), vec![part]);
     let selection = construct::checked_clock_selection(
         vec!["items".to_owned()],
         "item".to_owned(),
@@ -1734,17 +1765,17 @@ fn timed_model_projection_preserves_nested_clock_semantics_and_order() {
         Some(2),
         vec![1, 2],
     );
-    let written = Written::Map {
+    let written = || Written::Map {
         source: Box::new(Written::Field {
             field: "items".to_owned(),
             pre: true,
         }),
         body: Box::new(Written::Fresh(vec![(first_id, rational(4))])),
     };
-    let write = construct::checked_clock_collection_write("items".to_owned(), written.clone());
+    let write = construct::checked_clock_collection_write("items".to_owned(), written());
     let resets = construct::checked_clock_resets(
         "after".to_owned(),
-        operation.clone(),
+        operation(),
         vec![reset],
         vec![write],
         vec![first_id],
@@ -1758,7 +1789,7 @@ fn timed_model_projection_preserves_nested_clock_semantics_and_order() {
         "deadline".to_owned(),
         owner.clone(),
         vec![alternative],
-        vec![constraint.clone()],
+        vec![constraint()],
         vec![binding],
         true,
     );
@@ -1767,7 +1798,7 @@ fn timed_model_projection_preserves_nested_clock_semantics_and_order() {
         node("model"),
         vec![first_clock, second_clock],
         vec![construct::checked_clock_parameter_range(
-            operation,
+            operation(),
             2,
             vec![second_id],
             vec![first_id],
@@ -1874,7 +1905,10 @@ fn timed_model_projection_preserves_nested_clock_semantics_and_order() {
     assert_eq!(resets.resets()[0].slots(), &[1, 2]);
     assert_eq!(resets.resets()[0].selection().unwrap().binder(), "item");
     assert!(resets.resets()[0].selection().unwrap().presence_condition());
-    assert_eq!(resets.writes()[0].written(), &written);
+    assert_eq!(
+        format!("{:?}", resets.writes()[0].written()),
+        format!("{:?}", written())
+    );
     assert_eq!(resets.drops(), &[first_id]);
     assert_eq!(resets.requires(), &[(second_id, true)]);
     assert_eq!(timed.invariants()[0].name(), "deadline");

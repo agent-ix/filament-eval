@@ -151,9 +151,12 @@ fn a_semantic_incomplete_cause_passes_through_the_family_arm() {
         [ValuePathStep::Member(member), ValuePathStep::Index(3)] if member == "senders"
     ));
 
-    let projected = incomplete_fields(&*carried, &support::bounds(), &support::workspace(), &mut |_| {
-        Ok::<(), core::convert::Infallible>(())
-    });
+    let projected = incomplete_fields(
+        &*carried,
+        &support::bounds(),
+        &support::workspace(),
+        &mut |_| Ok::<(), core::convert::Infallible>(()),
+    );
     assert!(matches!(projected, Ok(Ok(None))));
 }
 

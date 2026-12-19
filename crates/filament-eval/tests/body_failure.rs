@@ -4,16 +4,19 @@
 mod support;
 
 use filament_eval::{
-    Admission, Body, BodyFactory, BodyFailure, CallFailure, Evaluation, FamilyOutcome, LiveContext,
-    Progress, Registry, Resume, SessionLimits, Transition,
+    settle, settle_environment, Admission, Body, BodyFactory, BodyFailure, CallFailure, Evaluation,
+    Exec, FamilyOutcome, LiveContext, Progress, Registry, Resume, SessionLimits, Transition,
 };
-use filament_exact::{Cancel, CancelCause, Charge, ChargePoint, Meter, Outcome, Value};
+use filament_exact::{
+    CancelCause, LimitKind, Needed, Outcome, PhysicalStop, Refusal, SemanticStop, Stop,
+    StorageClass, Undefined, Value,
+};
 use filament_semantic_value::catalog::{Category, InternalFault};
 use filament_semantic_value::declaration::{
-    DeclarationCause, EnvironmentFailure, EnvironmentLimit, EnvironmentLimitKind,
-    InvalidDeclaration, StorageRequest, StorageUnit,
+    DeclarationCause, EnvironmentError, EnvironmentFailure, EnvironmentLimit, EnvironmentLimitKind,
+    InvalidDeclaration,
 };
-use support::{host_a, int, int_signature, meter, spent, Toy};
+use support::{bounds, exec, host_a, int, int_signature, Toy};
 
 #[derive(Clone)]
 struct ReturnFailure(BodyFailure);
@@ -31,11 +34,8 @@ impl Body for FailureBody {
         &mut self,
         _input: Resume,
         _context: &mut LiveContext,
-        meter: &mut Meter,
+        _exec: &mut Exec<'_>,
     ) -> Result<Transition, BodyFailure> {
-        meter
-            .charge(Charge::new(ChargePoint::IntegerArithmeticArithmetic))
-            .expect("the test meter admits the body's preceding work");
         Err(self.0.clone())
     }
 }
@@ -56,7 +56,7 @@ impl Body for FalseBody {
         &mut self,
         _input: Resume,
         _context: &mut LiveContext,
-        _meter: &mut Meter,
+        _exec: &mut Exec<'_>,
     ) -> Result<Transition, BodyFailure> {
         Ok(Transition::Done(Evaluation::completed(Value::Boolean(
             false,
@@ -65,16 +65,6 @@ impl Body for FalseBody {
 }
 
 fn environment_failures() -> Vec<(BodyFailure, Category)> {
-    let ordinary_work_limit =
-        EnvironmentFailure::Limit(EnvironmentLimit::new(EnvironmentLimitKind::WorkUnits, 8, 9));
-    let cancel = Cancel::new();
-    cancel.cancel(CancelCause::Deadline);
-    assert!(
-        cancel.poll(),
-        "the exact test handle records its cancellation"
-    );
-    let cancelled_work_limit =
-        EnvironmentFailure::Limit(EnvironmentLimit::new(EnvironmentLimitKind::WorkUnits, 8, 9));
     let ancestor_limit = EnvironmentFailure::Limit(EnvironmentLimit::new(
         EnvironmentLimitKind::AncestorSteps,
         2,
@@ -84,35 +74,26 @@ fn environment_failures() -> Vec<(BodyFailure, Category)> {
         declaration: "Pair".to_owned(),
         cause: DeclarationCause::DuplicateKey,
     });
-    let allocation = EnvironmentFailure::Allocation(StorageRequest::new(3, StorageUnit::Bytes));
-    let capacity = EnvironmentFailure::Capacity(StorageRequest::new(
-        usize::MAX,
-        StorageUnit::AdditionalElements,
-    ));
 
     vec![
         (
-            BodyFailure::fsv_environment(ordinary_work_limit, None),
+            BodyFailure::FsvEnvironment {
+                failure: ancestor_limit,
+            },
             Category::Incomplete,
         ),
         (
-            BodyFailure::fsv_environment(cancelled_work_limit, Some(&cancel)),
-            Category::Incomplete,
-        ),
-        (
-            BodyFailure::fsv_environment(ancestor_limit, Some(&cancel)),
-            Category::Incomplete,
-        ),
-        (
-            BodyFailure::fsv_environment(refusal, Some(&cancel)),
+            BodyFailure::FsvEnvironment { failure: refusal },
             Category::Refusal,
         ),
         (
-            BodyFailure::fsv_environment(allocation, Some(&cancel)),
+            BodyFailure::Allocation { requested_bytes: 3 },
             Category::Incomplete,
         ),
         (
-            BodyFailure::fsv_environment(capacity, Some(&cancel)),
+            BodyFailure::Capacity {
+                requested: Needed::Unrepresentable,
+            },
             Category::Incomplete,
         ),
         (
@@ -131,60 +112,55 @@ fn register(factory: impl BodyFactory + 'static) -> Registry<Toy> {
     registry
 }
 
-fn run_failure(failure: BodyFailure) -> (Result<Evaluation, CallFailure>, u64) {
+fn run_failure(failure: BodyFailure) -> Result<Evaluation, CallFailure> {
     let mut registry = register(ReturnFailure(failure));
-    let mut meter = meter(100);
-    let result = registry
+    let b = bounds();
+    let mut exec = exec(&b);
+    registry
         .begin_call(
             host_a(),
             vec![int(1)],
             SessionLimits::default(),
             &(),
-            &mut meter,
+            &mut exec,
         )
         .expect("the callable arguments are admitted")
-        .run();
-    (result, spent(&meter))
+        .run()
 }
 
-fn step_failure(failure: BodyFailure) -> (Result<Evaluation, CallFailure>, u64) {
+fn step_failure(failure: BodyFailure) -> Result<Evaluation, CallFailure> {
     let mut registry = register(ReturnFailure(failure));
-    let mut meter = meter(100);
-    let session = registry
+    let b = bounds();
+    let mut exec = exec(&b);
+    let mut session = registry
         .begin_call(
             host_a(),
             vec![int(1)],
             SessionLimits::default(),
             &(),
-            &mut meter,
+            &mut exec,
         )
         .expect("the callable arguments are admitted");
-    let mut session = session;
-    let result = loop {
+    loop {
         match session.step() {
             Progress::Runnable(next) => session = next,
             Progress::Terminal(result) => break result,
         }
-    };
-    (result, spent(&meter))
+    }
 }
 
 #[test]
 /// Trace: FR-401-AC-12, FR-401-AC-13, FR-485-AC-15.
-fn body_failures_preserve_variants_categories_and_prior_charges_through_run_and_step() {
+fn body_failures_preserve_variants_and_categories_through_run_and_step() {
     for (failure, category) in environment_failures() {
         for execute in [run_failure as fn(BodyFailure) -> _, step_failure] {
             let expected = failure.clone();
-            let (result, consumed) = execute(failure.clone());
+            let result = execute(failure.clone());
             let Err(CallFailure::Body(found)) = result else {
                 panic!("body failure remains a typed call failure: {result:?}");
             };
             assert_eq!(found.as_ref(), &expected, "the owner payload is unchanged");
             assert_eq!(CallFailure::Body(found).category(), category);
-            assert_eq!(
-                consumed, 2,
-                "root and prior body charges remain; failure adds none"
-            );
         }
     }
 }
@@ -193,14 +169,15 @@ fn body_failures_preserve_variants_categories_and_prior_charges_through_run_and_
 /// Trace: FR-401-AC-12, FR-485-AC-15.
 fn a_false_completed_value_is_not_a_body_failure_or_declaration_refusal() {
     let mut registry = register(ReturnFalse);
-    let mut meter = meter(100);
+    let b = bounds();
+    let mut exec = exec(&b);
     let result = registry
         .begin_call(
             host_a(),
             vec![int(1)],
             SessionLimits::default(),
             &(),
-            &mut meter,
+            &mut exec,
         )
         .expect("the callable arguments are admitted")
         .run()
@@ -210,44 +187,85 @@ fn a_false_completed_value_is_not_a_body_failure_or_declaration_refusal() {
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(false)))
     ));
     assert_eq!(result.location, None);
-    assert_eq!(spent(&meter), 1, "only the root call was charged");
 }
 
 #[test]
 /// Trace: FR-401-AC-13.
-fn fsv_cancellation_snapshot_requires_a_tripped_work_units_handle() {
-    let ordinary = BodyFailure::fsv_environment(
-        EnvironmentFailure::Limit(EnvironmentLimit::new(EnvironmentLimitKind::WorkUnits, 4, 5)),
-        None,
+fn settle_routes_physical_denials_to_failures_and_every_other_stop_to_an_outcome() {
+    let cancelled = Stop::Cancelled {
+        cause: CancelCause::Requested,
+    };
+    let value_limit = Stop::ValueLimit {
+        limit: LimitKind::IntegerBits,
+        bound: 4,
+        needed: Needed::Exact(5),
+    };
+    let semantic = Stop::Semantic(SemanticStop::Undefined(Undefined::DivisionByZero));
+    let refused = Stop::Semantic(SemanticStop::Refused(
+        Refusal::IeeeNanPayloadNotRepresentable {
+            target: filament_exact::IeeeWidth::Binary32,
+            source: filament_exact::IeeeWidth::Binary64,
+        },
+    ));
+    let workspace = Stop::Physical(PhysicalStop::WorkspaceLimit {
+        class: StorageClass::Workspace,
+        bound: 8,
+        requested: Needed::Exact(9),
+    });
+    for stop in [cancelled, value_limit, semantic, refused, workspace] {
+        assert_eq!(
+            settle(stop.clone()),
+            Ok(stop),
+            "a routable stop is an outcome"
+        );
+    }
+
+    assert_eq!(
+        settle(Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes: 3
+        })),
+        Err(BodyFailure::Allocation { requested_bytes: 3 })
     );
     assert_eq!(
-        ordinary,
-        BodyFailure::FsvEnvironment {
+        settle(Stop::Physical(PhysicalStop::Capacity {
+            requested: Needed::Unrepresentable,
+        })),
+        Err(BodyFailure::Capacity {
+            requested: Needed::Unrepresentable,
+        })
+    );
+}
+
+#[test]
+/// Trace: FR-401-AC-13.
+fn settle_environment_keeps_a_failure_and_settles_a_stop() {
+    let limit = EnvironmentFailure::Limit(EnvironmentLimit::new(
+        EnvironmentLimitKind::AncestorSteps,
+        4,
+        5,
+    ));
+    assert_eq!(
+        settle_environment(EnvironmentError::Failure(limit)),
+        Err(BodyFailure::FsvEnvironment {
             failure: EnvironmentFailure::Limit(EnvironmentLimit::new(
-                EnvironmentLimitKind::WorkUnits,
+                EnvironmentLimitKind::AncestorSteps,
                 4,
                 5,
             )),
-            cancellation: None,
-        }
+        })
     );
 
-    let cancel = Cancel::new();
-    cancel.cancel(CancelCause::Requested);
-    assert!(cancel.poll());
-    let cancelled = BodyFailure::fsv_environment(
-        EnvironmentFailure::Limit(EnvironmentLimit::new(EnvironmentLimitKind::WorkUnits, 4, 5)),
-        Some(&cancel),
+    let cancelled = Stop::Cancelled {
+        cause: CancelCause::Requested,
+    };
+    assert_eq!(
+        settle_environment(EnvironmentError::Stopped(cancelled.clone())),
+        Ok(cancelled)
     );
     assert_eq!(
-        cancelled,
-        BodyFailure::FsvEnvironment {
-            failure: EnvironmentFailure::Limit(EnvironmentLimit::new(
-                EnvironmentLimitKind::WorkUnits,
-                4,
-                5,
-            )),
-            cancellation: Some(CancelCause::Requested),
-        }
+        settle_environment(EnvironmentError::Stopped(Stop::Physical(
+            PhysicalStop::Allocation { requested_bytes: 7 }
+        ))),
+        Err(BodyFailure::Allocation { requested_bytes: 7 })
     );
 }

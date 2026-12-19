@@ -3,6 +3,8 @@
 //! table (FR-400, "What a moved record offers").
 #![cfg(all(feature = "construct", feature = "std", feature = "test-support"))]
 
+mod common;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -20,9 +22,7 @@ use filament_checked::model::type_invariant::TypeSlot;
 use filament_checked::model::type_node::CompositeForm;
 use filament_checked::node::CheckedLiteral;
 use filament_checked::{CheckedBody, NodeKind};
-use filament_exact::{
-    EffectiveId, NodeKey, Origin, OriginalDeclarationKey, PathSegment, Role, Value, ValueType,
-};
+use filament_exact::{EffectiveId, NodeKey, Origin, Value, ValueType};
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use filament_semantic_value::node_table::{scoped, DebugWith};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -39,7 +39,7 @@ impl fmt::Debug for Shared<'_> {
 
 /// The one key every record under test holds.
 fn key() -> NodeKey {
-    NodeKey::new("pkg", vec![PathSegment::Text("k".into())], 1).expect("a node key")
+    common::node_key("pkg", "k", 1)
 }
 
 #[trace("FR-400-AC-57")]
@@ -80,11 +80,11 @@ fn declaration() -> DeclarationKey {
 }
 
 fn effective() -> EffectiveId {
-    EffectiveId::new(None, OriginalDeclarationKey::new("test/orders", "Order"))
+    common::effective("test/orders", "Order")
 }
 
 fn origin() -> Origin {
-    Origin::new(Role::new("claim"), 0)
+    common::origin("claim", 0)
 }
 
 fn body() -> CheckedBody {
@@ -138,7 +138,10 @@ fn temporal_clause() -> CheckedTemporalClause {
         BTreeMap::new(),
         None,
         false,
+        &common::bounds(),
+        &common::storage(),
     )
+    .expect("a temporal clause")
 }
 
 #[trace("FR-400-AC-61")]

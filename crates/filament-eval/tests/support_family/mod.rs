@@ -14,8 +14,8 @@ use filament_exact::{
     UnionMember, Value, ValueType, VariantId,
 };
 use filament_semantic_value::declaration::{
-    CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
-    TypeEnvironmentLimits, UnionMemberDeclaration,
+    CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment, TypeEnvironmentLimits,
+    UnionMemberDeclaration,
 };
 
 use super::term::{bounds, completed_int, int, int_type, key, storage, Body};
@@ -51,7 +51,8 @@ fn ident(name: &str) -> Identifier {
 }
 
 fn binding(name: &str) -> UnionMember {
-    UnionMember::construct(shape_key(), name.into(), &bounds(), &storage()).expect("a fixture union member")
+    UnionMember::construct(shape_key(), name.into(), &bounds(), &storage())
+        .expect("a fixture union member")
 }
 
 /// A type environment holding `Pair`, `Cfg` and the sealed union `Shape`.
@@ -78,10 +79,7 @@ pub fn types() -> TypeEnvironment {
                 ident("Rect"),
                 vec![ValueType::Integer, ValueType::Integer],
             ),
-            UnionMemberDeclaration::resolved(
-                ident("Circle"),
-                vec![ValueType::Integer],
-            ),
+            UnionMemberDeclaration::resolved(ident("Circle"), vec![ValueType::Integer]),
         ]),
     );
     let mut types = TypeEnvironment::bounded(
@@ -106,7 +104,8 @@ pub fn types() -> TypeEnvironment {
 
 /// The variant `name` of `Shape`.
 pub fn variant(name: &str) -> VariantId {
-    VariantId::construct(shape_key(), name.into(), &bounds(), &storage()).expect("a fixture variant")
+    VariantId::construct(shape_key(), name.into(), &bounds(), &storage())
+        .expect("a fixture variant")
 }
 
 /// `Pair(first, second)`.

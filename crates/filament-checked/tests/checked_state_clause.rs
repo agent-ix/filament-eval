@@ -2,6 +2,8 @@
 //! FR-400's evaluator-facing checked state clause record.
 #![cfg(feature = "construct")]
 
+mod common;
+
 use filament_checked::construct;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::OperationEffect;
@@ -10,21 +12,20 @@ use filament_checked::model::operation::ClauseOperation;
 use filament_checked::model::state_clause::CheckedStateClause;
 use filament_checked::node::{AuthoredBound, CheckedLiteral, NodeKind};
 use filament_exact::{
-    EffectiveId, NodeKey, Origin, OriginalDeclarationKey, PathSegment, Role, Value, ValueType,
+    NodeKey, Value, ValueType,
 };
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use filament_semantic_value::temporal::StateClauseKind;
 use ix_trace_rs::trace;
 
 fn node_key(name: &str) -> NodeKey {
-    NodeKey::new("fixture", vec![PathSegment::Text(name.to_owned())], 0)
-        .expect("fixture node identity")
+    common::node_key("fixture", name, 0)
 }
 
 #[trace("FR-400-AC-8")]
 #[test]
 fn checked_state_clause_preserves_evaluator_data_without_source_spans() {
-    let context = EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "counter"));
+    let context = common::effective("fixture", "counter");
     let operation_declaration = construct::operation_declaration(
         "increment",
         vec![("delta".to_owned(), ValueType::Integer)],
@@ -50,8 +51,8 @@ fn checked_state_clause_preserves_evaluator_data_without_source_spans() {
     let observations: Observations =
         construct::observations(vec![(body_location.clone(), Observation::Post)]);
     let identity = node_key("post_increment");
-    let claim = Origin::new(Role::new("claim"), 0);
-    let parameters = vec![
+    let claim = common::origin("claim", 0);
+    let parameters = || vec![
         ("self".to_owned(), ValueType::Reference(context.clone())),
         ("result".to_owned(), ValueType::Integer),
         ("delta".to_owned(), ValueType::Integer),
@@ -70,7 +71,7 @@ fn checked_state_clause_preserves_evaluator_data_without_source_spans() {
         StateClauseKind::Postcondition,
         context.clone(),
         Some(operation),
-        parameters.clone(),
+        parameters(),
         body,
         3,
         observations,
@@ -89,7 +90,7 @@ fn checked_state_clause_preserves_evaluator_data_without_source_spans() {
         clause.operation().unwrap().declaration().name(),
         "increment"
     );
-    assert_eq!(clause.parameters(), parameters);
+    assert_eq!(clause.parameters(), parameters());
     assert_eq!(clause.body().len(), 1);
     assert_eq!(clause.body().root().value_type(), &ValueType::Boolean);
     assert_eq!(
@@ -105,7 +106,7 @@ fn checked_state_clause_preserves_evaluator_data_without_source_spans() {
 #[trace("FR-104-AC-1", "FR-146-AC-3")]
 #[test]
 fn checked_state_clause_kind_selects_its_observation_and_invariant_role() {
-    let context = EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "counter"));
+    let context = common::effective("fixture", "counter");
     for (index, (kind, observation, invariant)) in [
         (StateClauseKind::Invariant, Observation::Current, true),
         (StateClauseKind::Constraint, Observation::Current, false),
@@ -139,7 +140,7 @@ fn checked_state_clause_kind_selects_its_observation_and_invariant_role() {
             1,
             construct::observations(Vec::new()),
             node_key(&name),
-            Origin::new(Role::new("claim"), index as u64),
+            common::origin("claim", index as u64),
             false,
             Vec::new(),
         );

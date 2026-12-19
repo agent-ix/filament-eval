@@ -356,12 +356,38 @@ mod tests {
         assert_eq!(record.record, diagnostic);
     }
 
+    fn test_key(segment: &str, ordinal: u64) -> NodeKey {
+        let limit = u64::MAX / 2;
+        let bounds = filament_exact::Bounds::new(
+            filament_exact::ValueLimits {
+                integer_bits: limit,
+                decimal_digits: limit,
+                scale_expansion: limit,
+                text_input_bytes: limit,
+                text_scalars: limit,
+                normalized_scalars: limit,
+                unit_edges: limit,
+                value_occurrences: limit,
+            },
+            filament_exact::Cancel::new(),
+        );
+        let storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, limit);
+        NodeKey::construct(
+            String::from("test"),
+            vec![PathSegment::Text(String::from(segment))],
+            ordinal,
+            &bounds,
+            &storage,
+        )
+        .expect("valid test key")
+    }
+
     /// Trace: FR-005-AC-1, FR-005-AC-2.
     #[trace("FR-005-AC-1", "FR-005-AC-2")]
     #[test]
     fn existing_call_admission_loci_keep_their_payloads() {
-        let key = NodeKey::new("test", vec![PathSegment::Text(String::from("node"))], 1)
-            .expect("valid test key");
+        let key = test_key("node", 1);
         let loci = [
             CallAdmissionLocus::Node(key.clone()),
             CallAdmissionLocus::Population(key.clone()),
@@ -391,12 +417,7 @@ mod tests {
     /// Admission refusals retain the original input path at a population locus.
     #[test]
     fn admission_refusal_preserves_population_locus_and_diagnostic() {
-        let population = NodeKey::new(
-            "test",
-            vec![PathSegment::Text(String::from("population"))],
-            7,
-        )
-        .expect("valid test key");
+        let population = test_key("population", 7);
         let diagnostic = diagnostic();
         let failure = CallFailure::Admission(Box::new(CallAdmissionFailure::Refused(
             CallAdmissionRecord {

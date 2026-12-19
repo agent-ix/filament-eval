@@ -8,7 +8,9 @@ use core::fmt;
 use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use ix_trace_rs::implements;
 
-use filament_exact::{EffectiveId, Identifier, NodeKey, Origin, ValueType};
+use filament_exact::{
+    Bounds, EffectiveId, Identifier, NodeKey, Origin, Stop, StorageBudget, ValueType,
+};
 use filament_semantic_value::declaration::TypeEnvironment;
 
 use crate::key::DeclarationKey;
@@ -16,7 +18,7 @@ use crate::key::DeclarationKey;
 use super::domain_package::OperationEffect;
 
 /// One admitted operation declaration of an object type.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct OperationDeclaration {
     name: String,
     parameters: Vec<(String, ValueType)>,
@@ -114,7 +116,7 @@ impl OperationDeclaration {
 }
 
 /// An operation named by a checked state clause or protocol attempt.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ClauseOperation {
     declaring: EffectiveId,
     declaration: OperationDeclaration,
@@ -174,7 +176,7 @@ pub struct OperationKey {
 }
 
 /// The operation frame emitted for a named checked operation.
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Eq, PartialEq)]
 pub struct CheckedOperationFrame {
     operation: ClauseOperation,
     anchor: NodeKey,
@@ -261,7 +263,7 @@ pub enum OperationLookup<'a> {
 }
 
 /// Each object type's own declared operations, keyed by its effective identity.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Debug, Default, Eq, PartialEq)]
 pub struct OperationTable(BTreeMap<EffectiveId, Vec<OperationDeclaration>>);
 
 impl OperationTable {
@@ -285,25 +287,26 @@ impl OperationTable {
         &self,
         types: &TypeEnvironment,
         object_type: EffectiveId,
-    ) -> Vec<(EffectiveId, &OperationDeclaration)> {
-        let names: BTreeSet<&str> = self
-            .0
-            .iter()
-            .filter(|(declaring, _)| types.conforms(object_type.clone(), (*declaring).clone()))
-            .flat_map(|(_, operations)| operations.iter().map(OperationDeclaration::name))
-            .collect();
-        names
-            .into_iter()
-            .filter_map(
-                |name| match self.resolve(types, object_type.clone(), name) {
-                    OperationLookup::Declared {
-                        declaring,
-                        operation,
-                    } => Some((declaring, operation)),
-                    OperationLookup::Missing | OperationLookup::Ambiguous(_) => None,
-                },
-            )
-            .collect()
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<(EffectiveId, &OperationDeclaration)>, Stop> {
+        let mut names: BTreeSet<&str> = BTreeSet::new();
+        for (declaring, operations) in &self.0 {
+            if types.conforms(&object_type, declaring, bounds, storage)? {
+                names.extend(operations.iter().map(OperationDeclaration::name));
+            }
+        }
+        let mut out = Vec::new();
+        for name in names {
+            if let OperationLookup::Declared {
+                declaring,
+                operation,
+            } = self.resolve(types, object_type.clone(), name, bounds, storage)?
+            {
+                out.push((declaring, operation));
+            }
+        }
+        Ok(out)
     }
 
     /// Resolve `name` in the object's effective view, preserving declaration identity.
@@ -312,31 +315,36 @@ impl OperationTable {
         types: &TypeEnvironment,
         object_type: EffectiveId,
         name: &str,
-    ) -> OperationLookup<'_> {
-        let candidates: Vec<(EffectiveId, &OperationDeclaration)> = self
-            .0
-            .iter()
-            .filter(|(declaring, _)| {
-                types.object_type((*declaring).clone()).is_some()
-                    && types.conforms(object_type.clone(), (*declaring).clone())
-            })
-            .flat_map(|(declaring, operations)| {
-                operations
-                    .iter()
-                    .filter(|operation| operation.name() == name)
-                    .map(move |operation| (declaring.clone(), operation))
-            })
-            .collect();
-        let nearest: Vec<(EffectiveId, &OperationDeclaration)> = candidates
-            .iter()
-            .filter(|(declaring, _)| {
-                !candidates.iter().any(|(other, _)| {
-                    other != declaring && types.conforms(other.clone(), declaring.clone())
-                })
-            })
-            .cloned()
-            .collect();
-        match nearest.as_slice() {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<OperationLookup<'_>, Stop> {
+        let mut candidates: Vec<(EffectiveId, &OperationDeclaration)> = Vec::new();
+        for (declaring, operations) in &self.0 {
+            if types.object_type((*declaring).clone()).is_some()
+                && types.conforms(&object_type, declaring, bounds, storage)?
+            {
+                candidates.extend(
+                    operations
+                        .iter()
+                        .filter(|operation| operation.name() == name)
+                        .map(|operation| (declaring.clone(), operation)),
+                );
+            }
+        }
+        let mut nearest: Vec<(EffectiveId, &OperationDeclaration)> = Vec::new();
+        for (declaring, operation) in &candidates {
+            let mut shadowed = false;
+            for (other, _) in &candidates {
+                if other != declaring && types.conforms(other, declaring, bounds, storage)? {
+                    shadowed = true;
+                    break;
+                }
+            }
+            if !shadowed {
+                nearest.push((declaring.clone(), *operation));
+            }
+        }
+        Ok(match nearest.as_slice() {
             [] => OperationLookup::Missing,
             [(declaring, operation)] => OperationLookup::Declared {
                 declaring: declaring.clone(),
@@ -347,6 +355,6 @@ impl OperationTable {
                     .map(|(declaring, _)| declaring.clone())
                     .collect(),
             ),
-        }
+        })
     }
 }

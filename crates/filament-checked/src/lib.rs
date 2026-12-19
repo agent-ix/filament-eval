@@ -694,7 +694,9 @@ pub mod construct {
         aggregates: alloc::collections::BTreeMap<usize, CheckedAggregate>,
         property_form: Option<filament_semantic_value::fairness::PropertyForm>,
         time_bound: bool,
-    ) -> CheckedTemporalClause {
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<CheckedTemporalClause, filament_exact::Stop> {
         CheckedTemporalClause::new(
             name,
             profile,
@@ -713,6 +715,8 @@ pub mod construct {
             aggregates,
             property_form,
             time_bound,
+            bounds,
+            storage,
         )
     }
 

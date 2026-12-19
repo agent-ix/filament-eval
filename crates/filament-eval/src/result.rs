@@ -7,7 +7,7 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use filament_exact::{CancelCause, NodeKey, Outcome, Value};
+use filament_exact::{CancelCause, NodeKey, Outcome, Stop, Value};
 use filament_semantic_value::admission::AdmissionRecord;
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::{CatalogCoded, Category, InternalFault, UndefinedCoded};
@@ -21,13 +21,14 @@ use filament_semantic_value::supplied_stop::{
 use ix_trace_rs::implements;
 
 use crate::body::BodyFailure;
+use crate::exec::StopRecord;
 use crate::prepare_limit::PrepareLimitReached;
 use crate::unsupported::UnsupportedEntry;
 
 /// ADR-013 O-16: a family's own evaluation-time result. `Refused`, category
 /// `refusal`, holds a family-owned refusal cause; `Undefined`, category
 /// `undefined`, holds a family-owned undefined cause. `Incomplete` holds a
-/// semantic incomplete cause, independently of a kernel charge. All are trait objects,
+/// semantic incomplete cause, independently of a kernel stop. All are trait objects,
 /// not a shared enum: each family owns its own cause enum and no shared enum
 /// lists every family's causes (FR-090 Behavior).
 ///
@@ -40,7 +41,7 @@ pub enum FamilyResult {
     Refused(Box<dyn CatalogCoded>),
     /// Category `undefined`.
     Undefined(Box<dyn UndefinedCoded>),
-    /// Category `incomplete`, without a fabricated kernel meter record. The
+    /// Category `incomplete`, without a kernel stop. The
     /// shared cause retains its occurrence index when the source identifies one.
     Incomplete(Box<dyn IncompleteCoded>),
 }
@@ -99,9 +100,11 @@ pub struct Evaluation {
     /// The loss records of the operations a completed evaluation performed,
     /// in evaluation order; empty unless completed.
     pub losses: Vec<LocatedLoss>,
-    /// The number of caller frames above the call where a non-completed
-    /// outcome originated. Completed outcomes always have depth zero.
-    pub frame_depth: u32,
+    /// Where and when a non-completed outcome stopped: the checked location,
+    /// the frame stack and the dispatch (FR-020). The session attaches it to an
+    /// evaluation a body originates and leaves one it was delivered
+    /// unchanged. Boxed so an evaluation stays small; `None` when completed.
+    pub stop: Option<Box<StopRecord>>,
     /// The largest live-occurrence count the session reached (FR-011): the
     /// sum, over its frames, of one per frame plus the occurrences of the
     /// values bound in it at entry. The frame of a call stopped by the
@@ -132,8 +135,7 @@ pub enum CallAdmissionLocus {
 }
 
 /// The original input-path diagnostic and checked-package locus of a call
-/// admission failure. Admission failures occur before S6a and do not charge
-/// the meter.
+/// admission failure. Admission failures occur before S6a, before any dispatch.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CallAdmissionRecord {
     /// The shared diagnostic, including catalog pair, named fields, path and
@@ -159,7 +161,7 @@ pub enum CallAdmissionFailure {
 /// checked-package admission failures, evaluator invariant faults, typed
 /// body-side FSV failures, and failures before or outside an outcome as
 /// distinct shapes.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, Eq, PartialEq, thiserror::Error)]
 pub enum CallFailure {
     /// An argument refused at admission, before any S6a evaluation runs.
     #[error(transparent)]
@@ -183,24 +185,24 @@ pub enum CallFailure {
     #[error(transparent)]
     Body(Box<BodyFailure>),
     /// The caller's [`filament_exact::Cancel`] handle was cancelled during a
-    /// supplied-value run at `Begin`, before any charge (ADR-029 LC-3, FR-276). A charge
-    /// the handle denies during an application is an `Incomplete` result, not
-    /// this failure (FR-262). It returns no value.
+    /// supplied-value run at `Begin`, before any dispatch (ADR-029 LC-3, FR-276). A cancel
+    /// observed at a dispatch of an application is `Outcome::Stopped` with
+    /// [`Stop::Cancelled`], not this failure (FR-020). It returns no value.
     #[error("the call was cancelled: {0:?}")]
     Cancelled(CancelCause),
     /// An argument's membership in its parameter type was not decided because
     /// the type environment's admission worklist could not reserve storage.
     /// It is `resource_exhausted`, never a wrong-value-kind refusal.
-    #[error("admission of argument {parameter} decided nothing: {failure:?}")]
+    #[error("admission of argument {parameter} decided nothing: {stop:?}")]
     Storage {
         /// The parameter index.
         parameter: usize,
-        /// The kernel's storage failure.
-        failure: EnvironmentFailure,
+        /// The kernel stop of the admission worklist.
+        stop: Stop,
     },
     /// A supplied-value phase stopped before any call at a helper ceiling, a
     /// failed reservation or an unrepresentable size (FR-277), with its phase
-    /// context. No evaluation ran and nothing was charged to the meter.
+    /// context. No evaluation ran.
     /// Invalid input and cancellation keep [`Self::Input`] and
     /// [`Self::Cancelled`].
     #[error("supplied-value {phase} stopped before the call: {cause:?}", phase = .0.context.phase.as_str(), cause = .0.cause)]
@@ -266,12 +268,13 @@ impl CallFailure {
             Self::Fault(fault) => fault.category(),
             Self::Body(body) => match body.as_ref() {
                 BodyFailure::Fault(fault) => fault.category(),
-                BodyFailure::FsvEnvironment { failure, .. } => match failure {
+                BodyFailure::FsvEnvironment { failure } => match failure {
                     EnvironmentFailure::Refused(_) => Category::Refusal,
-                    EnvironmentFailure::Limit(_)
-                    | EnvironmentFailure::Allocation(_)
-                    | EnvironmentFailure::Capacity(_) => Category::Incomplete,
+                    EnvironmentFailure::Limit(_) => Category::Incomplete,
                 },
+                BodyFailure::Allocation { .. } | BodyFailure::Capacity { .. } => {
+                    Category::Incomplete
+                }
             },
             Self::Cancelled(_) | Self::Storage { .. } => Category::Incomplete,
             Self::Supplied(stop) => match stop.cause {
@@ -295,7 +298,7 @@ impl Evaluation {
             outcome: FamilyOutcome::Evaluated(Outcome::Completed(value)),
             location: None,
             losses: Vec::new(),
-            frame_depth: 0,
+            stop: None,
             peak_live_occurrences: 0,
         }
     }
@@ -352,12 +355,38 @@ mod tests {
         assert_eq!(record.record, diagnostic);
     }
 
+    fn test_key(segment: &str, ordinal: u64) -> NodeKey {
+        let limit = u64::MAX / 2;
+        let bounds = filament_exact::Bounds::new(
+            filament_exact::ValueLimits {
+                integer_bits: limit,
+                decimal_digits: limit,
+                scale_expansion: limit,
+                text_input_bytes: limit,
+                text_scalars: limit,
+                normalized_scalars: limit,
+                unit_edges: limit,
+                value_occurrences: limit,
+            },
+            filament_exact::Cancel::new(),
+        );
+        let storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, limit);
+        NodeKey::construct(
+            String::from("test"),
+            vec![PathSegment::Text(String::from(segment))],
+            ordinal,
+            &bounds,
+            &storage,
+        )
+        .expect("valid test key")
+    }
+
     /// Trace: FR-005-AC-1, FR-005-AC-2.
     #[trace("FR-005-AC-1", "FR-005-AC-2")]
     #[test]
     fn existing_call_admission_loci_keep_their_payloads() {
-        let key = NodeKey::new("test", vec![PathSegment::Text(String::from("node"))], 1)
-            .expect("valid test key");
+        let key = test_key("node", 1);
         let loci = [
             CallAdmissionLocus::Node(key.clone()),
             CallAdmissionLocus::Population(key.clone()),
@@ -387,12 +416,7 @@ mod tests {
     /// Admission refusals retain the original input path at a population locus.
     #[test]
     fn admission_refusal_preserves_population_locus_and_diagnostic() {
-        let population = NodeKey::new(
-            "test",
-            vec![PathSegment::Text(String::from("population"))],
-            7,
-        )
-        .expect("valid test key");
+        let population = test_key("population", 7);
         let diagnostic = diagnostic();
         let failure = CallFailure::Admission(Box::new(CallAdmissionFailure::Refused(
             CallAdmissionRecord {

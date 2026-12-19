@@ -4,9 +4,9 @@
 mod support;
 
 use filament_eval::{CallFailure, EvalOutcome, FamilyOutcome, FamilyResult};
-use filament_exact::{CancelCause, Outcome, Value};
+use filament_exact::{Cancel, CancelCause, Outcome, Stop, Value};
 use filament_semantic_value::call::InputRefusal;
-use filament_semantic_value::catalog::projection::incomplete_fields_with_funding;
+use filament_semantic_value::catalog::projection::incomplete_fields;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::{Category, InternalFault};
 use filament_semantic_value::incomplete::UnavailableObservation;
@@ -121,7 +121,7 @@ fn a_semantic_incomplete_cause_passes_through_the_family_arm() {
         steps: vec![ValuePathStep::Member("senders".to_owned())],
     };
     let cause = UnavailableObservation::new(3)
-        .attach_value_path(path, 3, &mut |_| Ok::<(), core::convert::Infallible>(()))
+        .attach_value_path(path, 3, &support::bounds(), &support::workspace())
         .expect("owner funds source index attachment");
     assert_eq!(cause.index(), 3);
     assert_eq!(cause.category(), Category::Incomplete);
@@ -151,32 +151,36 @@ fn a_semantic_incomplete_cause_passes_through_the_family_arm() {
         [ValuePathStep::Member(member), ValuePathStep::Index(3)] if member == "senders"
     ));
 
-    let mut requests = 0;
-    let projected = incomplete_fields_with_funding(&*carried, &mut |_| {
-        requests += 1;
-        Ok::<(), core::convert::Infallible>(())
-    });
+    let projected = incomplete_fields(
+        &*carried,
+        &support::bounds(),
+        &support::workspace(),
+        &mut |_| Ok::<(), core::convert::Infallible>(()),
+    );
     assert!(matches!(projected, Ok(Ok(None))));
-    assert_eq!(requests, 1);
 }
 
 #[trace("FR-014-AC-2")]
 #[test]
-fn a_genuine_kernel_denial_retains_its_original_meter_record() {
-    let mut meter = support::meter(0);
+fn a_genuine_kernel_stop_retains_its_original_record() {
+    let cancel = Cancel::new();
+    let bounds = support::bounds_with(cancel.clone());
+    cancel.cancel(CancelCause::Requested);
+    let exec = support::exec(&bounds);
     let outcome = filament_eval::modulo(
         &1_i64.into(),
         &2_i64.into(),
         &filament_exact::IntegerDomain::Mathematical,
-        &mut meter,
+        &exec,
     );
-    let Outcome::Incomplete(expected) = &outcome else {
-        panic!("zero work denies the real kernel operation: {outcome:?}");
+    let Outcome::Stopped(Stop::Cancelled { cause }) = &outcome else {
+        panic!("a cancelled bounds stops the real kernel operation: {outcome:?}");
     };
-    let expected = expected.clone();
+    let expected = *cause;
     let result = FamilyOutcome::from(EvalOutcome::Kernel(outcome));
-    let FamilyOutcome::Evaluated(Outcome::Incomplete(carried)) = result else {
-        panic!("kernel incomplete remains a kernel result: {result:?}");
+    let FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled { cause: carried })) = result
+    else {
+        panic!("a kernel stop remains a kernel result: {result:?}");
     };
     assert_eq!(carried, expected);
 }

@@ -2,8 +2,8 @@
 //! Fixtures for the S5 environment-node tests: a two-package closure for
 //! imported calls, and readers for family-owned results.
 //!
-//! Every expected value and charge list in the tests is derived by hand from
-//! `filament.value.accounting/v1` and FR-403. None is read from a product run.
+//! Every expected value in the tests is derived by hand from FR-403. None is
+//! read from a product run.
 #![allow(dead_code)] // Each integration test uses a different part of this module.
 
 use filament_checked::construct;
@@ -15,10 +15,10 @@ use filament_eval::interp::FunctionClosure;
 use filament_eval::{
     CallFailure, Evaluation, FamilyOutcome, FamilyResult, Registry, SessionLimits,
 };
-use filament_exact::{Meter, NodeKey, Value, ValueType};
+use filament_exact::{NodeKey, Value, ValueType};
 use filament_semantic_value::catalog::CatalogCode;
 
-use super::term::{environment, function, key, meter, Body, Package};
+use super::term::{bounds, environment, exec, function, key, Body, Package};
 
 /// The root package's function `top(n: Integer) = callee(n + 1)`, where `callee`
 /// is `imported` in the dependency package.
@@ -79,24 +79,23 @@ pub fn callee_function(
 pub fn call_across_packages(
     callee_by_name: bool,
     argument: Value,
-    work_units: u64,
-) -> (Result<Evaluation, CallFailure>, Meter) {
+) -> Result<Evaluation, CallFailure> {
     let root = Package::new(vec![top_function()]);
     let dependency = Package::new(vec![callee_function(callee_by_name)]);
     let mut registry: Registry<FunctionClosure<'_, ClosureEnvironment>> =
         Registry::new(FunctionClosure::new(vec![root.unit(), dependency.unit()]));
     let environment = environment();
-    let mut meter = meter(work_units);
-    let result = registry
+    let bounds = bounds();
+    let mut exec = exec(&bounds);
+    registry
         .begin_call(
             key(1),
             vec![argument],
             SessionLimits::default(),
             &environment,
-            &mut meter,
+            &mut exec,
         )
-        .and_then(filament_eval::Session::run);
-    (result, meter)
+        .and_then(filament_eval::Session::run)
 }
 
 /// The catalog code and cause of a family-owned refusal, with its location.

@@ -14,7 +14,7 @@ use filament_semantic_value::location::ExpressionLocation;
 
 use super::contract::ClauseEnvironment;
 
-/// The regime selects the read and charge rules of field reads: `Clause` is
+/// The regime selects the read rules of field reads: `Clause` is
 /// the regime of FR-107's `ProtocolClause` family, `Value` the regime of the
 /// bodies the reference evaluates outside it.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -50,7 +50,7 @@ impl FromIterator<(ExpressionLocation, Observation)> for ReadMap {
 }
 
 /// A body-form input: a node of one body of the closure and its frame.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ClauseBody {
     /// The package of the closure the body belongs to: `0` is the closure's
     /// own package, any other index an imported library's.
@@ -67,7 +67,7 @@ pub struct ClauseBody {
 }
 
 /// What a clause request evaluates.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum ClauseForm {
     /// A node of the closure's own package and its frame.
     Body(ClauseBody),
@@ -76,7 +76,7 @@ pub enum ClauseForm {
 }
 
 /// One clause entry request.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ClauseRequest {
     pub(super) form: ClauseForm,
     pub(super) regime: Regime,

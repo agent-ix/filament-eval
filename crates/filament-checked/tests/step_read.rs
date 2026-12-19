@@ -3,6 +3,8 @@
 //! accessors a consumer uses to derive a clause's step read sets.
 #![cfg(feature = "construct")]
 
+mod common;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::construct;
@@ -14,12 +16,12 @@ use filament_checked::node::{
     CheckedBody, StepIdentityField, StepIdentityMember, StepIdentityRead,
 };
 use filament_checked::NodeKind;
-use filament_exact::{NodeKey, PathSegment, ValueType};
+use filament_exact::{NodeKey, ValueType};
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use ix_trace_rs::trace;
 
 fn key(name: &str) -> NodeKey {
-    NodeKey::new("fixture", vec![PathSegment::Text(name.to_owned())], 0).unwrap()
+    common::node_key("fixture", name, 0)
 }
 
 fn location() -> ExpressionLocation {
@@ -41,7 +43,7 @@ fn read_body(step: StepIdentityRead) -> CheckedBody {
         construct::body_identity(),
         vec![construct::node(
             kind,
-            ValueType::Option(std::sync::Arc::new(ValueType::Integer)),
+            ValueType::option(ValueType::Integer, &common::bounds(), &common::storage()).unwrap(),
             location(),
         )],
     )
@@ -99,11 +101,14 @@ fn clause_node_with_aggregates(
         BTreeMap::new(),
         None,
         false,
-    );
+        &common::bounds(),
+        &common::storage(),
+    )
+    .unwrap();
     construct::checked_temporal_clause_node(
         clause,
         key("clause"),
-        filament_exact::Origin::new(filament_exact::Role::new("claim"), 0),
+        common::origin("claim", 0),
         key("over"),
         vec![],
         conditions,

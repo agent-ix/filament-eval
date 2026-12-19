@@ -409,7 +409,7 @@ pub enum ControlStep {
 }
 
 /// Evaluator-readable FIFO ordering premise for a protocol channel.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 #[allow(missing_docs)]
 pub struct CheckedFifoOrdering {
     binder: String,
@@ -451,7 +451,7 @@ impl CheckedFifoOrdering {
 }
 
 /// Evaluator-readable ordering premise for a protocol channel.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 #[allow(missing_docs)]
 pub enum CheckedOrdering {
     /// Messages have no declared ordering guarantee.
@@ -461,7 +461,7 @@ pub enum CheckedOrdering {
 }
 
 /// One source-free checked protocol channel.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct CheckedChannel {
     name: String,
     from: String,
@@ -541,7 +541,7 @@ impl CheckedChannel {
 }
 
 /// Checked loop invariant and ranking variant.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct CheckedLoopProof {
     invariant: CheckedBody,
     variant: CheckedBody,
@@ -562,7 +562,7 @@ impl CheckedLoopProof {
 }
 
 /// Checked guard body of a control node.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct CheckedNodeBody {
     node: ProtocolNodeId,
     body: CheckedBody,
@@ -592,7 +592,7 @@ impl CheckedNodeBody {
 }
 
 /// One case of a checked choice control.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct CheckedCase {
     name: String,
     guard: CheckedBody,
@@ -613,7 +613,7 @@ impl CheckedCase {
 }
 
 /// Checked `choice` owner, visibility facts, and cases.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct CheckedChoice {
     node: ProtocolNodeId,
     owner: usize,
@@ -654,7 +654,7 @@ impl CheckedChoice {
 }
 
 /// Checked repeat control and its evaluator-readable proof/guard values.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct CheckedRepeat {
     node: ProtocolNodeId,
     owner: usize,
@@ -731,7 +731,7 @@ impl CheckedRepeat {
 }
 
 /// Evaluator-readable scope data for protocol control slots.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Debug, Default)]
 pub struct CheckedSlots {
     bodies: Vec<CheckedNodeBody>,
     choices: Vec<CheckedChoice>,
@@ -786,7 +786,7 @@ impl CheckedSlots {
 }
 
 /// Binder readable by checked protocol slot expressions.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct CheckedSlotBinder {
     name: String,
     value_type: ValueType,
@@ -827,7 +827,7 @@ impl CheckedSlotBinder {
 }
 
 /// Evaluator-readable slot scope projection for a protocol.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct CheckedSlotScopes {
     binders: Vec<CheckedSlotBinder>,
     readers: Vec<(String, Vec<ProtocolNodeId>)>,
@@ -836,7 +836,7 @@ pub struct CheckedSlotScopes {
 }
 
 /// Lifetime for one checked replicated role.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 #[allow(missing_docs)]
 pub enum CheckedLifetime {
     Workflow,
@@ -848,7 +848,7 @@ pub enum CheckedLifetime {
 }
 
 /// Replicated role population and lifetime projection.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct CheckedReplicatedRole {
     role: usize,
     population: crate::key::DeclarationKey,
@@ -889,7 +889,7 @@ impl CheckedReplicatedRole {
 }
 
 /// Checked relation use by one protocol event.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct CheckedRelated {
     node: ProtocolNodeId,
     relationship: usize,
@@ -962,7 +962,7 @@ impl CheckedSlotScopes {
 }
 
 /// A checked relationship member, without its source span.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct CheckedRelationship {
     name: String,
     key: crate::key::DeclarationKey,
@@ -1151,7 +1151,7 @@ impl CheckedOperationNodes {
 }
 
 /// The identity and routing information of one checked attempt.
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Eq, PartialEq)]
 pub struct CheckedAttempt {
     declaration: usize,
     operation: ClauseOperation,
@@ -1235,7 +1235,7 @@ impl CheckedAttempt {
 }
 
 /// One side-effect-free operation recommendation.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct CheckedRecommendation {
     declaration: usize,
     role: String,
@@ -1551,7 +1551,7 @@ impl CheckedRole {
 }
 
 /// The evaluator-readable source-free contents of one checked protocol.
-#[derive(Clone, PartialEq)]
+#[derive()]
 pub struct CheckedProtocol {
     name: String,
     resolved_anchors: Vec<ProtocolNodeId>,
@@ -1805,7 +1805,7 @@ pub enum CaptureOwner {
 }
 
 /// One source-free protocol capture initializer.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct CheckedCapture {
     name: String,
     declared_type: ValueType,
@@ -1860,7 +1860,7 @@ impl CheckedCapture {
 }
 
 /// Checked protocol activation expression and binders.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Debug, Default)]
 #[allow(missing_docs)]
 pub enum CheckedActivation {
     #[default]
@@ -1874,7 +1874,7 @@ pub enum CheckedActivation {
 }
 
 /// A binder paired with its admitted type.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct CheckedBinder {
     name: String,
     value_type: ValueType,
@@ -1895,7 +1895,7 @@ impl CheckedBinder {
 }
 
 /// Checked retry binders and relation.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct CheckedRetry {
     earlier: CheckedBinder,
     later: CheckedBinder,
@@ -1936,7 +1936,7 @@ impl CheckedRetry {
 }
 
 /// Checked recovery binder and predicate.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct CheckedRecovery {
     binder: CheckedBinder,
     predicate: CheckedBody,
@@ -1978,7 +1978,7 @@ pub enum CheckedCommit {
 }
 
 /// Source-free compensation template values read by protocol evaluation.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct CheckedCompensation {
     name: String,
     clock: String,
@@ -2125,7 +2125,7 @@ impl CheckedCompensation {
 }
 
 /// Evaluator-readable obligations belonging to a checked protocol.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Debug, Default)]
 pub struct CheckedObligations {
     activation: CheckedActivation,
     captures: Vec<CheckedCapture>,
@@ -2294,7 +2294,7 @@ impl CheckedAwait {
 }
 
 /// The protocol's intended terminal-state predicate.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Debug, Default)]
 #[allow(missing_docs)]
 pub enum CheckedTerminalMember {
     #[default]

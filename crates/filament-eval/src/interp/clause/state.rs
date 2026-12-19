@@ -10,12 +10,15 @@ use filament_checked::model::expression::CheckedExpression;
 use filament_checked::model::observation::Observation;
 use filament_checked::node::NodeId;
 use filament_checked::CheckedBody;
-use filament_exact::Value;
+use filament_exact::{Stop, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
 use ix_trace_rs::implements;
 
+use crate::copy_value::copy_value;
+use crate::exec::Exec;
 use crate::interp::machine::fault;
+use crate::origins::OriginScope;
 
 use super::contract::{ClauseEnvironment, Side};
 use super::request::{ClauseForm, ClauseRequest, ReadMap, Regime};
@@ -120,32 +123,30 @@ pub(crate) struct ClauseTask {
     body: TaskBody,
     root: NodeId,
     slots: usize,
-    frame: Vec<Option<Value>>,
+    request: Arc<ClauseRequest>,
     state: Box<ClauseState>,
 }
 
 impl ClauseTask {
     /// The task of an admitted `request`.
-    pub(super) fn of(request: &ClauseRequest) -> Self {
-        let (body, root, slots, frame) = match &request.form {
+    pub(super) fn of(request: &Arc<ClauseRequest>) -> Self {
+        let (body, root, slots) = match &request.form {
             ClauseForm::Expression(expression) => (
                 TaskBody::Expression(Arc::clone(expression)),
                 expression.body().root().id(),
                 expression.slots(),
-                Vec::new(),
             ),
             ClauseForm::Body(form) => (
                 TaskBody::Body(Arc::clone(&form.body)),
                 form.root,
                 form.slots,
-                form.frame.clone(),
             ),
         };
         Self {
             body,
             root,
             slots,
-            frame,
+            request: Arc::clone(request),
             state: Box::new(ClauseState::new(request)),
         }
     }
@@ -159,6 +160,15 @@ impl ClauseTask {
         (body, &mut *self.state)
     }
 
+    /// The origin scope of the nodes of the body: a standalone expression, or
+    /// the root package.
+    pub(crate) fn scope(&self) -> OriginScope {
+        match &self.body {
+            TaskBody::Expression(_) => OriginScope::Expression,
+            TaskBody::Body(_) => OriginScope::Unit(0),
+        }
+    }
+
     /// The root node evaluated first.
     pub(crate) fn root(&self) -> NodeId {
         self.root
@@ -166,12 +176,27 @@ impl ClauseTask {
 
     /// The frame's initial slots: the request's frame, then `parameters` in
     /// the first slots, with every other slot unbound.
-    pub(crate) fn frame(&self, parameters: Vec<Value>) -> Vec<Option<Value>> {
-        let mut slots = self.frame.clone();
-        slots.resize(self.slots.max(parameters.len()).max(slots.len()), None);
+    pub(crate) fn frame(
+        &self,
+        parameters: Vec<Value>,
+        exec: &Exec<'_>,
+    ) -> Result<Vec<Option<Value>>, Stop> {
+        let mut slots = match &self.request.form {
+            ClauseForm::Body(form) => form
+                .frame
+                .iter()
+                .map(|slot| {
+                    slot.as_ref()
+                        .map(|value| copy_value(value, exec.entry_bounds(), exec.builder()))
+                        .transpose()
+                })
+                .collect::<Result<Vec<_>, Stop>>()?,
+            ClauseForm::Expression(_) => Vec::new(),
+        };
+        slots.resize_with(self.slots.max(parameters.len()).max(slots.len()), || None);
         for (slot, value) in slots.iter_mut().zip(parameters) {
             *slot = Some(value);
         }
-        slots
+        Ok(slots)
     }
 }

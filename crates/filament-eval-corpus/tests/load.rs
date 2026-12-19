@@ -49,13 +49,13 @@ fn record_line_is_jcs_text_plus_newline_and_load_round_trips() {
 #[test]
 fn integers_are_decimal_strings() {
     let mut value = base();
-    value["limits"] = json!({"work_units": "18446744073709551615"});
+    value["limits"] = json!({"value_occurrences": "18446744073709551615"});
     let line = bytes(&value);
     let bundle = Bundle::with_bytes("decimal", &line);
     let loaded = load(bundle.path()).expect("loads");
     assert_eq!(loaded[0].line().expect("line"), line);
     let text = String::from_utf8(line).expect("utf-8");
-    assert!(text.contains(r#""limits":{"work_units":"18446744073709551615"}"#));
+    assert!(text.contains(r#""limits":{"value_occurrences":"18446744073709551615"}"#));
 }
 
 #[trace("TC-008", "FR-018-AC-3")]
@@ -128,9 +128,9 @@ fn bundle_refusals_name_code_scope_line_and_pointer() {
         (
             "limitneg",
             "limits",
-            json!({"work_units": "-1"}),
+            json!({"value_occurrences": "-1"}),
             LoadCode::InvalidLimit,
-            "/limits/work_units",
+            "/limits/value_occurrences",
         ),
         (
             "envobj",

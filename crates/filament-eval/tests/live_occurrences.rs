@@ -8,13 +8,13 @@ use filament_eval::{
     DEFAULT_LIVE_OCCURRENCES,
 };
 use filament_exact::{
-    form_collection, ChargePoint, CollectionKind, CollectionType, Incomplete, Integer, LimitKind,
-    Outcome, Value, ValueType,
+    form_collection, CollectionKind, CollectionType, Integer, LimitKind, Needed, Outcome,
+    SemanticStop, Stop, Value, ValueType,
 };
 use ix_trace_rs::trace;
 use support::{
-    completed_int, count, count_site, host_a, host_b, int, int_signature, meter, repeat, root_site,
-    site, spent, Counts, Echo, Expression, Finish, Relay, Sequence, Toy,
+    bounds, completed_int, count, count_site, exec, host_a, host_b, int, int_signature, repeat,
+    root_site, site, workspace, Counts, Echo, Expression, Finish, Relay, Sequence, Toy,
 };
 
 /// `count(DEEP)` makes DEEP + 1 = 600,001 calls; their frames (two
@@ -25,29 +25,27 @@ fn limit(live_occurrences: u64) -> SessionLimits {
     SessionLimits {
         live_occurrences,
         held: 0,
+        held_frames: 0,
     }
 }
 
-/// The live-occurrence incomplete record an evaluation holds, if any.
-fn stopped(evaluation: &Evaluation) -> Option<&Incomplete> {
+/// The bound and needed count of a live-occurrence stop an evaluation holds.
+fn stopped(evaluation: &Evaluation) -> Option<(u64, Needed)> {
     match &evaluation.outcome {
-        FamilyOutcome::Evaluated(Outcome::Incomplete(record))
-            if record.limit_kind == LimitKind::LiveOccurrences =>
-        {
-            Some(record)
-        }
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::LiveOccurrences,
+            bound,
+            needed,
+        })) => Some((*bound, *needed)),
         _ => None,
     }
 }
 
 /// Assert `evaluation` stopped at the live-occurrence limit with these fields.
 fn assert_stopped(evaluation: &Evaluation, limit: u64, consumed: u64, next_charge: u64) {
-    let record = stopped(evaluation)
-        .unwrap_or_else(|| panic!("expected the live-occurrence incomplete, got {evaluation:?}"));
-    assert_eq!(record.limit, limit);
-    assert_eq!(record.consumed, consumed);
-    assert_eq!(record.next_charge, Integer::from(next_charge));
-    assert_eq!(record.charge_point, ChargePoint::FunctionCall);
+    let stop = stopped(evaluation)
+        .unwrap_or_else(|| panic!("expected the live-occurrence stop, got {evaluation:?}"));
+    assert_eq!(stop, (limit, Needed::Exact(consumed + next_charge)));
     assert!(evaluation.losses.is_empty());
 }
 
@@ -55,10 +53,10 @@ fn assert_stopped(evaluation: &Evaluation, limit: u64, consumed: u64, next_charg
 fn occ_five() -> Value {
     form_collection(
         &CollectionType::new(CollectionKind::Sequence, ValueType::Boolean, None),
-        vec![Value::Boolean(true); 4],
-        &mut meter(10_000),
+        (0..4).map(|_| Value::Boolean(true)).collect(),
+        &bounds(),
+        &workspace(),
     )
-    .expect("typed sequence")
     .completed()
     .expect("sequence formation")
 }
@@ -70,7 +68,8 @@ fn a_deep_recursion_stops_at_the_default_live_occurrence_limit() {
     assert_eq!(SessionLimits::default(), limit(1_048_576));
 
     let mut registry = Registry::new(Toy::default());
-    let mut unlimited = meter(u64::MAX);
+    let b = bounds();
+    let mut unlimited = exec(&b);
     let evaluation = registry
         .begin_call(
             count(),
@@ -86,13 +85,8 @@ fn a_deep_recursion_stops_at_the_default_live_occurrence_limit() {
     // The 524,289th call applies COUNT to DEEP - 524,288 at its request site.
     assert_eq!(evaluation.location, Some(count_site(DEEP - 524_288)));
     assert_eq!(evaluation.peak_live_occurrences, 1_048_576);
-    assert_eq!(
-        spent(&unlimited),
-        524_289,
-        "the stopped call's charge stays spent"
-    );
 
-    let mut shallow = meter(u64::MAX);
+    let mut shallow = exec(&b);
     let done = registry
         .begin_call(
             count(),
@@ -112,7 +106,8 @@ fn a_deep_recursion_stops_at_the_default_live_occurrence_limit() {
 #[test]
 fn a_raised_limit_completes_and_zero_stops_the_root_call() {
     let mut registry = Registry::new(Toy::default());
-    let mut raised = meter(u64::MAX);
+    let b = bounds();
+    let mut raised = exec(&b);
     let done = registry
         .begin_call(count(), vec![int(DEEP)], limit(4_000_000), &(), &mut raised)
         .expect("admitted call")
@@ -124,7 +119,8 @@ fn a_raised_limit_completes_and_zero_stops_the_root_call() {
     let toy = Toy::default();
     let binds = toy.binds();
     let mut registry = Registry::new(toy);
-    let mut fuel = meter(u64::MAX);
+    let b = bounds();
+    let mut fuel = exec(&b);
     let evaluation = registry
         .begin_call(count(), vec![int(1)], limit(0), &(), &mut fuel)
         .expect("admitted call")
@@ -133,7 +129,6 @@ fn a_raised_limit_completes_and_zero_stops_the_root_call() {
     assert_stopped(&evaluation, 0, 0, 2);
     assert_eq!(evaluation.location, Some(root_site(&count())));
     assert_eq!(evaluation.peak_live_occurrences, 0);
-    assert_eq!(spent(&fuel), 1, "the root call's charge stays spent");
     assert!(
         binds.lock().expect("bind log").is_empty(),
         "nothing is bound"
@@ -144,7 +139,8 @@ fn a_raised_limit_completes_and_zero_stops_the_root_call() {
 #[test]
 fn returned_frames_leave_the_count() {
     let mut registry = Registry::new(Toy::default());
-    let mut fuel = meter(u64::MAX);
+    let b = bounds();
+    let mut fuel = exec(&b);
     let interpreted = registry
         .begin_call(repeat(), vec![int(10)], limit(4), &(), &mut fuel)
         .expect("admitted call")
@@ -152,7 +148,6 @@ fn returned_frames_leave_the_count() {
         .expect("application");
     assert_eq!(completed_int(&interpreted), Some(10));
     assert_eq!(interpreted.peak_live_occurrences, 4);
-    assert_eq!(spent(&fuel), 11, "the root and ten sequential calls");
 
     // A host-body caller and host-body callees count as interpreted ones do.
     let mut registry = Registry::new(Toy::default());
@@ -171,7 +166,8 @@ fn returned_frames_leave_the_count() {
         registry.register(host_b(), &int_signature(), Echo),
         Admission::Accepted
     );
-    let mut fuel = meter(u64::MAX);
+    let b = bounds();
+    let mut fuel = exec(&b);
     let hosted = registry
         .begin_call(host_a(), vec![int(0)], limit(4), &(), &mut fuel)
         .expect("admitted call")
@@ -180,7 +176,8 @@ fn returned_frames_leave_the_count() {
     assert_eq!(completed_int(&hosted), Some(10));
     assert_eq!(hosted.peak_live_occurrences, 4);
 
-    let mut fuel = meter(u64::MAX);
+    let b = bounds();
+    let mut fuel = exec(&b);
     let host_root = registry
         .begin_call(host_b(), vec![int(7)], limit(1), &(), &mut fuel)
         .expect("admitted call")
@@ -193,20 +190,25 @@ fn returned_frames_leave_the_count() {
 #[test]
 fn argument_occurrences_and_expression_roots_count() {
     let argument = occ_five();
-    assert_eq!(argument.occ(), Integer::from(5_u64));
+    assert_eq!(
+        argument.occ(&bounds(), &workspace()),
+        Ok(Integer::from(5_u64))
+    );
 
     let mut registry = Registry::new(Toy::default());
-    let mut fuel = meter(u64::MAX);
+    let b = bounds();
+    let mut fuel = exec(&b);
     let fits = registry
-        .begin_call(count(), vec![argument.clone()], limit(6), &(), &mut fuel)
+        .begin_call(count(), vec![argument], limit(6), &(), &mut fuel)
         .expect("admitted call")
         .run()
         .expect("application");
     assert_eq!(fits.peak_live_occurrences, 6);
 
-    let mut fuel = meter(u64::MAX);
+    let b = bounds();
+    let mut fuel = exec(&b);
     let over = registry
-        .begin_call(count(), vec![argument], limit(5), &(), &mut fuel)
+        .begin_call(count(), vec![occ_five()], limit(5), &(), &mut fuel)
         .expect("admitted call")
         .run()
         .expect("a reached limit is an evaluation");
@@ -214,7 +216,8 @@ fn argument_occurrences_and_expression_roots_count() {
 
     // Three Integer parameters: the root frame counts 1 + 3 = 4 without a
     // test of its own; its call to COUNT(0) (2 more) exceeds 5.
-    let mut fuel = meter(u64::MAX);
+    let b = bounds();
+    let mut fuel = exec(&b);
     let expression = registry
         .begin_expression(
             Expression::ApplyWith {
@@ -232,7 +235,6 @@ fn argument_occurrences_and_expression_roots_count() {
     assert_stopped(&expression, 5, 4, 2);
     assert_eq!(expression.location, Some(site()));
     assert_eq!(expression.peak_live_occurrences, 4);
-    assert_eq!(spent(&fuel), 1, "the stopped call's charge stays spent");
 }
 
 /// `filament-eval` has a single build, `no_std` with `alloc` and no `std`
@@ -257,7 +259,8 @@ fn the_limit_is_never_a_failure_and_agrees_without_std() {
         Admission::Accepted
     );
     // HOST_A's frame (2) fits under 3; its request for COUNT (2 more) does not.
-    let mut fuel = meter(u64::MAX);
+    let b = bounds();
+    let mut fuel = exec(&b);
     let mut session = registry
         .begin_call(host_a(), vec![int(4)], limit(3), &(), &mut fuel)
         .expect("admitted call");
@@ -271,7 +274,8 @@ fn the_limit_is_never_a_failure_and_agrees_without_std() {
     assert!(
         !matches!(
             evaluation.outcome,
-            FamilyOutcome::Evaluated(Outcome::Refused(_)) | FamilyOutcome::FamilyEvaluated(_)
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(_))))
+                | FamilyOutcome::FamilyEvaluated(_)
         ),
         "never a refusal"
     );

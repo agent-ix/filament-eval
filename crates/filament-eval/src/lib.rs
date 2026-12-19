@@ -13,13 +13,13 @@
 //! Interpreted checked code and registered host bodies run on one explicit
 //! heap task stack, so no evaluation step recurses on the native stack in
 //! proportion to call depth, and there is no depth ceiling: the bounds are the
-//! `work_units` fuel of the one [`filament_exact::Meter`] (QSpec FR-146) and
-//! the application's live-occurrence limit ([`SessionLimits`], FR-011 and
-//! [`LiveContext`], FR-013). A
-//! body that applies a callee never calls an evaluator. It returns a
-//! [`ChildRequest`] and is suspended; the scheduler validates the request,
-//! charges `function.call`, runs the callee and delivers its [`Evaluation`]
-//! to the suspended body exactly once.
+//! value limits and cancellation of the execution's [`filament_exact::Bounds`],
+//! its pending-storage limit ([`Exec`], FR-020) and the application's
+//! live-occurrence limit ([`SessionLimits`], FR-011 and [`LiveContext`],
+//! FR-013). A body that applies a callee never calls an evaluator. It returns
+//! a [`ChildRequest`] and is suspended; the scheduler validates the request,
+//! runs the callee and delivers its [`Evaluation`] to the suspended body
+//! exactly once.
 //!
 //! # Checking authority
 //!
@@ -40,9 +40,12 @@ pub mod bytes;
 mod cause;
 mod closure;
 pub mod collection;
+mod copy_value;
+mod exec;
 mod integer;
 pub mod interp;
 mod live_context;
+pub mod origins;
 mod prepare_limit;
 mod registry;
 mod result;
@@ -50,12 +53,15 @@ mod session;
 mod signature;
 mod unsupported;
 
-pub use body::{Body, BodyFactory, BodyFailure, ChildRequest, Resume, Transition};
+pub use body::{
+    settle, settle_environment, Body, BodyFactory, BodyFailure, ChildRequest, Resume, Transition,
+};
 pub use cause::{
     PreconditionFailure, ProtocolReferenceUnsupported, ReferenceUnresolved, StateModelUndefined,
     StepIdentityProjectRefusal, StepIdentityProjectRefused, StepReadNoProtocolPosition,
 };
-pub use closure::{CheckedClosure, RequestRefusal};
+pub use closure::{BindFailure, CheckedClosure, RequestRefusal};
+pub use exec::{Exec, FrameRecord, StopAtStep, StopRecord, StorageLimits, MAX_STACK_FRAMES};
 pub use filament_semantic_value::admission::ObservationAdmission;
 pub use integer::modulo;
 pub use interp::structured::project_step_identity;

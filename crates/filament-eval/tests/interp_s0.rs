@@ -10,38 +10,13 @@ mod term;
 use filament_checked::node::Arithmetic;
 use filament_checked::NodeKind;
 use filament_eval::{Admission, CallFailure, FamilyOutcome, Signature, UnsupportedCause};
-use filament_exact::{Cancel, CancelCause, ChargePoint, LimitKind, Outcome, ValueType};
+use filament_exact::{Cancel, CancelCause, Outcome, ValueType};
 use filament_semantic_value::call::InputRefusal;
 use ix_trace_rs::trace;
-use term::{call, completed_int, count_function, int, int_type, key, points, Body, Package};
-
-const FC: ChargePoint = ChargePoint::FunctionCall;
-
-/// The charge points `count(n)` makes, derived from the kernel charge table:
-/// each level `function.call`, then `n = 0` as the occurrence-pair equality
-/// (`plan-form`, `plan`, one `pair`, `result-retain`); a level above zero
-/// subtracts (`operands`, `arithmetic`, `result-retain`), applies `count`, and
-/// adds (the same three points).
-fn count_points(n: u32) -> Vec<ChargePoint> {
-    let mut points = vec![
-        FC,
-        ChargePoint::EqualityPlanForm,
-        ChargePoint::EqualityPlan,
-        ChargePoint::EqualityPair,
-        ChargePoint::EqualityResultRetain,
-    ];
-    if n > 0 {
-        let arithmetic = [
-            ChargePoint::IntegerArithmeticOperands,
-            ChargePoint::IntegerArithmeticArithmetic,
-            ChargePoint::IntegerArithmeticResultRetain,
-        ];
-        points.extend(arithmetic);
-        points.extend(count_points(n - 1));
-        points.extend(arithmetic);
-    }
-    points
-}
+use term::{
+    bounds, bounds_with, call, completed_int, count_function, exec, int, int_type, key, Body,
+    Package,
+};
 
 fn count_package() -> Package {
     Package::new(vec![count_function(key(1), 1_000_000)])
@@ -49,16 +24,30 @@ fn count_package() -> Package {
 
 #[test]
 #[trace("FR-015-AC-3")]
-fn count_three_completes_with_four_function_calls() {
+fn count_three_completes() {
     let package = count_package();
-    let (result, meter) = call(&package, &key(1), vec![int(3)], 10_000);
+    let result = call(&package, &key(1), vec![int(3)]);
     let evaluation = result.expect("count(3) is admitted and runs");
     assert_eq!(completed_int(&evaluation), Some(term::big(3)));
-    assert_eq!(points(&meter), count_points(3));
-    assert_eq!(
-        points(&meter).iter().filter(|point| **point == FC).count(),
-        4
-    );
+}
+
+/// `count(3)` makes four applications: the root and one per source
+/// application. Each application holds the same live occurrences, and all four
+/// are open at the deepest point, so the peak is four times `count(0)`'s, the
+/// one-application peak.
+#[test]
+#[trace("FR-015-AC-3")]
+fn count_three_makes_four_applications() {
+    let package = count_package();
+    let peak = |n: i64| {
+        call(&package, &key(1), vec![int(n)])
+            .expect("count runs")
+            .peak_live_occurrences
+    };
+    let one_application = peak(0);
+    assert!(one_application > 0, "an application holds live occurrences");
+    assert_eq!(peak(1), 2 * one_application);
+    assert_eq!(peak(3), 4 * one_application);
 }
 
 #[test]
@@ -97,14 +86,14 @@ impl filament_eval::BodyFactory for NoBody {
 
 #[test]
 #[trace("FR-016-AC-2")]
-fn admission_refusals_before_any_charge() {
+fn admission_refusals() {
     let object = dangling_object_type();
     let mut holder = Body::new();
     holder.int(1);
     let holder = term::function(
         key(4),
         "holder",
-        vec![ValueType::Reference(object.clone())],
+        vec![ValueType::Reference(dangling_object_type())],
         ValueType::Integer,
         holder.finish(),
     );
@@ -113,15 +102,13 @@ fn admission_refusals_before_any_charge() {
         dangling_types(&object),
     );
     // A reference the closure does not hold is dangling.
-    let (result, meter) = call(&package, &key(4), vec![dangling_reference(&object)], 10_000);
+    let result = call(&package, &key(4), vec![dangling_reference(&object)]);
     assert_eq!(
         result.map(|_| ()).unwrap_err(),
         CallFailure::Input(InputRefusal::DanglingReference { parameter: 0 })
     );
-    assert!(points(&meter).is_empty());
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
     // One argument too few.
-    let (result, meter) = call(&package, &key(2), Vec::new(), 10_000);
+    let result = call(&package, &key(2), Vec::new());
     assert_eq!(
         result.map(|_| ()).unwrap_err(),
         CallFailure::Input(InputRefusal::Arity {
@@ -129,16 +116,14 @@ fn admission_refusals_before_any_charge() {
             supplied: 0
         })
     );
-    assert!(points(&meter).is_empty());
     // Unknown callable.
-    let (result, meter) = call(&package, &key(99), vec![int(1)], 10_000);
+    let result = call(&package, &key(99), vec![int(1)]);
     assert!(matches!(
         result,
         Err(CallFailure::Input(InputRefusal::UnknownFunction(_)))
     ));
-    assert!(points(&meter).is_empty());
     // Arity.
-    let (result, meter) = call(&package, &key(2), vec![int(1), int(2)], 10_000);
+    let result = call(&package, &key(2), vec![int(1), int(2)]);
     assert_eq!(
         result.map(|_| ()).unwrap_err(),
         CallFailure::Input(InputRefusal::Arity {
@@ -146,17 +131,14 @@ fn admission_refusals_before_any_charge() {
             supplied: 2
         })
     );
-    assert!(points(&meter).is_empty());
     // Membership: 10 is not in Int[0, 9].
-    let (result, meter) = call(&package, &key(2), vec![int(10)], 10_000);
+    let result = call(&package, &key(2), vec![int(10)]);
     assert_eq!(
         result.map(|_| ()).unwrap_err(),
         CallFailure::Input(InputRefusal::WrongValueKind { parameter: 0 })
     );
-    assert!(points(&meter).is_empty());
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
     // The admitted value runs.
-    let (result, _) = call(&package, &key(2), vec![int(9)], 10_000);
+    let result = call(&package, &key(2), vec![int(9)]);
     assert_eq!(
         completed_int(&result.expect("9 is admitted")),
         Some(term::big(9))
@@ -197,20 +179,19 @@ fn population_parameter_runs() {
         body.finish(),
     );
     let package = Package::new(vec![h]);
-    let population = PopulationId::new(key(50));
+    let population =
+        || PopulationId::construct(key(50), &bounds(), &term::storage()).expect("a population id");
 
     // Closure-only environment: nothing is recorded, so the population is refused.
-    let (result, meter) = call(
+    let result = call(
         &package,
         &key(3),
-        vec![filament_exact::Value::Population(population.clone())],
-        1_000,
+        vec![filament_exact::Value::Population(population())],
     );
     assert_eq!(
         result.map(|_| ()).unwrap_err(),
         CallFailure::Input(InputRefusal::WrongValueKind { parameter: 0 })
     );
-    assert!(points(&meter).is_empty());
 
     // An environment that records the binding with a given declared maximum.
     struct Bound {
@@ -259,7 +240,7 @@ fn population_parameter_runs() {
                 declared_maximum: self.maximum,
             })
         }
-        fn all_instances(&self, _: &PopulationId, _: &mut filament_exact::Meter) -> QueryAnswer {
+        fn all_instances(&self, _: &PopulationId, _: &mut filament_eval::Exec<'_>) -> QueryAnswer {
             unreachable!("not read")
         }
         fn lookup(
@@ -267,7 +248,7 @@ fn population_parameter_runs() {
             _: &PopulationId,
             _: &filament_exact::ObjectReference,
             _: filament_semantic_value::absence::AbsenceMode,
-            _: &mut filament_exact::Meter,
+            _: &mut filament_eval::Exec<'_>,
         ) -> QueryAnswer {
             unreachable!("not read")
         }
@@ -279,62 +260,52 @@ fn population_parameter_runs() {
             inner: term::environment(),
             maximum,
         };
-        let mut meter = term::meter(1_000);
-        let result = registry
+        let b = bounds();
+        let mut e = exec(&b);
+        registry
             .begin_call(
                 key(3),
-                vec![filament_exact::Value::Population(population.clone())],
+                vec![filament_exact::Value::Population(population())],
                 filament_eval::SessionLimits::default(),
                 &environment,
-                &mut meter,
+                &mut e,
             )
-            .and_then(filament_eval::Session::run);
-        (result, points(&meter))
+            .and_then(filament_eval::Session::run)
     };
-    let (result, charged) = run(Some(4));
+    let result = run(Some(4));
     assert_eq!(
         result.map(|_| ()).unwrap_err(),
         CallFailure::Input(InputRefusal::WrongValueKind { parameter: 0 })
     );
-    assert!(charged.is_empty());
-    let (result, charged) = run(None);
+    let result = run(None);
     assert!(result.is_err());
-    assert!(charged.is_empty());
-    let (result, charged) = run(Some(3));
+    let result = run(Some(3));
     assert_eq!(
         completed_int(&result.expect("maximum 3 is admitted")),
         Some(term::big(7))
     );
-    assert_eq!(charged, vec![FC]);
 }
 
 #[test]
 #[trace("FR-016-AC-3")]
-fn cancelled_handle_before_charge() {
+fn cancelled_handle_refuses_begin() {
     let package = count_package();
     let mut registry = package.registry();
     let environment = term::environment();
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Deadline);
-    let mut meter = term::meter(10_000).with_cancel(cancel.clone());
-    let evaluation = registry
+    let b = bounds_with(cancel.clone());
+    let mut e = exec(&b);
+    let refused = registry
         .begin_call(
             key(1),
             vec![int(3)],
             filament_eval::SessionLimits::default(),
             &environment,
-            &mut meter,
+            &mut e,
         )
-        .expect("a meter handle never stops Begin")
-        .run()
-        .expect("the stop is a located incomplete, not a failure");
-    let FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) = &evaluation.outcome else {
-        panic!("expected an incomplete outcome, got {evaluation:?}");
-    };
-    assert_eq!(incomplete.limit_kind, LimitKind::WorkUnits);
-    assert_eq!(incomplete.limit, incomplete.consumed);
-    assert_eq!(incomplete.charge_point, FC);
-    assert!(points(&meter).is_empty());
+        .err();
+    assert_eq!(refused, Some(CallFailure::Cancelled(CancelCause::Deadline)));
     assert_eq!(cancel.tripped(), Some(CancelCause::Deadline));
 }
 
@@ -380,7 +351,7 @@ fn unhandled_kind_is_typed_unsupported_in_clause_node_order() {
         top.finish(),
     );
     let package = Package::new(vec![top, callee]);
-    let (result, meter) = call(&package, &key(1), vec![int(1)], 10_000);
+    let result = call(&package, &key(1), vec![int(1)]);
     let CallFailure::Unsupported(entry) = result.map(|_| ()).unwrap_err() else {
         panic!("expected Unsupported");
     };
@@ -388,7 +359,6 @@ fn unhandled_kind_is_typed_unsupported_in_clause_node_order() {
         panic!("expected an untranslatable construct");
     };
     assert_eq!(construct.name(), "seq");
-    assert!(points(&meter).is_empty());
 }
 
 /// A source call names its callee by identity, so a callee that no plain named
@@ -417,14 +387,13 @@ fn child_request_applies_a_callee_not_callable_by_name() {
         root.finish(),
     );
     let package = Package::new(vec![root, helper]);
-    let (result, meter) = call(&package, &key(1), Vec::new(), 1_000);
+    let result = call(&package, &key(1), Vec::new());
     assert_eq!(
         completed_int(&result.expect("the callee runs")),
         Some(term::big(5))
     );
-    assert_eq!(points(&meter), vec![FC, FC]);
     // The helper is not a callable of the closure: a caller cannot begin it.
-    let (result, _) = call(&package, &key(2), Vec::new(), 1_000);
+    let result = call(&package, &key(2), Vec::new());
     assert!(matches!(
         result,
         Err(CallFailure::Input(InputRefusal::UnknownFunction(_)))
@@ -456,22 +425,21 @@ fn registry_admits_each_root_call_and_refuses_an_unknown_identity() {
         first.finish(),
     );
     let package = Package::new(vec![first, second]);
-    let (result, _) = call(&package, &key(6), Vec::new(), 100);
+    let result = call(&package, &key(6), Vec::new());
     assert_eq!(
         completed_int(&result.expect("first runs")),
         Some(term::big(10))
     );
-    let (result, _) = call(&package, &key(5), Vec::new(), 100);
+    let result = call(&package, &key(5), Vec::new());
     assert_eq!(
         completed_int(&result.expect("second runs")),
         Some(term::big(11))
     );
-    let (result, meter) = call(&package, &key(77), Vec::new(), 100);
+    let result = call(&package, &key(77), Vec::new());
     assert!(matches!(
         result,
         Err(CallFailure::Input(InputRefusal::UnknownFunction(_)))
     ));
-    assert!(points(&meter).is_empty());
 }
 
 /// A call node whose function index no unit holds is refused before any
@@ -489,7 +457,7 @@ fn unresolvable_callee_is_a_typed_refusal_before_any_charge() {
         root.finish(),
     );
     let package = Package::new(vec![root]);
-    let (result, meter) = call(&package, &key(1), Vec::new(), 1_000);
+    let result = call(&package, &key(1), Vec::new());
     let CallFailure::Unsupported(entry) = result.map(|_| ()).unwrap_err() else {
         panic!("expected a typed refusal");
     };
@@ -497,7 +465,6 @@ fn unresolvable_callee_is_a_typed_refusal_before_any_charge() {
         entry.cause,
         UnsupportedCause::Untranslatable { .. }
     ));
-    assert!(points(&meter).is_empty());
 }
 
 /// A program with no object node performs no environment read after admission.
@@ -573,7 +540,7 @@ fn counting_environment_sees_no_reads_for_a_program_with_no_object_node() {
         fn all_instances(
             &self,
             _: &filament_exact::PopulationId,
-            _: &mut filament_exact::Meter,
+            _: &mut filament_eval::Exec<'_>,
         ) -> QueryAnswer {
             self.note("all_instances");
             unreachable!()
@@ -583,7 +550,7 @@ fn counting_environment_sees_no_reads_for_a_program_with_no_object_node() {
             _: &filament_exact::PopulationId,
             _: &filament_exact::ObjectReference,
             _: filament_semantic_value::absence::AbsenceMode,
-            _: &mut filament_exact::Meter,
+            _: &mut filament_eval::Exec<'_>,
         ) -> QueryAnswer {
             self.note("lookup");
             unreachable!()
@@ -598,14 +565,15 @@ fn counting_environment_sees_no_reads_for_a_program_with_no_object_node() {
         inner: term::environment(),
         reads: RefCell::new(Vec::new()),
     };
-    let mut meter = term::meter(10_000);
+    let b = bounds();
+    let mut e = exec(&b);
     let evaluation = registry
         .begin_call(
             key(1),
             vec![int(3)],
             filament_eval::SessionLimits::default(),
             &environment,
-            &mut meter,
+            &mut e,
         )
         .expect("admitted")
         .run()
@@ -622,7 +590,7 @@ fn counting_environment_sees_no_reads_for_a_program_with_no_object_node() {
     let holder = term::function(
         key(4),
         "holder",
-        vec![ValueType::Reference(object.clone())],
+        vec![ValueType::Reference(dangling_object_type())],
         ValueType::Integer,
         holder.finish(),
     );
@@ -632,15 +600,18 @@ fn counting_environment_sees_no_reads_for_a_program_with_no_object_node() {
         inner: term::environment(),
         reads: RefCell::new(Vec::new()),
     };
-    let mut meter = term::meter(10_000);
-    let refused = registry.begin_call(
-        key(4),
-        vec![dangling_reference(&object)],
-        filament_eval::SessionLimits::default(),
-        &environment,
-        &mut meter,
-    );
-    assert!(refused.is_err());
+    let b = bounds();
+    let mut e = exec(&b);
+    let refused = registry
+        .begin_call(
+            key(4),
+            vec![dangling_reference(&object)],
+            filament_eval::SessionLimits::default(),
+            &environment,
+            &mut e,
+        )
+        .err();
+    assert!(refused.is_some());
     assert_eq!(
         *environment.reads.borrow(),
         vec!["references_unresolved", "object_closure"]
@@ -649,20 +620,21 @@ fn counting_environment_sees_no_reads_for_a_program_with_no_object_node() {
     // A reference held by the object closure is admitted, then returned from
     // the function's local without any additional environment reads.
     let object = dangling_object_type();
-    let reference = filament_exact::ObjectReference::new(
-        filament_exact::UniverseId::new(key(60)),
-        object.clone(),
-        filament_exact::ObjectId::new("present").expect("a non-empty identity"),
-    );
     let types = dangling_types(&object);
-    let closure = ObjectClosure::new(&types, [(reference.clone(), Vec::new())], &[])
-        .expect("the object closure admits");
+    let closure = ObjectClosure::new(
+        &types,
+        [(object_reference("present"), Vec::new())],
+        &[],
+        &bounds(),
+        &term::storage(),
+    )
+    .expect("the object closure admits");
     let mut body = Body::new();
-    body.local(0, ValueType::Reference(object.clone()));
+    body.local(0, ValueType::Reference(dangling_object_type()));
     let holder = term::function(
         key(5),
         "reference_holder",
-        vec![ValueType::Reference(object.clone())],
+        vec![ValueType::Reference(dangling_object_type())],
         ValueType::Reference(object),
         body.finish(),
     );
@@ -672,14 +644,17 @@ fn counting_environment_sees_no_reads_for_a_program_with_no_object_node() {
         inner: ClosureEnvironment::new(closure),
         reads: RefCell::new(Vec::new()),
     };
-    let mut meter = term::meter(10_000);
+    let b = bounds();
+    let mut e = exec(&b);
     let evaluation = registry
         .begin_call(
             key(5),
-            vec![filament_exact::Value::Reference(reference.clone())],
+            vec![filament_exact::Value::Reference(object_reference(
+                "present",
+            ))],
             filament_eval::SessionLimits::default(),
             &environment,
-            &mut meter,
+            &mut e,
         )
         .expect("the object-backed reference is admitted")
         .run()
@@ -689,7 +664,7 @@ fn counting_environment_sees_no_reads_for_a_program_with_no_object_node() {
     else {
         panic!("the admitted reference completes unchanged");
     };
-    assert_eq!(actual, reference);
+    assert_eq!(actual, object_reference("present"));
     assert_eq!(
         *environment.reads.borrow(),
         vec!["references_unresolved", "object_closure"]
@@ -697,32 +672,53 @@ fn counting_environment_sees_no_reads_for_a_program_with_no_object_node() {
 }
 
 fn dangling_object_type() -> filament_exact::EffectiveId {
-    filament_exact::EffectiveId::new(
+    filament_exact::EffectiveId::construct(
         None,
-        filament_exact::OriginalDeclarationKey::new("p", "Thing"),
+        filament_exact::OriginalDeclarationKey::construct(
+            "p".into(),
+            "Thing".into(),
+            &bounds(),
+            &term::storage(),
+        )
+        .expect("a declaration key"),
+        &bounds(),
+        &term::storage(),
     )
+    .expect("an effective id")
 }
 
 fn dangling_types(
-    object: &filament_exact::EffectiveId,
+    _object: &filament_exact::EffectiveId,
 ) -> filament_semantic_value::declaration::TypeEnvironment {
-    filament_semantic_value::declaration::TypeEnvironment::new(
+    filament_semantic_value::declaration::TypeEnvironment::bounded(
         [],
         [
             filament_semantic_value::declaration::ObjectTypeDeclaration::new(
-                object.clone(),
+                dangling_object_type(),
                 "Thing",
                 Vec::new(),
             ),
         ],
+        filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+        &bounds(),
+        &term::storage(),
     )
     .expect("the object type admits")
 }
 
-fn dangling_reference(object: &filament_exact::EffectiveId) -> filament_exact::Value {
-    filament_exact::Value::Reference(filament_exact::ObjectReference::new(
-        filament_exact::UniverseId::new(key(60)),
-        object.clone(),
-        filament_exact::ObjectId::new("absent").expect("a non-empty identity"),
-    ))
+fn object_reference(identity: &str) -> filament_exact::ObjectReference {
+    filament_exact::ObjectReference::construct(
+        filament_exact::UniverseId::construct(key(60), &bounds(), &term::storage())
+            .expect("a universe id"),
+        dangling_object_type(),
+        filament_exact::ObjectId::construct(identity.into(), &bounds(), &term::storage())
+            .expect("a non-empty identity"),
+        &bounds(),
+        &term::storage(),
+    )
+    .expect("an object reference")
+}
+
+fn dangling_reference(_object: &filament_exact::EffectiveId) -> filament_exact::Value {
+    filament_exact::Value::Reference(object_reference("absent"))
 }

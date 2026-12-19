@@ -22,7 +22,7 @@ pub enum TimeUnitScale<'a> {
 
 /// Every declared unit's resolved scale, with the owners that declare a
 /// `Time` dimension.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct TimeUnitTable {
     base_time: bool,
     time_owners: BTreeSet<String>,

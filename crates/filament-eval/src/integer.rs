@@ -4,16 +4,17 @@
 //! Both evaluators call [`modulo`] here, so the operation has one definition.
 //! It carries the kernel [`Outcome`] straight through.
 
-use filament_exact::{Integer, IntegerDomain, Meter, Outcome};
+use filament_exact::{Integer, IntegerDomain, Outcome};
+
+use crate::exec::Exec;
 
 /// Evaluate `mod`: always the Euclidean remainder, independent of any
-/// selected `div`/`rem` law, charged only at the four `integer-modulus.*`
-/// points. Only the result must lie in `domain`.
+/// selected `div`/`rem` law. Only the result must lie in `domain`.
 pub fn modulo(
     dividend: &Integer,
     divisor: &Integer,
     domain: &IntegerDomain,
-    meter: &mut Meter,
+    exec: &Exec<'_>,
 ) -> Outcome<Integer> {
-    filament_exact::modulo(dividend, divisor, domain, meter)
+    filament_exact::modulo(dividend, divisor, domain, exec.bounds(), exec.builder())
 }

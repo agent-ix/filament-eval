@@ -2,16 +2,14 @@
 //! Structured nodes (S2b): `Let`, `Field`, `Tuple`, `TupleProject`, `Index`,
 //! `Value`, `Present`, `Case` and `UnionValue`.
 //!
-//! Charges follow `filament.value.accounting/v1`: a tuple or union
-//! construction charges `composite.result-retain` after its last argument, an
-//! index read charges `collection.element` then `collection.result-retain`,
-//! and `Let`, field and position reads, `Present`, `Value` and `Case`
-//! selection charge nothing. A `Case` evaluates only the selected arm.
+//! A tuple or union construction and an index read run bounded kernel
+//! operations; `Let`, field and position reads, `Present`, `Value` and `Case`
+//! selection run none. A `Case` evaluates only the selected arm.
 //!
 //! `Seq` and `ReferenceLiteral` are not handled here; the coverage scan
 //! reports them as typed `Unsupported` until the questions on IR-590 are
-//! answered (the charge order of a `seq` element, and the universe of a
-//! reference literal).
+//! answered (the order of a `seq` element, and the universe of a reference
+//! literal).
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -20,16 +18,16 @@ use filament_canonical::{Node, NodeRef};
 use filament_checked::node::{CheckedNode, IndexedKind, StepIdentityMember};
 use filament_checked::NodeKind;
 use filament_exact::{
-    compare_keys, Charge, ChargePoint, FieldValue, LimitKind, Meter, OptionValue, Outcome,
-    PathSegment, Undefined, Value,
+    compare_keys, Bounds, FieldValue, OptionValue, Outcome, PathSegmentView, Undefined, Value,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::CompositeShape;
 use ix_trace_rs::implements;
 
 use super::dispatch::{control_kinds, integer_kinds, record_kinds};
-use super::machine::{fault, stop, Flow, Machine, Stop};
+use super::machine::{copied, fault, stop, undefined, Flow, Machine, Stop};
 use crate::cause::{StepIdentityProjectRefusal, StepIdentityProjectRefused};
+use crate::exec::Exec;
 use crate::result::{FamilyOutcome, FamilyResult};
 
 /// Every node kind that another family evaluates.
@@ -99,8 +97,14 @@ fn identity_bytes<'v>(value: &'v Value, wire: &str) -> Option<&'v [u8]> {
     let Value::Composite(composite) = value else {
         return None;
     };
-    let path = composite.declaration().path();
-    let [PathSegment::Text(a), PathSegment::Text(b), PathSegment::Text(c)] = path.as_slice() else {
+    let mut path = composite.declaration().view().path();
+    let (
+        Some(PathSegmentView::Text(a)),
+        Some(PathSegmentView::Text(b)),
+        Some(PathSegmentView::Text(c)),
+        None,
+    ) = (path.next(), path.next(), path.next(), path.next())
+    else {
         return None;
     };
     if a != "protocol" || b != "step_identity_type" || c != wire {
@@ -183,7 +187,8 @@ pub fn project_step_identity(
     operand: &Value,
     member: StepIdentityMember,
     result_type: &filament_exact::ValueType,
-) -> Result<Value, StepIdentityProjectRefused> {
+    exec: &Exec<'_>,
+) -> Result<Outcome<Value>, StepIdentityProjectRefused> {
     use filament_canonical::{read, Limits};
     let refuse = |reason| StepIdentityProjectRefused { reason };
     let bytes = identity_bytes(operand, "delivery")
@@ -208,7 +213,9 @@ pub fn project_step_identity(
         return Err(malformed());
     }
     match member {
-        StepIdentityMember::Index => Ok(Value::Integer(filament_exact::Integer::from(index))),
+        StepIdentityMember::Index => Ok(Outcome::Completed(Value::Integer(
+            filament_exact::Integer::from(index),
+        ))),
         StepIdentityMember::Message => {
             let filament_exact::ValueType::Composite(key) = result_type else {
                 return Err(malformed());
@@ -218,6 +225,8 @@ pub fn project_step_identity(
             Ok(filament_exact::from_admitted_slots(
                 key.clone(),
                 Box::new([FieldValue::Present(Value::Bytes(encoded))]),
+                exec.bounds(),
+                exec.builder(),
             ))
         }
     }
@@ -266,7 +275,7 @@ pub(crate) fn form_name(kind: &NodeKind) -> &'static str {
 ///
 /// A broken invariant.
 pub(crate) fn step(
-    machine: &mut Machine<'_>,
+    machine: &mut Machine<'_, '_>,
     node: CheckedNode<'_>,
     phase: u32,
 ) -> Result<Flow, InternalFault> {
@@ -298,7 +307,10 @@ pub(crate) fn step(
                 let Value::Union(union) = machine.pop()? else {
                     return Err(fault("case-scrutinee-not-union"));
                 };
-                let members = union_members(machine, declaration)?;
+                let members = match union_members(machine, declaration)? {
+                    Ok(members) => members,
+                    Err(stop) => return Ok(machine.finish(node, Outcome::Stopped(stop))),
+                };
                 let arm = arms
                     .iter()
                     .find(|arm| {
@@ -312,7 +324,8 @@ pub(crate) fn step(
                     return Err(fault("case-binders-differ-from-payload"));
                 }
                 for (slot, payload) in arm.binders.iter().zip(union.payload()) {
-                    machine.bind_slot(*slot, Some(payload.clone()))?;
+                    let copy = copied!(machine, node, payload);
+                    machine.bind_slot(*slot, Some(copy))?;
                 }
                 machine.schedule(arm.body, 0);
                 Ok(Flow::Continue)
@@ -325,11 +338,8 @@ pub(crate) fn step(
         }
         NodeKind::StepIdentityProject { member, .. } => {
             let operand = machine.pop()?;
-            match project_step_identity(&operand, *member, node.value_type()) {
-                Ok(value) => {
-                    machine.push(value);
-                    Ok(Flow::Continue)
-                }
+            match project_step_identity(&operand, *member, node.value_type(), machine.exec) {
+                Ok(outcome) => Ok(machine.finish(node, outcome)),
                 Err(refusal) => Ok(Flow::Stop(Stop {
                     outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(Box::new(
                         refusal,
@@ -346,14 +356,19 @@ pub(crate) fn step(
                 return Err(fault("field-operand-not-record"));
             };
             let types = machine.unit.scope.types();
-            let declared = match types.composite(field.declaration()) {
-                Some(declaration) => match declaration.shape() {
+            let declared = match types.composite(
+                &field.declaration(),
+                machine.exec.bounds(),
+                machine.exec.builder(),
+            ) {
+                Err(stop) => return Ok(machine.finish(node, Outcome::Stopped(stop))),
+                Ok(Some(declaration)) => match declaration.shape() {
                     CompositeShape::Record(fields) => fields,
                     CompositeShape::Tuple(_) | CompositeShape::Union(_) => {
                         return Err(fault("field-declaration-not-a-record"));
                     }
                 },
-                None => return Err(fault("field-declaration-unknown")),
+                Ok(None) => return Err(fault("field-declaration-unknown")),
             };
             let position = declared
                 .iter()
@@ -366,22 +381,35 @@ pub(crate) fn step(
             if *optional {
                 // An optional field reads as an option: present for a present
                 // slot, none for an absent or null one.
-                let payload_type = declared[position].value_type().clone();
-                let option = match slot {
-                    FieldValue::Present(value) => OptionValue::present(payload_type, value.clone())
-                        .map_err(|_| fault("optional-field-not-admitted"))?,
-                    FieldValue::Absent | FieldValue::Null => OptionValue::none(payload_type),
+                let payload_type = match declared[position]
+                    .value_type()
+                    .checked_copy(machine.exec.bounds(), machine.exec.builder())
+                {
+                    Ok(copy) => copy,
+                    Err(stop) => return Ok(machine.finish(node, Outcome::Stopped(stop))),
                 };
-                machine.push(option);
+                let payload = match slot {
+                    FieldValue::Present(value) => Some(copied!(machine, node, value)),
+                    FieldValue::Absent | FieldValue::Null => None,
+                };
+                let option = OptionValue::construct(
+                    payload_type,
+                    payload,
+                    machine.exec.bounds(),
+                    machine.exec.builder(),
+                );
+                Ok(machine.finish(node, option))
             } else {
                 match slot {
-                    FieldValue::Present(value) => machine.push(value.clone()),
+                    FieldValue::Present(value) => {
+                        let copy = machine.copy(value);
+                        Ok(machine.finish(node, copy))
+                    }
                     FieldValue::Absent | FieldValue::Null => {
-                        return Err(fault("required-field-has-no-value"));
+                        Err(fault("required-field-has-no-value"))
                     }
                 }
             }
-            Ok(Flow::Continue)
         }
         NodeKind::TupleProject { position, .. } => {
             let Value::Composite(tuple) = machine.pop()? else {
@@ -389,8 +417,8 @@ pub(crate) fn step(
             };
             match tuple.slots().get(*position) {
                 Some(FieldValue::Present(value)) => {
-                    machine.push(value.clone());
-                    Ok(Flow::Continue)
+                    let copy = machine.copy(value);
+                    Ok(machine.finish(node, copy))
                 }
                 Some(FieldValue::Absent | FieldValue::Null) | None => {
                     Err(fault("tuple-position-has-no-value"))
@@ -407,7 +435,7 @@ pub(crate) fn step(
                 .map(|_| {
                     let value = values.next();
                     let deferred: filament_exact::Deferred<'_> =
-                        Box::new(move |_: &mut Meter| match value {
+                        Box::new(move |_: &Bounds| match value {
                             Some(value) => Outcome::Completed(value),
                             None => Outcome::Completed(Value::UnavailableSequenceOccurrence),
                         });
@@ -417,7 +445,8 @@ pub(crate) fn step(
             match machine.unit.scope.types().evaluate_tuple(
                 declaration.clone(),
                 positions,
-                machine.meter,
+                machine.exec.bounds(),
+                machine.exec.builder(),
             ) {
                 Ok(outcome) => Ok(machine.finish(node, outcome)),
                 Err(_) => Err(fault("tuple-construction-refused")),
@@ -429,7 +458,10 @@ pub(crate) fn step(
             arguments,
         } => {
             let mut values = machine.pop_many(arguments.len())?.into_iter();
-            let members = union_members(machine, declaration)?;
+            let members = match union_members(machine, declaration)? {
+                Ok(members) => members,
+                Err(stop) => return Ok(machine.finish(node, Outcome::Stopped(stop))),
+            };
             let variant = members
                 .get(*member)
                 .and_then(|member| member.member())
@@ -440,7 +472,7 @@ pub(crate) fn step(
                 .map(|_| {
                     let value = values.next();
                     let deferred: filament_exact::Deferred<'_> =
-                        Box::new(move |_: &mut Meter| match value {
+                        Box::new(move |_: &Bounds| match value {
                             Some(value) => Outcome::Completed(value),
                             None => Outcome::Completed(Value::UnavailableSequenceOccurrence),
                         });
@@ -451,7 +483,8 @@ pub(crate) fn step(
                 declaration.clone(),
                 variant,
                 payload,
-                machine.meter,
+                machine.exec.bounds(),
+                machine.exec.builder(),
             ) {
                 Ok(outcome) => Ok(machine.finish(node, outcome)),
                 Err(_) => Err(fault("union-construction-refused")),
@@ -470,10 +503,10 @@ pub(crate) fn step(
             };
             match option.payload() {
                 Some(payload) => {
-                    machine.push(payload.clone());
-                    Ok(Flow::Continue)
+                    let copy = machine.copy(payload);
+                    Ok(machine.finish(node, copy))
                 }
-                None => Ok(stop(node, Outcome::Undefined(Undefined::NoneValue))),
+                None => Ok(stop(node, undefined(Undefined::NoneValue))),
             }
         }
         NodeKind::Index { kind, .. } => {
@@ -488,35 +521,35 @@ pub(crate) fn step(
                         .and_then(|position| usize::try_from(position).ok())
                         .and_then(|position| c.elements().get(position))
                 }
-                (IndexedKind::Map, Value::Map(map), key) => map
-                    .entries()
-                    .iter()
-                    .find(|(candidate, _)| {
-                        compare_keys(candidate, key) == Some(core::cmp::Ordering::Equal)
-                    })
-                    .map(|(_, value)| value),
+                (IndexedKind::Map, Value::Map(map), key) => {
+                    let mut found = None;
+                    for (candidate, value) in map.entries() {
+                        match compare_keys(
+                            candidate,
+                            key,
+                            machine.exec.bounds(),
+                            machine.exec.builder(),
+                        ) {
+                            Ok(Some(core::cmp::Ordering::Equal)) => {
+                                found = Some(value);
+                                break;
+                            }
+                            Ok(_) => {}
+                            Err(stop) => {
+                                return Ok(machine.finish(node, Outcome::Stopped(stop)));
+                            }
+                        }
+                    }
+                    found
+                }
                 _ => return Err(fault("index-operands-do-not-match-kind")),
             };
-            // An unmet index obligation is undefined, located at the index,
-            // before the `collection.element` charge.
+            // An unmet index obligation is undefined, located at the index.
             let Some(element) = element else {
-                return Ok(stop(node, Outcome::Undefined(Undefined::NoElement)));
+                return Ok(stop(node, undefined(Undefined::NoElement)));
             };
-            if let Err(denied) = machine
-                .meter
-                .charge(Charge::new(ChargePoint::CollectionElement))
-            {
-                return Ok(stop(node, Outcome::Incomplete(denied)));
-            }
-            let occ = element.occ();
-            let retain = Charge::new(ChargePoint::CollectionResultRetain)
-                .exact_size(LimitKind::ValueOccurrences, occ.clone())
-                .exact_results(occ);
-            if let Err(denied) = machine.meter.charge(retain) {
-                return Ok(stop(node, Outcome::Incomplete(denied)));
-            }
-            machine.push(element.clone());
-            Ok(Flow::Continue)
+            let copy = machine.copy(element);
+            Ok(machine.finish(node, copy))
         }
         _ => Err(fault("unreachable-family")),
     }
@@ -524,17 +557,24 @@ pub(crate) fn step(
 
 /// The resolved members of the union `declaration`, in declaration order.
 fn union_members<'m>(
-    machine: &Machine<'m>,
+    machine: &Machine<'m, '_>,
     declaration: &filament_exact::NodeKey,
-) -> Result<&'m [filament_semantic_value::declaration::UnionMemberDeclaration], InternalFault> {
+) -> Result<
+    Result<
+        &'m [filament_semantic_value::declaration::UnionMemberDeclaration],
+        filament_exact::Stop,
+    >,
+    InternalFault,
+> {
     let types = machine.unit.scope.types();
-    match types.composite(declaration.clone()) {
-        Some(declared) => match declared.shape() {
-            CompositeShape::Union(members) => Ok(members),
+    match types.composite(declaration, machine.exec.bounds(), machine.exec.builder()) {
+        Err(stop) => Ok(Err(stop)),
+        Ok(Some(declared)) => match declared.shape() {
+            CompositeShape::Union(members) => Ok(Ok(members)),
             CompositeShape::Record(_) | CompositeShape::Tuple(_) => {
                 Err(fault("union-declaration-not-a-union"))
             }
         },
-        None => Err(fault("union-declaration-unknown")),
+        Ok(None) => Err(fault("union-declaration-unknown")),
     }
 }

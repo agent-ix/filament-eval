@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The clause entry's forms and regimes (FR-017): admission before any charge,
+//! The clause entry's forms and regimes (FR-017): admission before evaluation,
 //! and the value entry and the clause entry in both regimes agreeing on an
 //! expression that reads no object field.
 
@@ -9,44 +9,47 @@ mod term;
 #[path = "support_family/clause.rs"]
 mod clause_support;
 
+use std::sync::Arc;
+
 use clause_support::{
-    body_request, body_request_at, expression_request, limits, run_clause_entry, run_clause_in,
+    body_request, body_request_at, expression_request, run_clause_entry, run_clause_in,
     run_value_entry, two_package_registry, Run,
 };
 use filament_checked::model::expression::CheckedExpression;
 use filament_checked::node::Arithmetic;
+use filament_checked::CheckedBody;
 use filament_eval::interp::clause::Regime;
-use filament_eval::{CallFailure, FamilyOutcome, SessionLimits};
-use filament_exact::{ChargePoint, LimitKind, Outcome, Value, ValueType};
+use filament_eval::{CallFailure, SessionLimits};
+use filament_exact::{Bounds, Cancel, CancelCause, Value, ValueType};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
 use ix_trace_rs::trace;
-use term::{completed_int, count_function, expression, int, int_type, key, Body, Package};
+use term::{
+    bounds, bounds_with, completed_int, count_function, expression, int, int_type, key, Body,
+    Package,
+};
 
-/// `x + 1` over one parameter `x` of type `parameter`.
-fn increment(parameter: ValueType) -> CheckedExpression {
+/// The body `x + 1` over a slot-0 parameter of type `parameter`.
+fn increment_body(parameter: ValueType) -> CheckedBody {
     let mut body = Body::new();
-    let x = body.local(0, parameter.clone());
+    let x = body.local(0, parameter);
     let one = body.int(1);
     body.arithmetic(Arithmetic::Add, x, one);
-    expression(vec![parameter], body.finish())
+    body.finish()
+}
+
+/// `x + 1` over one parameter `x` of type `parameter`.
+fn increment(parameter: ValueType) -> Arc<CheckedExpression> {
+    let body = increment_body(term::copy_type(&parameter));
+    Arc::new(expression(vec![parameter], body))
 }
 
 /// `count(p0)` over `count: Int[0, 3] -> Integer`, the function at index 0.
-fn count_of_parameter() -> CheckedExpression {
-    let domain = int_type(0, 3);
+fn count_of_parameter() -> Arc<CheckedExpression> {
     let mut body = Body::new();
-    let argument = body.local(0, domain.clone());
+    let argument = body.local(0, int_type(0, 3));
     body.call(0, vec![argument]);
-    expression(vec![domain], body.finish())
-}
-
-fn assert_no_charge(run: &Run) {
-    assert!(run.charges.is_empty(), "no charge was admitted");
-    assert!(
-        run.consumed.iter().all(|spent| *spent == 0),
-        "nothing was spent"
-    );
+    Arc::new(expression(vec![int_type(0, 3)], body.finish()))
 }
 
 fn outside_closure() -> CallFailure {
@@ -65,22 +68,21 @@ fn imported_package() -> Package {
 fn body_outside_closure_faults_expression_arity_input() {
     let root = Package::new(Vec::new());
     let imported = imported_package();
-    let scalar = limits(10_000);
+    let bounds = bounds();
     let session = SessionLimits::default();
     let bounded = increment(int_type(0, 9));
 
     // A body form rooted at a node of the imported library's graph.
-    let imported_body = bounded.body().clone();
+    let imported_body = Arc::new(increment_body(int_type(0, 9)));
     let mut registry = two_package_registry(&root, &imported);
     let run = run_clause_in(
         &mut registry,
         body_request(1, &imported_body, Vec::new(), 1, Regime::Clause),
         Vec::new(),
-        scalar,
+        &bounds,
         session,
     );
     assert_eq!(run.failure(), &outside_closure());
-    assert_no_charge(&run);
     assert!(
         !registry.is_sealed(),
         "a failed Begin leaves the registry open"
@@ -94,7 +96,7 @@ fn body_outside_closure_faults_expression_arity_input() {
                 &mut registry,
                 expression_request(&bounded, regime),
                 parameters,
-                scalar,
+                &bounds,
                 session,
             )
         };
@@ -104,7 +106,6 @@ fn body_outside_closure_faults_expression_arity_input() {
             "10 is outside Int[0, 9]: {:?}",
             tenth.failure()
         );
-        assert_no_charge(&tenth);
         let none = begin(Vec::new());
         assert_eq!(
             none.failure(),
@@ -113,7 +114,6 @@ fn body_outside_closure_faults_expression_arity_input() {
                 supplied: 0
             })
         );
-        assert_no_charge(&none);
         let two = begin(vec![int(1), int(2)]);
         assert_eq!(
             two.failure(),
@@ -122,7 +122,6 @@ fn body_outside_closure_faults_expression_arity_input() {
                 supplied: 2
             })
         );
-        assert_no_charge(&two);
     }
 }
 
@@ -131,21 +130,20 @@ fn body_outside_closure_faults_expression_arity_input() {
 fn body_form_faults_and_expression_form_completes_over_integer() {
     let root = Package::new(Vec::new());
     let imported = imported_package();
-    let scalar = limits(10_000);
+    let bounds = bounds();
     let session = SessionLimits::default();
     let unbounded = increment(ValueType::Integer);
 
-    let imported_body = unbounded.body().clone();
+    let imported_body = Arc::new(increment_body(ValueType::Integer));
     let mut registry = two_package_registry(&root, &imported);
     let outside = run_clause_in(
         &mut registry,
         body_request(1, &imported_body, Vec::new(), 1, Regime::Clause),
         Vec::new(),
-        scalar,
+        &bounds,
         session,
     );
     assert_eq!(outside.failure(), &outside_closure());
-    assert_no_charge(&outside);
 
     // A root past the end of the body's arena names no node of the package.
     let past_the_end = body_request_at(
@@ -156,9 +154,8 @@ fn body_form_faults_and_expression_form_completes_over_integer() {
         1,
         Regime::Clause,
     );
-    let missing = run_clause_in(&mut registry, past_the_end, Vec::new(), scalar, session);
+    let missing = run_clause_in(&mut registry, past_the_end, Vec::new(), &bounds, session);
     assert_eq!(missing.failure(), &outside_closure());
-    assert_no_charge(&missing);
 
     for regime in [Regime::Value, Regime::Clause] {
         let mut registry = two_package_registry(&root, &imported);
@@ -167,7 +164,7 @@ fn body_form_faults_and_expression_form_completes_over_integer() {
                 &mut registry,
                 expression_request(&unbounded, regime),
                 parameters,
-                scalar,
+                &bounds,
                 session,
             )
         };
@@ -193,29 +190,29 @@ fn body_form_faults_and_expression_form_completes_over_integer() {
 }
 
 /// The value entry, the clause entry in the value regime and the clause entry
-/// in the clause regime, over one `ScalarLimits` and one `SessionLimits`.
+/// in the clause regime, over one `Bounds` and one `SessionLimits`.
 fn three_ways(
     package: &Package,
-    expression: &CheckedExpression,
-    parameters: &[Value],
-    work_units: u64,
+    expression: &Arc<CheckedExpression>,
+    parameters: &[i64],
+    bounds: &Bounds,
 ) -> [Run; 3] {
-    let scalar = limits(work_units);
     let session = SessionLimits::default();
+    let arguments = || parameters.iter().map(|n| int(*n)).collect::<Vec<_>>();
     [
-        run_value_entry(package, expression, parameters.to_vec(), scalar, session),
+        run_value_entry(package, expression, arguments(), bounds, session),
         run_clause_entry(
             package,
             expression_request(expression, Regime::Value),
-            parameters.to_vec(),
-            scalar,
+            arguments(),
+            bounds,
             session,
         ),
         run_clause_entry(
             package,
             expression_request(expression, Regime::Clause),
-            parameters.to_vec(),
-            scalar,
+            arguments(),
+            bounds,
             session,
         ),
     ]
@@ -228,14 +225,6 @@ fn assert_all_equal(runs: &[Run; 3], case: &str) {
             run.rendered(),
             "{case}: result of run {index}"
         );
-        assert_eq!(
-            runs[0].charges, run.charges,
-            "{case}: charges of run {index}"
-        );
-        assert_eq!(
-            runs[0].consumed, run.consumed,
-            "{case}: consumed of run {index}"
-        );
     }
 }
 
@@ -245,60 +234,48 @@ fn value_entry_and_clause_entry_agree_in_both_regimes() {
     let package = Package::new(vec![count_function(key(1), 3)]);
     let expression = count_of_parameter();
 
-    // `count(3)` returns 3 and enters `count` four times: one `function.call`
-    // per level, the argument 3 down to 0.
-    let completed = three_ways(&package, &expression, &[int(3)], 1_000_000);
+    // `count(3)` returns 3.
+    let completed = three_ways(&package, &expression, &[3], &bounds());
     assert_all_equal(&completed, "count(3)");
     assert_eq!(completed_int(completed[0].evaluation()), Some(term::big(3)));
-    let calls = completed[0]
-        .charges
-        .iter()
-        .filter(|charge| charge.point == ChargePoint::FunctionCall)
-        .count();
-    assert_eq!(calls, 4);
 
-    // At exactly the spend the run completes, one unit less stops it
-    // incomplete, and the three entries stop at the same charge.
-    let spend = completed[0].consumed[LimitKind::ALL
-        .iter()
-        .position(|kind| *kind == LimitKind::WorkUnits)
-        .expect("work units are a scalar counter")];
-    let exact = three_ways(&package, &expression, &[int(3)], spend);
-    assert_all_equal(&exact, "count(3) at its spend");
+    // A run cancelled before it starts stops the same way in all three entries.
+    let cancel = Cancel::new();
+    let cancelled_bounds = bounds_with(cancel.clone());
+    cancel.cancel(CancelCause::Requested);
+    let cancelled = three_ways(&package, &expression, &[3], &cancelled_bounds);
+    assert_all_equal(&cancelled, "count(3) cancelled");
     assert!(matches!(
-        exact[0].evaluation().outcome,
-        FamilyOutcome::Evaluated(Outcome::Completed(_))
-    ));
-    let short = three_ways(&package, &expression, &[int(3)], spend - 1);
-    assert_all_equal(&short, "count(3) one unit short");
-    assert!(matches!(
-        short[0].evaluation().outcome,
-        FamilyOutcome::Evaluated(Outcome::Incomplete(_))
+        cancelled[0].failure(),
+        CallFailure::Cancelled(CancelCause::Requested)
     ));
 
-    // An argument outside the parameter's type is refused before any charge,
+    // An argument outside the parameter's type is refused before evaluation,
     // identically.
-    let refused = three_ways(&package, &expression, &[int(4)], 1_000_000);
+    let refused = three_ways(&package, &expression, &[4], &bounds());
     assert_all_equal(&refused, "count(4)");
     assert!(matches!(refused[0].failure(), CallFailure::Input(_)));
-    assert_no_charge(&refused[0]);
 }
 
 /// TC-007 step 5: a family of value-entry cases, each run through the value
 /// entry and through the clause entry in both regimes, with the same
-/// evaluation, charges and consumed counters.
+/// evaluation.
 #[test]
 #[trace("FR-017-AC-5")]
 fn clause_entry_leaves_the_value_entry_results_unchanged() {
     let package = Package::new(vec![count_function(key(1), 3)]);
-    let mut cases: Vec<(&str, CheckedExpression, Vec<Value>)> = Vec::new();
+    let mut cases: Vec<(&str, Arc<CheckedExpression>, Vec<i64>)> = Vec::new();
 
     let mut body = Body::new();
     let (one, other) = (body.int(1), body.int(1));
     let condition = body.equal(one, other);
     let (then, otherwise) = (body.int(2), body.int(3));
     body.if_(condition, then, otherwise);
-    cases.push(("if", expression(Vec::new(), body.finish()), Vec::new()));
+    cases.push((
+        "if",
+        Arc::new(expression(Vec::new(), body.finish())),
+        Vec::new(),
+    ));
 
     // `(1 < 2) and (3 = 4)`: the right operand runs, then is false.
     let mut body = Body::new();
@@ -307,7 +284,11 @@ fn clause_entry_leaves_the_value_entry_results_unchanged() {
     let (three, four) = (body.int(3), body.int(4));
     let right = body.equal(three, four);
     body.connective(filament_checked::node::Connective::And, left, right);
-    cases.push(("and", expression(Vec::new(), body.finish()), Vec::new()));
+    cases.push((
+        "and",
+        Arc::new(expression(Vec::new(), body.finish())),
+        Vec::new(),
+    ));
 
     // `false and (3 = 4)`: the right operand is skipped.
     let mut body = Body::new();
@@ -317,7 +298,7 @@ fn clause_entry_leaves_the_value_entry_results_unchanged() {
     body.connective(filament_checked::node::Connective::And, left, right);
     cases.push((
         "and short-circuit",
-        expression(Vec::new(), body.finish()),
+        Arc::new(expression(Vec::new(), body.finish())),
         Vec::new(),
     ));
 
@@ -329,8 +310,8 @@ fn clause_entry_leaves_the_value_entry_results_unchanged() {
     body.negate(difference);
     cases.push((
         "negate",
-        expression(vec![ValueType::Integer], body.finish()),
-        vec![int(4)],
+        Arc::new(expression(vec![ValueType::Integer], body.finish())),
+        vec![4],
     ));
 
     // `x` coerced into `Int[0, 3]`, in range and out of range.
@@ -340,15 +321,15 @@ fn clause_entry_leaves_the_value_entry_results_unchanged() {
         body.coerce(x, term::interval(0, 3));
         cases.push((
             "coerce",
-            expression(vec![ValueType::Integer], body.finish()),
-            vec![int(argument)],
+            Arc::new(expression(vec![ValueType::Integer], body.finish())),
+            vec![argument],
         ));
     }
-    cases.push(("count", count_of_parameter(), vec![int(3)]));
+    cases.push(("count", count_of_parameter(), vec![3]));
 
     for (name, expression, parameters) in &cases {
         assert_all_equal(
-            &three_ways(&package, expression, parameters, 1_000_000),
+            &three_ways(&package, expression, parameters, &bounds()),
             name,
         );
     }

@@ -3,7 +3,7 @@
 //! entry the chosen execution backend cannot run.
 
 use alloc::boxed::Box;
-use alloc::string::{String, ToString};
+use alloc::string::String;
 
 use filament_exact::{NodeKey, ValueType};
 use filament_semantic_value::catalog::CatalogCode;
@@ -43,7 +43,7 @@ impl ExecutionBackendChoice {
 }
 
 /// The construct of an entry that a backend cannot translate (FR-294).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum UntranslatableConstruct {
     /// A checked expression form, by its ADR-012 form name (`literal`,
     /// `operator`, `let`, `if`, `call`, `record`, `collection`, or the owning
@@ -74,7 +74,7 @@ impl UntranslatableConstruct {
         match self {
             Self::ExpressionForm(name) => name.clone(),
             Self::ValueType(value_type) => String::from(value_type_name(value_type.as_ref())),
-            Self::Operation(key) => key.to_string(),
+            Self::Operation(key) => alloc::format!("{key:?}"),
         }
     }
 }
@@ -117,7 +117,7 @@ const fn value_type_name(value_type: &ValueType) -> &'static str {
 }
 
 /// Why a backend did not run an entry (FR-294).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum UnsupportedCause {
     /// The caller supplied no such backend (FR-296).
     NotSupplied,
@@ -135,7 +135,7 @@ pub enum UnsupportedCause {
 
 /// An entry the chosen execution backend cannot run (FR-294, FR-296): the
 /// payload of `CallFailure::Unsupported`.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, Eq, PartialEq, thiserror::Error)]
 #[error("the {} backend cannot run the entry: {cause:?}", backend.name())]
 pub struct UnsupportedEntry {
     /// The backend that did not run the entry.

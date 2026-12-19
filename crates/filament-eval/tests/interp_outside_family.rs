@@ -2,16 +2,16 @@
 //! Test case TC-006 (trace: TC-006).
 //!
 //! A `Value`-family `Begin` over a node only the clause entry evaluates
-//! faults before any charge.
+//! faults.
 
 #[path = "support/term.rs"]
 mod term;
 
 use filament_checked::NodeKind;
-use filament_exact::{LimitKind, ValueType};
+use filament_exact::ValueType;
 use filament_semantic_value::catalog::InternalFault;
 use ix_trace_rs::trace;
-use term::{evaluate, expression, points, Body, Package};
+use term::{evaluate, expression, Body, Package};
 
 use filament_eval::CallFailure;
 
@@ -24,7 +24,7 @@ fn body_with(kind: impl FnOnce(&mut Body) -> NodeKind) -> filament_checked::Chec
 
 #[test]
 #[trace("FR-015-AC-6")]
-fn pre_history_population_kinds_fault_with_no_charge() {
+fn pre_history_population_kinds_fault() {
     type KindBuilder = Box<dyn FnOnce(&mut Body) -> NodeKind>;
 
     let population = filament_checked::key::DeclarationKey {
@@ -54,21 +54,29 @@ fn pre_history_population_kinds_fault_with_no_charge() {
             "history",
             Box::new(|body| NodeKind::History {
                 reference: body.int(1),
-                object_type: filament_exact::EffectiveId::new(
+                object_type: filament_exact::EffectiveId::construct(
                     None,
-                    filament_exact::OriginalDeclarationKey::new("p", "t"),
-                ),
+                    filament_exact::OriginalDeclarationKey::construct(
+                        "p".into(),
+                        "t".into(),
+                        &term::bounds(),
+                        &term::storage(),
+                    )
+                    .expect("a declaration key"),
+                    &term::bounds(),
+                    &term::storage(),
+                )
+                .expect("an effective id"),
                 field: "f".into(),
             }),
         ),
     ];
     for (name, kind) in kinds {
         let package = Package::new(Vec::new());
-        let (result, meter) = evaluate(
+        let result = evaluate(
             &package,
             expression(Vec::new(), body_with(kind)),
             Vec::new(),
-            10_000,
         );
         let CallFailure::Fault(fault) = result.map(|_| ()).unwrap_err() else {
             panic!("{name}: expected a fault");
@@ -78,7 +86,5 @@ fn pre_history_population_kinds_fault_with_no_charge() {
             InternalFault::new("filament-eval", "outside-value-family"),
             "{name}"
         );
-        assert_eq!(meter.consumed(LimitKind::WorkUnits), 0, "{name}");
-        assert!(points(&meter).is_empty(), "{name}");
     }
 }

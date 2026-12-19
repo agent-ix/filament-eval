@@ -3,6 +3,8 @@
 //! a collection write, at any depth (FSL FR-356).
 #![cfg(feature = "construct")]
 
+mod common;
+
 use std::fmt::{self, Write as _};
 
 use filament_checked::construct;
@@ -11,7 +13,7 @@ use filament_checked::model::timed::{
     CheckedClockConstraint, CheckedClockFamily, CheckedClockGuardPart, CheckedClockWritten,
     CheckedTimedPredicate, ClockElementBinding, ClockId, ClockSlotRef,
 };
-use filament_exact::{CollectionKind, Integer, Rational};
+use filament_exact::{CollectionKind, Rational};
 use ix_trace_rs::trace;
 
 const DEPTH: usize = 100_000;
@@ -182,7 +184,7 @@ fn filled_part() -> CheckedClockGuardPart {
         vec![ClockSlotRef::Family],
         Some(binding.clone()),
         ClockOp::LessOrEqual,
-        Rational::from_integer(Integer::from(26_i64)),
+        common::rational(26),
         Some(10),
     );
     let families = vec![
@@ -217,7 +219,7 @@ fn a_guard_part_and_a_family_format_as_derive_does() {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 #[allow(dead_code, reason = "read by the derived Debug oracle")]
 enum Mirror {
     Field {
@@ -248,7 +250,18 @@ fn mirror(written: &CheckedClockWritten) -> Mirror {
             pre: *pre,
         },
         Written::Element(name) => Mirror::Element(name.clone()),
-        Written::Fresh(clocks) => Mirror::Fresh(clocks.clone()),
+        Written::Fresh(clocks) => Mirror::Fresh(
+            clocks
+                .iter()
+                .map(|(id, rate)| {
+                    (
+                        *id,
+                        rate.checked_copy(&common::bounds(), &common::storage())
+                            .expect("a copy"),
+                    )
+                })
+                .collect(),
+        ),
         Written::Literal { kind, occurrences } => Mirror::Literal {
             kind: *kind,
             occurrences: occurrences.iter().map(mirror).collect(),
@@ -267,40 +280,42 @@ fn mirror(written: &CheckedClockWritten) -> Mirror {
 /// differ from each other in one member.
 fn writes() -> Vec<CheckedClockWritten> {
     use CheckedClockWritten as Written;
-    let value = Rational::from_integer(Integer::from(26_i64));
-    let leaves = vec![
-        Written::Field {
-            field: "a".to_owned(),
-            pre: true,
-        },
-        Written::Field {
-            field: "a".to_owned(),
-            pre: false,
-        },
-        Written::Element("e".to_owned()),
-        Written::Element("f".to_owned()),
-        Written::Fresh(vec![]),
-        Written::Fresh(vec![(ClockId::from_index(10), value)]),
-    ];
-    let mut all = leaves.clone();
-    for (index, leaf) in leaves.iter().enumerate() {
-        let other = &leaves[(index + 1) % leaves.len()];
-        let inner = || Box::new(leaf.clone());
+    let leaves = || {
+        vec![
+            Written::Field {
+                field: "a".to_owned(),
+                pre: true,
+            },
+            Written::Field {
+                field: "a".to_owned(),
+                pre: false,
+            },
+            Written::Element("e".to_owned()),
+            Written::Element("f".to_owned()),
+            Written::Fresh(vec![]),
+            Written::Fresh(vec![(ClockId::from_index(10), common::rational(26))]),
+        ]
+    };
+    let mut all = leaves();
+    for index in 0..leaves().len() {
+        let leaf = || leaves().swap_remove(index);
+        let other = || leaves().swap_remove((index + 1) % leaves().len());
+        let inner = || Box::new(leaf());
         all.extend([
             Written::Filter(inner()),
             Written::Flatten(inner()),
             Written::Convert(inner()),
             Written::Map {
                 source: inner(),
-                body: Box::new(other.clone()),
+                body: Box::new(other()),
             },
             Written::Literal {
                 kind: CollectionKind::Set,
-                occurrences: vec![leaf.clone(), Written::Filter(inner()), other.clone()],
+                occurrences: vec![leaf(), Written::Filter(inner()), other()],
             },
             Written::Literal {
                 kind: CollectionKind::Sequence,
-                occurrences: vec![leaf.clone()],
+                occurrences: vec![leaf()],
             },
         ]);
     }
@@ -313,16 +328,14 @@ fn writes() -> Vec<CheckedClockWritten> {
 
 #[trace("FR-356-AC-14")]
 #[test]
-fn a_collection_write_clones_compares_and_formats_as_derive_does() {
+fn a_collection_write_formats_as_derive_does_and_differs_by_member() {
     let all = writes();
     for (index, written) in all.iter().enumerate() {
         writes_as_derived(written, &mirror(written));
-        let copy = written.clone();
-        assert_eq!(forms(&copy), forms(written));
+        // Writes that differ in one member write different text.
         for (other_index, other) in all.iter().enumerate() {
-            assert_eq!(*written == *other, index == other_index);
+            assert_eq!(forms(written) == forms(other), index == other_index);
         }
-        assert!(copy == *written);
     }
 }
 
@@ -340,17 +353,14 @@ impl fmt::Write for Names {
 
 #[trace("FR-356-AC-14")]
 #[test]
-fn deep_clock_records_format_clone_and_compare_on_a_small_stack() {
+fn deep_clock_records_format_on_a_small_stack() {
     on_small_stack(|| {
         let mut names = Names::default();
         write!(names, "{:?}", deep_part()).expect("a counting sink");
         assert_eq!(names.0, 2 * DEPTH + 1);
 
         let written = deep_written("leaf");
-        let copy = written.clone();
-        assert!(written == copy);
-        assert!(written != deep_written("other"));
-        write!(names, "{copy:?}").expect("a counting sink");
+        write!(names, "{written:?}").expect("a counting sink");
         assert_eq!(names.1, DEPTH.div_ceil(6));
     });
 }

@@ -131,7 +131,7 @@ fn context<'a>(
 /// A broken invariant.
 #[implements("FR-017-AC-3")]
 pub(super) fn step(
-    machine: &mut Machine<'_>,
+    machine: &mut Machine<'_, '_>,
     node: CheckedNode<'_>,
     phase: u32,
 ) -> Result<Flow, InternalFault> {
@@ -170,7 +170,12 @@ pub(super) fn step(
                 return Err(fault("population-objects-not-a-collection"));
             };
             let occurrences = members.into_iter().map(Value::Reference).collect();
-            let outcome = form(collection_type, occurrences, machine.meter);
+            let outcome = form(
+                collection_type,
+                occurrences,
+                machine.exec.bounds(),
+                machine.exec.builder(),
+            );
             Ok(machine.finish(node, outcome))
         }
         NodeKind::History {

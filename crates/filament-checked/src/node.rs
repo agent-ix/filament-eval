@@ -10,8 +10,9 @@ use core::cmp::Ordering;
 use core::fmt;
 
 use filament_exact::{
-    ArithmeticOperator, CollectionType, DecimalType, EffectiveId, FieldValue, IntegerInterval,
-    MapType, NodeKey, OrderingOperator, RationalDomain, RoundingMode, Value, ValueType,
+    ArithmeticOperator, Bounds, CollectionType, DecimalType, EffectiveId, FieldValue,
+    IntegerInterval, MapType, NodeKey, OrderingOperator, RationalDomain, RoundingMode, Stop,
+    StorageBudget, Value, ValueType,
 };
 use filament_semantic_value::absence::AbsenceMode;
 use filament_semantic_value::declaration::{
@@ -221,37 +222,43 @@ pub struct AuthoredBound {
 }
 
 /// A literal admitted by checking. The value is borrowed by a node read.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct CheckedLiteral(pub Value);
 
-impl PartialEq for CheckedLiteral {
-    fn eq(&self, other: &Self) -> bool {
+impl CheckedLiteral {
+    /// Whether both literals are the same value, under the caller's bounds.
+    pub fn equals(
+        &self,
+        other: &Self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop> {
         let mut pending = alloc::vec![(&self.0, &other.0)];
         while let Some((left, right)) = pending.pop() {
             match (left, right) {
                 (Value::Float(a), Value::Float(b)) => {
                     if a.width() != b.width() || a.bits() != b.bits() {
-                        return false;
+                        return Ok(false);
                     }
                 }
                 (Value::Population(a), Value::Population(b)) => {
                     if a != b {
-                        return false;
+                        return Ok(false);
                     }
                 }
                 (Value::Option(a), Value::Option(b)) => {
                     if a.payload_type() != b.payload_type() {
-                        return false;
+                        return Ok(false);
                     }
                     match (a.payload(), b.payload()) {
                         (None, None) => {}
                         (Some(a), Some(b)) => pending.push((a, b)),
-                        _ => return false,
+                        _ => return Ok(false),
                     }
                 }
                 (Value::Composite(a), Value::Composite(b)) => {
                     if a.declaration() != b.declaration() || a.slots().len() != b.slots().len() {
-                        return false;
+                        return Ok(false);
                     }
                     for (a, b) in a.slots().iter().zip(b.slots()) {
                         match (a, b) {
@@ -260,7 +267,7 @@ impl PartialEq for CheckedLiteral {
                             }
                             (FieldValue::Absent, FieldValue::Absent)
                             | (FieldValue::Null, FieldValue::Null) => {}
-                            _ => return false,
+                            _ => return Ok(false),
                         }
                     }
                 }
@@ -268,15 +275,17 @@ impl PartialEq for CheckedLiteral {
                     if a.collection_type() != b.collection_type()
                         || a.elements().len() != b.elements().len()
                     {
-                        return false;
+                        return Ok(false);
                     }
                     pending.extend(a.elements().iter().zip(b.elements()));
                 }
-                (a, b) if filament_exact::compare_keys(a, b) == Some(Ordering::Equal) => {}
-                _ => return false,
+                (a, b)
+                    if filament_exact::compare_keys(a, b, bounds, storage)?
+                        == Some(Ordering::Equal) => {}
+                _ => return Ok(false),
             }
         }
-        true
+        Ok(true)
     }
 }
 
@@ -327,7 +336,11 @@ pub enum Visit {
 ///
 /// The default child is an arena index. A borrowed read substitutes an
 /// owner-qualified handle and borrows the literal value.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "bounded numbers are held inline; boxing them costs an allocation per node"
+)]
 pub enum NodeKind<Child = NodeId, Literal = CheckedLiteral> {
     /// A literal value.
     Literal(Literal),
@@ -451,7 +464,7 @@ pub enum NodeKind<Child = NodeId, Literal = CheckedLiteral> {
     /// Checked equality schedule.
     Equality(
         EqualityOperator,
-        alloc::boxed::Box<CheckedEquality>,
+        alloc::sync::Arc<CheckedEquality>,
         Child,
         Child,
     ),
@@ -603,7 +616,7 @@ pub enum NodeKind<Child = NodeId, Literal = CheckedLiteral> {
         operand: Child,
     },
     /// Convert an equality operand's scalar.
-    ConvertScalar(EqualityOperand, Child),
+    ConvertScalar(alloc::sync::Arc<EqualityOperand>, Child),
     /// Convert a Text or String operand to a numeric value.
     ConvertText(ValueType, Child),
     /// Convert an IEEE value to an exact rational.
@@ -791,7 +804,7 @@ pub enum NodeKind<Child = NodeId, Literal = CheckedLiteral> {
 ///
 /// Its fields are private so downstream code can read checked nodes but only
 /// the checker can construct them through the `construct` feature.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct Node {
     kind: NodeKind<NodeId>,
     value_type: ValueType,
@@ -902,7 +915,6 @@ impl fmt::Debug for BodyLookupKey {
 /// Nodes refer to children by arena index, so reading or cloning a deep body
 /// does not recurse through the expression tree. Only the checker constructs
 /// a body; callers can read it through [`CheckedNode`].
-#[derive(Clone)]
 pub struct CheckedBody {
     nodes: Vec<Node>,
     identity: BodyIdentity,
@@ -914,12 +926,6 @@ impl fmt::Debug for CheckedBody {
             .debug_struct("CheckedBody")
             .field("nodes", &self.nodes)
             .finish()
-    }
-}
-
-impl PartialEq for CheckedBody {
-    fn eq(&self, other: &Self) -> bool {
-        self.nodes == other.nodes
     }
 }
 
@@ -1169,14 +1175,23 @@ impl<'a> CheckedNode<'a> {
     }
 
     /// Read this node with each child qualified by the same owning body.
-    pub fn read(self) -> NodeRead<'a, CheckedNode<'a>> {
+    pub fn read(
+        self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<NodeRead<'a, CheckedNode<'a>>, Stop> {
         let node = self.stored();
-        NodeRead::from_stored(&node.kind, &node.value_type, &node.location, |id| {
-            CheckedNode {
+        NodeRead::from_stored(
+            &node.kind,
+            &node.value_type,
+            &node.location,
+            |id| CheckedNode {
                 body: self.body,
                 id: *id,
-            }
-        })
+            },
+            bounds,
+            storage,
+        )
     }
 
     /// The direct operands in evaluation order.
@@ -1235,7 +1250,7 @@ impl<'a> CheckedNode<'a> {
 ///     admitted_only(&read);
 /// }
 /// ```
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct NodeRead<'a, Child> {
     /// The canonical operation, with owner-qualified child handles.
     pub operation: NodeKind<Child, &'a Value>,
@@ -1269,12 +1284,14 @@ impl<'a, Child> NodeRead<'a, Child> {
         value_type: &'a ValueType,
         location: &'a ExpressionLocation,
         child: impl FnMut(&'a NodeId) -> Child,
-    ) -> Self {
-        Self {
-            operation: operation.map_ref(child, |literal| &literal.0),
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        Ok(Self {
+            operation: operation.map_ref(child, |literal| &literal.0, bounds, storage)?,
             value_type,
             location,
-        }
+        })
     }
 }
 
@@ -1286,9 +1303,11 @@ impl<Child, Literal> NodeKind<Child, Literal> {
         &'a self,
         mut child: impl FnMut(&'a Child) -> MappedChild,
         literal: impl FnOnce(&'a Literal) -> MappedLiteral,
-    ) -> NodeKind<MappedChild, MappedLiteral> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<NodeKind<MappedChild, MappedLiteral>, Stop> {
         use NodeKind as K;
-        match self {
+        Ok(match self {
             K::Literal(value) => K::Literal(literal(value)),
             K::ReferenceLiteral {
                 object_type,
@@ -1297,7 +1316,9 @@ impl<Child, Literal> NodeKind<Child, Literal> {
                 object_type: object_type.clone(),
                 identity: identity.clone(),
             },
-            K::Coerce(value, domain) => K::Coerce(child(value), domain.clone()),
+            K::Coerce(value, domain) => {
+                K::Coerce(child(value), domain.checked_copy(bounds, storage)?)
+            }
             K::Local(slot) => K::Local(*slot),
             K::Let {
                 slot,
@@ -1339,7 +1360,7 @@ impl<Child, Literal> NodeKind<Child, Literal> {
             } => K::Divide {
                 left: child(left),
                 right: child(right),
-                domain: domain.clone(),
+                domain: domain.checked_copy(bounds, storage)?,
             },
             K::Rational {
                 operator,
@@ -1350,9 +1371,11 @@ impl<Child, Literal> NodeKind<Child, Literal> {
                 operator: *operator,
                 left: child(left),
                 right: child(right),
-                domain: domain.clone(),
+                domain: domain.checked_copy(bounds, storage)?,
             },
-            K::RationalNegate(value, domain) => K::RationalNegate(child(value), domain.clone()),
+            K::RationalNegate(value, domain) => {
+                K::RationalNegate(child(value), domain.checked_copy(bounds, storage)?)
+            }
             K::Decimal {
                 operator,
                 left,
@@ -1362,9 +1385,11 @@ impl<Child, Literal> NodeKind<Child, Literal> {
                 operator: *operator,
                 left: child(left),
                 right: child(right),
-                target: target.clone(),
+                target: target.checked_copy(bounds, storage)?,
             },
-            K::DecimalNegate(value, target) => K::DecimalNegate(child(value), target.clone()),
+            K::DecimalNegate(value, target) => {
+                K::DecimalNegate(child(value), target.checked_copy(bounds, storage)?)
+            }
             K::Ieee(op, rounding, left, right) => {
                 K::Ieee(*op, *rounding, child(left), child(right))
             }
@@ -1386,7 +1411,9 @@ impl<Child, Literal> NodeKind<Child, Literal> {
             },
             K::QuantityNegate(value) => K::QuantityNegate(child(value)),
             K::QuantityPower(base, exponent) => K::QuantityPower(child(base), child(exponent)),
-            K::ConvertDecimal(value, target) => K::ConvertDecimal(child(value), target.clone()),
+            K::ConvertDecimal(value, target) => {
+                K::ConvertDecimal(child(value), target.checked_copy(bounds, storage)?)
+            }
             K::Order(op, kind, left, right) => K::Order(*op, *kind, child(left), child(right)),
             K::Equality(op, checked, left, right) => {
                 K::Equality(*op, checked.clone(), child(left), child(right))
@@ -1525,23 +1552,27 @@ impl<Child, Literal> NodeKind<Child, Literal> {
                 collection_type,
                 elements,
             } => K::Collection {
-                collection_type: collection_type.clone(),
+                collection_type: collection_type.checked_copy(bounds, storage)?,
                 elements: elements.iter().map(&mut child).collect(),
             },
             K::Map { map_type, entries } => K::Map {
-                map_type: map_type.clone(),
+                map_type: map_type.checked_copy(bounds, storage)?,
                 entries: entries
                     .iter()
                     .map(|(key, value)| (child(key), child(value)))
                     .collect(),
             },
             K::ConvertCollection { target, operand } => K::ConvertCollection {
-                target: target.clone(),
+                target: target.checked_copy(bounds, storage)?,
                 operand: child(operand),
             },
             K::ConvertScalar(target, value) => K::ConvertScalar(target.clone(), child(value)),
-            K::ConvertText(target, value) => K::ConvertText(target.clone(), child(value)),
-            K::IeeeToRational(value, domain) => K::IeeeToRational(child(value), domain.clone()),
+            K::ConvertText(target, value) => {
+                K::ConvertText(target.checked_copy(bounds, storage)?, child(value))
+            }
+            K::IeeeToRational(value, domain) => {
+                K::IeeeToRational(child(value), domain.checked_copy(bounds, storage)?)
+            }
             K::Query {
                 visit,
                 slot,
@@ -1704,16 +1735,60 @@ impl<Child, Literal> NodeKind<Child, Literal> {
             },
             #[cfg(seam_probe)]
             K::__SeamProbe => K::__SeamProbe,
-        }
+        })
     }
 }
 
 #[cfg(test)]
+#[cfg(test)]
 mod tests {
     use super::{Connective, ConnectiveOrigin, NodeId, NodeKind, NodeRead, OrderedKind};
-    use filament_exact::{FloatType, IeeeWidth, RoundingMode, ValueType};
+    use filament_exact::{
+        Bounds, Cancel, FloatType, IeeeWidth, RoundingMode, StorageBudget, StorageClass,
+        ValueLimits, ValueType,
+    };
     use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
     use ix_trace_rs::trace;
+
+    /// Generous bounds that no fixture reaches.
+    pub(super) fn bounds() -> Bounds {
+        let limit = u64::MAX / 2;
+        Bounds::new(
+            ValueLimits {
+                integer_bits: limit,
+                decimal_digits: limit,
+                scale_expansion: limit,
+                text_input_bytes: limit,
+                text_scalars: limit,
+                normalized_scalars: limit,
+                unit_edges: limit,
+                value_occurrences: limit,
+            },
+            Cancel::new(),
+        )
+    }
+
+    /// A generous workspace owner for fixture construction.
+    pub(super) fn storage() -> StorageBudget {
+        StorageBudget::new(StorageClass::Workspace, u64::MAX / 2)
+    }
+
+    /// Read `operation` with generous bounds, mapping each child to `index + 10`.
+    fn read_plus_ten<'a>(
+        operation: &'a NodeKind,
+        value_type: &'a ValueType,
+        location: &'a ExpressionLocation,
+    ) -> NodeRead<'a, usize> {
+        NodeRead::from_stored(
+            operation,
+            value_type,
+            location,
+            |id| id.index() + 10,
+            &bounds(),
+            &storage(),
+        )
+        .expect("a read within generous bounds")
+    }
 
     #[trace("FR-001-AC-1", "FR-001-AC-6")]
     #[test]
@@ -1729,7 +1804,7 @@ mod tests {
             RoundingMode::TowardPositive,
         ));
         let location = ExpressionLocation::root(ExpressionOwner::Expression);
-        let read = NodeRead::from_stored(&operation, &value_type, &location, |id| id.index() + 10);
+        let read = read_plus_ten(&operation, &value_type, &location);
         let NodeKind::IeeeFloat32Fma(rounding, first, second, third) = read.operation else {
             panic!("float32 fma changed operation identity");
         };
@@ -1751,7 +1826,7 @@ mod tests {
             RoundingMode::TowardNegative,
         ));
         let location = ExpressionLocation::root(ExpressionOwner::Expression);
-        let read = NodeRead::from_stored(&operation, &value_type, &location, |id| id.index() + 10);
+        let read = read_plus_ten(&operation, &value_type, &location);
         let NodeKind::IeeeFloat64Fma(rounding, first, second, third) = read.operation else {
             panic!("float64 fma changed operation identity");
         };
@@ -1765,7 +1840,7 @@ mod tests {
         let operation = NodeKind::IeeeTotalOrder(OrderedKind::Float, NodeId(7), NodeId(8));
         let value_type = ValueType::Boolean;
         let location = ExpressionLocation::root(ExpressionOwner::Expression);
-        let read = NodeRead::from_stored(&operation, &value_type, &location, |id| id.index() + 10);
+        let read = read_plus_ten(&operation, &value_type, &location);
         let NodeKind::IeeeTotalOrder(kind, left, right) = read.operation else {
             panic!("IEEE total order changed operation identity");
         };
@@ -1779,7 +1854,7 @@ mod tests {
         let operation = NodeKind::IeeeBitIdentical(NodeId(9), NodeId(10));
         let value_type = ValueType::Boolean;
         let location = ExpressionLocation::root(ExpressionOwner::Expression);
-        let read = NodeRead::from_stored(&operation, &value_type, &location, |id| id.index() + 10);
+        let read = read_plus_ten(&operation, &value_type, &location);
         let NodeKind::IeeeBitIdentical(left, right) = read.operation else {
             panic!("IEEE bit identity changed operation identity");
         };
@@ -1798,8 +1873,7 @@ mod tests {
         ] {
             let operation =
                 NodeKind::Connective(op, ConnectiveOrigin::Authored, NodeId(left), NodeId(right));
-            let read =
-                NodeRead::from_stored(&operation, &value_type, &location, |id| id.index() + 10);
+            let read = read_plus_ten(&operation, &value_type, &location);
             let NodeKind::Connective(read_op, _, read_left, read_right) = read.operation else {
                 panic!("connective changed operation identity");
             };
@@ -1811,7 +1885,7 @@ mod tests {
     fn read_origin(origin: ConnectiveOrigin, location: &ExpressionLocation) -> ConnectiveOrigin {
         let operation = NodeKind::Connective(Connective::Or, origin, NodeId(1), NodeId(2));
         let value_type = ValueType::Boolean;
-        let read = NodeRead::from_stored(&operation, &value_type, location, |id| id.index() + 10);
+        let read = read_plus_ten(&operation, &value_type, location);
         let NodeKind::Connective(_, read_origin, _, _) = read.operation else {
             panic!("connective changed operation identity");
         };
@@ -1866,13 +1940,24 @@ mod tests {
             NodeId(1),
             NodeId(2),
         );
-        assert_ne!(authored, synthesized);
-        assert_eq!(authored.clone(), authored);
+        let (
+            NodeKind::Connective(authored_op, authored_origin, authored_left, authored_right),
+            NodeKind::Connective(synth_op, synth_origin, synth_left, synth_right),
+        ) = (&authored, &synthesized)
+        else {
+            panic!("connectives changed operation identity");
+        };
+        assert_eq!(authored_op, synth_op);
+        assert_eq!((authored_left, authored_right), (synth_left, synth_right));
+        assert_eq!(*authored_origin, ConnectiveOrigin::Authored);
+        assert_eq!(*synth_origin, ConnectiveOrigin::Synthesized);
+        assert_ne!(authored_origin, synth_origin);
     }
 }
 
 #[cfg(test)]
 mod collection_retirement_tests {
+    use super::tests::{bounds, storage};
     use super::{NodeId, NodeKind, NodeRead};
     use filament_exact::ValueType;
     use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
@@ -1881,33 +1966,57 @@ mod collection_retirement_tests {
     #[trace("FR-003-AC-1")]
     #[test]
     fn removal_reads_preserve_operation_operands_and_metadata() {
+        let (bounds, storage) = (bounds(), storage());
         let location = ExpressionLocation::root(ExpressionOwner::Expression);
-        let value_type = ValueType::collection(filament_exact::CollectionType::new(
-            filament_exact::CollectionKind::Sequence,
-            ValueType::Boolean,
-            None,
-        ));
+        let value_type = ValueType::collection(
+            filament_exact::CollectionType::new(
+                filament_exact::CollectionKind::Sequence,
+                ValueType::Boolean,
+                None,
+            ),
+            &bounds,
+            &storage,
+        )
+        .expect("a collection type");
         let drop = NodeKind::DropFirst(NodeId(7));
-        let read = NodeRead::from_stored(&drop, &value_type, &location, |id| id.index() + 10);
+        let read = NodeRead::from_stored(
+            &drop,
+            &value_type,
+            &location,
+            |id| id.index() + 10,
+            &bounds,
+            &storage,
+        )
+        .expect("a read");
         assert!(matches!(read.operation, NodeKind::DropFirst(17)));
         assert!(core::ptr::eq(read.value_type, &value_type));
         assert!(core::ptr::eq(read.location, &location));
         let remove = NodeKind::RemoveOne(NodeId(7), NodeId(3));
         let mut visited = alloc::vec::Vec::new();
-        let read = NodeRead::from_stored(&remove, &value_type, &location, |id| {
-            visited.push(id.index());
-            id.index() + 10
-        });
+        let read = NodeRead::from_stored(
+            &remove,
+            &value_type,
+            &location,
+            |id| {
+                visited.push(id.index());
+                id.index() + 10
+            },
+            &bounds,
+            &storage,
+        )
+        .expect("a read");
         assert!(matches!(read.operation, NodeKind::RemoveOne(17, 13)));
         assert_eq!(visited, [7, 3]);
         assert!(core::ptr::eq(read.value_type, &value_type));
         assert!(core::ptr::eq(read.location, &location));
-        assert_ne!(drop, remove);
+        assert!(matches!(drop, NodeKind::DropFirst(NodeId(7))));
+        assert!(matches!(remove, NodeKind::RemoveOne(NodeId(7), NodeId(3))));
     }
 }
 
 #[cfg(test)]
 mod quantity_negate_tests {
+    use super::tests::{bounds, storage};
     use super::{NodeId, NodeKind, NodeRead};
     use filament_exact::ValueType;
     use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
@@ -1920,20 +2029,30 @@ mod quantity_negate_tests {
         let value_type = ValueType::Boolean;
         let location = ExpressionLocation::root(ExpressionOwner::Expression);
         let mut visited = alloc::vec::Vec::new();
-        let read = NodeRead::from_stored(&operation, &value_type, &location, |id| {
-            visited.push(id.index());
-            id.index() + 20
-        });
+        let read = NodeRead::from_stored(
+            &operation,
+            &value_type,
+            &location,
+            |id| {
+                visited.push(id.index());
+                id.index() + 20
+            },
+            &bounds(),
+            &storage(),
+        )
+        .expect("a read");
         assert!(matches!(read.operation, NodeKind::QuantityNegate(29)));
         assert_eq!(visited, [9]);
         assert!(core::ptr::eq(read.value_type, &value_type));
         assert!(core::ptr::eq(read.location, &location));
-        assert_ne!(operation, NodeKind::Negate(NodeId(9)));
+        assert!(matches!(operation, NodeKind::QuantityNegate(NodeId(9))));
+        assert!(!matches!(operation, NodeKind::Negate(_)));
     }
 }
 
 #[cfg(test)]
 mod quantity_power_tests {
+    use super::tests::{bounds, storage};
     use super::{NodeId, NodeKind, NodeRead};
     use filament_exact::ValueType;
     use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
@@ -1946,20 +2065,33 @@ mod quantity_power_tests {
         let value_type = ValueType::Boolean;
         let location = ExpressionLocation::root(ExpressionOwner::Expression);
         let mut visited = alloc::vec::Vec::new();
-        let read = NodeRead::from_stored(&operation, &value_type, &location, |id| {
-            visited.push(id.index());
-            id.index() + 20
-        });
+        let read = NodeRead::from_stored(
+            &operation,
+            &value_type,
+            &location,
+            |id| {
+                visited.push(id.index());
+                id.index() + 20
+            },
+            &bounds(),
+            &storage(),
+        )
+        .expect("a read");
         assert!(matches!(read.operation, NodeKind::QuantityPower(29, 24)));
         assert_eq!(visited, [9, 4]);
         assert!(core::ptr::eq(read.value_type, &value_type));
         assert!(core::ptr::eq(read.location, &location));
-        assert_ne!(operation, NodeKind::QuantityPower(NodeId(4), NodeId(9)));
+        // Operand order is part of the operation: swapping reads differently.
+        let NodeKind::QuantityPower(base, exponent) = &operation else {
+            panic!("power changed operation identity");
+        };
+        assert_eq!((base.index(), exponent.index()), (9, 4));
     }
 }
 
 #[cfg(test)]
 mod place_reference_tests {
+    use super::tests::{bounds, storage};
     use super::{NodeId, NodeKind, NodeRead};
     use alloc::vec;
     use alloc::vec::Vec;
@@ -1968,29 +2100,55 @@ mod place_reference_tests {
     use ix_trace_rs::trace;
 
     fn template() -> NodeKey {
-        NodeKey::new("fixture", vec![PathSegment::Text("clock_place".into())], 3)
-            .expect("structural template key")
+        NodeKey::construct(
+            "fixture".into(),
+            vec![PathSegment::Text("clock_place".into())],
+            3,
+            &bounds(),
+            &storage(),
+        )
+        .expect("structural template key")
     }
 
     #[trace("FR-008-AC-1", "FR-008-AC-4")]
     #[test]
     fn scalar_place_reference_preserves_template_and_borrows_checked_metadata() {
+        let (bounds, storage) = (bounds(), storage());
         let place = template();
         let stored = NodeKind::PlaceReference {
             reference: NodeId(9),
             place: place.clone(),
             slots: vec![],
         };
-        let value_type = ValueType::Reference(EffectiveId::new(
-            None,
-            OriginalDeclarationKey::new("fixture", "clock"),
-        ));
+        let value_type = ValueType::Reference(
+            EffectiveId::construct(
+                None,
+                OriginalDeclarationKey::construct(
+                    "fixture".into(),
+                    "clock".into(),
+                    &bounds,
+                    &storage,
+                )
+                .expect("an original declaration key"),
+                &bounds,
+                &storage,
+            )
+            .expect("an effective id"),
+        );
         let location = ExpressionLocation::root(ExpressionOwner::Expression).child(2);
         let mut seen = Vec::new();
-        let read = NodeRead::from_stored(&stored, &value_type, &location, |id| {
-            seen.push(id.index());
-            id.index() + 20
-        });
+        let read = NodeRead::from_stored(
+            &stored,
+            &value_type,
+            &location,
+            |id| {
+                seen.push(id.index());
+                id.index() + 20
+            },
+            &bounds,
+            &storage,
+        )
+        .expect("a read");
         let NodeKind::PlaceReference {
             reference,
             place: projected,
@@ -2018,10 +2176,18 @@ mod place_reference_tests {
         let value_type = ValueType::Boolean;
         let location = ExpressionLocation::root(ExpressionOwner::Expression);
         let mut seen = Vec::new();
-        let read = NodeRead::from_stored(&stored, &value_type, &location, |id| {
-            seen.push(id.index());
-            seen.len()
-        });
+        let read = NodeRead::from_stored(
+            &stored,
+            &value_type,
+            &location,
+            |id| {
+                seen.push(id.index());
+                seen.len()
+            },
+            &bounds(),
+            &storage(),
+        )
+        .expect("a read");
         let NodeKind::PlaceReference {
             reference, slots, ..
         } = read.operation
@@ -2045,10 +2211,18 @@ mod place_reference_tests {
         let value_type = ValueType::Boolean;
         let location = ExpressionLocation::root(ExpressionOwner::Expression);
         let mut seen = Vec::new();
-        let read = NodeRead::from_stored(&stored, &value_type, &location, |id| {
-            seen.push(id.index());
-            id.index() + 20
-        });
+        let read = NodeRead::from_stored(
+            &stored,
+            &value_type,
+            &location,
+            |id| {
+                seen.push(id.index());
+                id.index() + 20
+            },
+            &bounds(),
+            &storage(),
+        )
+        .expect("a read");
         let NodeKind::PlaceReference {
             reference,
             place: projected,

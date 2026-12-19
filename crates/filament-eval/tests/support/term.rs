@@ -20,19 +20,61 @@ use filament_checked::{CheckedBody, NodeKind};
 use filament_eval::interp::env::ClosureEnvironment;
 use filament_eval::interp::view::UnitView;
 use filament_eval::interp::FunctionClosure;
-use filament_eval::{CallFailure, Evaluation, Registry, SessionLimits};
+use filament_eval::origins::CheckedOriginMaps;
+use filament_eval::{CallFailure, Evaluation, Exec, Registry, SessionLimits, StorageLimits};
 use filament_exact::{
-    ChargePoint, DivisionProfile, Integer, IntegerInterval, Meter, NodeKey, OrderingOperator,
-    PathSegment, ScalarLimits, Value, ValueType,
+    Bounds, Cancel, DivisionProfile, Integer, IntegerInterval, NodeKey, OrderingOperator,
+    PathSegment, StorageBudget, StorageClass, Value, ValueLimits, ValueType,
 };
 use filament_semantic_value::declaration::{EqualityOperand, EqualityOperator, TypeEnvironment};
 use filament_semantic_value::enumeration::EnumMemberIndex;
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use filament_semantic_value::object_closure::ObjectClosure;
 
+/// Value limits that no fixture reaches.
+pub fn limits() -> ValueLimits {
+    let limit = u64::MAX / 2;
+    ValueLimits {
+        integer_bits: limit,
+        decimal_digits: limit,
+        scale_expansion: limit,
+        text_input_bytes: limit,
+        text_scalars: limit,
+        normalized_scalars: limit,
+        unit_edges: limit,
+        value_occurrences: limit,
+    }
+}
+
+/// Generous bounds with a fresh cancellation handle.
+pub fn bounds() -> Bounds {
+    Bounds::new(limits(), Cancel::new())
+}
+
+/// Generous bounds that observe `cancel`.
+pub fn bounds_with(cancel: Cancel) -> Bounds {
+    Bounds::new(limits(), cancel)
+}
+
+/// A fresh execution over `bounds` with no origins and default storage.
+pub fn exec(bounds: &Bounds) -> Exec<'_> {
+    Exec::new(bounds, &NO_ORIGINS, StorageLimits::default())
+}
+
+/// A generous workspace owner for fixture construction.
+pub fn storage() -> StorageBudget {
+    StorageBudget::new(StorageClass::Workspace, u64::MAX / 2)
+}
+
 pub fn key(ordinal: u64) -> NodeKey {
-    NodeKey::new("term", vec![PathSegment::Text("pkg".into())], ordinal)
-        .expect("a fixture node identity is well formed")
+    NodeKey::construct(
+        "term".into(),
+        vec![PathSegment::Text("pkg".into())],
+        ordinal,
+        &bounds(),
+        &storage(),
+    )
+    .expect("a fixture node identity is well formed")
 }
 
 pub fn int(n: i64) -> Value {
@@ -40,7 +82,27 @@ pub fn int(n: i64) -> Value {
 }
 
 pub fn interval(low: i64, high: i64) -> IntegerInterval {
-    IntegerInterval::new(Integer::from(low), Integer::from(high)).expect("a non-empty interval")
+    IntegerInterval::construct(
+        Integer::from(low),
+        Integer::from(high),
+        &bounds(),
+        &storage(),
+    )
+    .expect("a non-empty interval")
+}
+
+/// An owned copy of `interval`.
+pub fn copy_interval(interval: &IntegerInterval) -> IntegerInterval {
+    interval
+        .checked_copy(&bounds(), &storage())
+        .expect("an interval copies")
+}
+
+/// An owned copy of `value_type`.
+pub fn copy_type(value_type: &ValueType) -> ValueType {
+    value_type
+        .checked_copy(&bounds(), &storage())
+        .expect("a type copies")
 }
 
 pub fn int_type(low: i64, high: i64) -> ValueType {
@@ -115,7 +177,8 @@ impl Body {
     }
 
     pub fn coerce(&mut self, operand: NodeId, to: IntegerInterval) -> NodeId {
-        self.add(NodeKind::Coerce(operand, to.clone()), ValueType::Int(to))
+        let copy = to.checked_copy(&bounds(), &storage()).expect("a copy");
+        self.add(NodeKind::Coerce(operand, copy), ValueType::Int(to))
     }
 
     pub fn equal(&mut self, left: NodeId, right: NodeId) -> NodeId {
@@ -126,10 +189,17 @@ impl Body {
                 EqualityOperand::typed(ValueType::Integer),
                 EqualityOperand::typed(ValueType::Integer),
                 &EnumMemberIndex::default(),
+                &bounds(),
+                &storage(),
             )
             .expect("integer equality checks");
         self.add(
-            NodeKind::Equality(EqualityOperator::Equal, Box::new(checked), left, right),
+            NodeKind::Equality(
+                EqualityOperator::Equal,
+                std::sync::Arc::new(checked),
+                left,
+                right,
+            ),
             ValueType::Boolean,
         )
     }
@@ -264,57 +334,45 @@ impl Package {
     }
 }
 
-/// A meter with `work_units` fuel and every other limit generous.
-pub fn meter(work_units: u64) -> Meter {
-    let limit = u64::MAX / 2;
-    Meter::new(ScalarLimits {
-        integer_bits: limit,
-        decimal_digits: limit,
-        scale_expansion: limit,
-        text_input_bytes: limit,
-        text_scalars: limit,
-        normalized_scalars: limit,
-        unit_edges: limit,
-        value_occurrences: limit,
-        work_units,
-        result_units: limit,
-        projection_bytes: 0,
-    })
-}
-
 pub fn environment() -> ClosureEnvironment {
     ClosureEnvironment::new(ObjectClosure::default())
 }
 
-/// The points of the admitted charges of `meter`, in order.
-pub fn points(meter: &Meter) -> Vec<ChargePoint> {
-    meter
-        .admitted_charges()
-        .iter()
-        .map(|charge| charge.point)
-        .collect()
-}
+/// The checked origins of a fixture: none.
+pub const NO_ORIGINS: CheckedOriginMaps<'static> = CheckedOriginMaps {
+    units: &[],
+    expression: None,
+};
 
-/// Apply `callable` to `arguments` in `package` at `work_units`.
+/// Apply `callable` to `arguments` in `package`.
 pub fn call(
     package: &Package,
     callable: &NodeKey,
     arguments: Vec<Value>,
-    work_units: u64,
-) -> (Result<Evaluation, CallFailure>, Meter) {
+) -> Result<Evaluation, CallFailure> {
+    let bounds = bounds();
+    let mut exec = Exec::new(&bounds, &NO_ORIGINS, StorageLimits::default());
+    call_with(package, callable, arguments, &mut exec)
+}
+
+/// Apply `callable` to `arguments` in `package` under `exec`.
+pub fn call_with(
+    package: &Package,
+    callable: &NodeKey,
+    arguments: Vec<Value>,
+    exec: &mut Exec<'_>,
+) -> Result<Evaluation, CallFailure> {
     let mut registry = package.registry();
     let environment = environment();
-    let mut meter = meter(work_units);
-    let result = registry
+    registry
         .begin_call(
             callable.clone(),
             arguments,
             SessionLimits::default(),
             &environment,
-            &mut meter,
+            exec,
         )
-        .and_then(filament_eval::Session::run);
-    (result, meter)
+        .and_then(filament_eval::Session::run)
 }
 
 /// The integer a completed evaluation holds.
@@ -322,7 +380,7 @@ pub fn completed_int(evaluation: &Evaluation) -> Option<Integer> {
     match &evaluation.outcome {
         filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
             Value::Integer(value),
-        )) => Some(value.clone()),
+        )) => value.checked_copy(&bounds(), &storage()).ok(),
         _ => None,
     }
 }
@@ -336,14 +394,14 @@ pub fn count_function(identity: NodeKey, limit: i64) -> CheckedFunction {
 pub fn count_function_at(identity: NodeKey, limit: i64, index: usize) -> CheckedFunction {
     let domain = interval(0, limit);
     let mut body = Body::new();
-    let n = body.local(0, ValueType::Int(domain.clone()));
+    let n = body.local(0, ValueType::Int(copy_interval(&domain)));
     let zero = body.int(0);
     let is_zero = body.equal(n, zero);
     let then = body.int(0);
-    let n_again = body.local(0, ValueType::Int(domain.clone()));
+    let n_again = body.local(0, ValueType::Int(copy_interval(&domain)));
     let one = body.int(1);
     let predecessor = body.arithmetic(Arithmetic::Subtract, n_again, one);
-    let narrowed = body.coerce(predecessor, domain.clone());
+    let narrowed = body.coerce(predecessor, copy_interval(&domain));
     let recursive = body.call(index, vec![narrowed]);
     let plus_one = body.int(1);
     let sum = body.arithmetic(Arithmetic::Add, recursive, plus_one);
@@ -357,32 +415,36 @@ pub fn count_function_at(identity: NodeKey, limit: i64, index: usize) -> Checked
     )
 }
 
-/// Evaluate `expression` with `parameters` in `package` at `work_units`.
+/// Evaluate `expression` with `parameters` in `package`.
 pub fn evaluate(
     package: &Package,
     expression: CheckedExpression,
     parameters: Vec<Value>,
-    work_units: u64,
-) -> (Result<Evaluation, CallFailure>, Meter) {
+) -> Result<Evaluation, CallFailure> {
+    let bounds = bounds();
+    let mut exec = Exec::new(&bounds, &NO_ORIGINS, StorageLimits::default());
     let mut registry = package.registry();
     let environment = environment();
-    let mut meter = meter(work_units);
-    let result = registry
+    registry
         .begin_expression(
             filament_eval::interp::input::InterpInput::Checked(std::sync::Arc::new(expression)),
             parameters,
             SessionLimits::default(),
             &environment,
-            &mut meter,
+            &mut exec,
         )
-        .and_then(filament_eval::Session::run);
-    (result, meter)
+        .and_then(filament_eval::Session::run)
 }
 
 /// Run `body` on a thread with a 512 KiB stack.
 pub fn on_small_stack<T: Send + 'static>(body: impl FnOnce() -> T + Send + 'static) -> T {
+    on_stack(512 * 1024, body)
+}
+
+/// Run `body` on a thread with a stack of `bytes`.
+pub fn on_stack<T: Send + 'static>(bytes: usize, body: impl FnOnce() -> T + Send + 'static) -> T {
     std::thread::Builder::new()
-        .stack_size(512 * 1024)
+        .stack_size(bytes)
         .spawn(body)
         .expect("a thread spawns")
         .join()

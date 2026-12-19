@@ -11,7 +11,7 @@ use filament_exact::ValueType;
 /// Two signatures are equal exactly when they have the same number of
 /// parameters and every position's type and the result type are equal.
 /// Parameter names are not part of a signature.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct Signature {
     parameters: Vec<ValueType>,
     result: ValueType,

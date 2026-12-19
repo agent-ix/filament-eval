@@ -2,10 +2,11 @@
 //! FR-400's state observation and population-bound read values.
 #![cfg(feature = "construct")]
 
+mod common;
+
 use filament_checked::construct;
 use filament_checked::model::observation::{Observation as ReadObservation, Observations};
 use filament_checked::model::population::CheckedPopulationBound;
-use filament_exact::Identifier;
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use ix_trace_rs::trace;
 
@@ -33,7 +34,7 @@ fn state_observation_values_preserve_locations_order_and_bound_identity() {
     let bound: CheckedPopulationBound = construct::checked_population_bound(
         "small_counter".to_owned(),
         "counter-model".to_owned(),
-        Identifier::new("SmallCounter").expect("fixture population identifier"),
+        common::identifier("SmallCounter"),
         12,
     );
     assert_eq!(bound.label(), "small_counter");

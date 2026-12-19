@@ -3,6 +3,8 @@
 //! moved record offers").
 #![cfg(feature = "construct")]
 
+mod common;
+
 use std::collections::BTreeMap;
 
 use filament_checked::construct;
@@ -21,19 +23,17 @@ use filament_checked::model::refinement::{
 use filament_checked::model::temporal::{TemporalProfile, TimeSourceKind};
 use filament_checked::node::CheckedLiteral;
 use filament_checked::{CheckedBody, NodeKind};
-use filament_exact::{
-    EffectiveId, Integer, NodeKey, OriginalDeclarationKey, PathSegment, Rational, UnitId, Value,
-    ValueType,
-};
+use filament_exact::{EffectiveId, NodeKey, Rational, Value, ValueType};
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner, OperationClauseKind};
 use filament_semantic_value::protocol::ProtocolNodeKind;
 use filament_semantic_value::quantity::{IdentifiedUnit, UnitTable};
+use filament_semantic_value::semantic_node::IDENTITY_LIMITS;
 use filament_semantic_value::temporal::StateClauseKind;
 use filament_semantic_value::unit::{DimensionNode, NominalDeclaration, UnitGraph, UnitNode};
 use ix_trace_rs::trace;
 
 fn node(name: &str) -> NodeKey {
-    NodeKey::new("records", vec![PathSegment::Text(name.into())], 0).expect("a node key")
+    common::node_key("records", name, 0)
 }
 
 fn declaration(name: &str) -> DeclarationKey {
@@ -44,7 +44,7 @@ fn declaration(name: &str) -> DeclarationKey {
 }
 
 fn effective(name: &str) -> EffectiveId {
-    EffectiveId::new(None, OriginalDeclarationKey::new("test/orders", name))
+    common::effective("test/orders", name)
 }
 
 fn location(name: &str) -> ExpressionLocation {
@@ -66,7 +66,7 @@ fn body() -> CheckedBody {
 }
 
 fn rational(value: i64) -> Rational {
-    Rational::from_integer(Integer::from(value))
+    common::rational(value)
 }
 
 fn second() -> IdentifiedUnit {
@@ -85,12 +85,17 @@ fn second() -> IdentifiedUnit {
         )
         .expect("a root unit"),
     )]);
-    let graph = UnitGraph::from_checked_nodes(&dimensions, &units).expect("an admitted graph");
-    let unit = UnitTable::declared(&graph)
-        .get(UnitId::declared(node("second")))
-        .expect("the declared unit")
-        .clone();
-    IdentifiedUnit::new(unit).expect("an identified unit")
+    let graph =
+        UnitGraph::from_checked_nodes(&dimensions, &units, &common::bounds(), &common::storage())
+            .expect("an admitted graph");
+    let unit = UnitTable::declared(&graph, &common::bounds(), &common::storage())
+        .expect("a unit table")
+        .into_iter()
+        .next()
+        .expect("the declared unit");
+    IdentifiedUnit::new(unit, IDENTITY_LIMITS, &common::bounds(), &common::storage())
+        .expect("within bounds")
+        .expect("an identified unit")
 }
 
 #[trace("FR-400-AC-31")]
@@ -219,7 +224,7 @@ fn state_and_operation_clauses_lend_their_observation_maps() {
         0,
         observations(),
         node("clause"),
-        filament_exact::Origin::new(filament_exact::Role::new("claim"), 0),
+        common::origin("claim", 0),
         false,
         vec![],
     );
@@ -373,21 +378,21 @@ fn a_refinement_returns_its_step_spellings_and_emission_outcome() {
 #[trace("FR-400-AC-53")]
 #[test]
 fn a_time_source_reference_returns_its_kind_and_tick_operation_key() {
-    let tick = TimeSourceKind::Tick {
+    let tick = || TimeSourceKind::Tick {
         operation: "tick".to_owned(),
         period: rational(5),
     };
     let reference = construct::checked_time_source_ref(
         "M".to_owned(),
         node("model"),
-        tick.clone(),
+        tick(),
         Some(declaration("Clock/tick")),
         None,
         "s".to_owned(),
         node("unit"),
         node("time"),
     );
-    assert_eq!(reference.source(), &tick);
+    assert_eq!(reference.source(), &tick());
     assert_eq!(
         reference.tick_operation_key(),
         Some(&declaration("Clock/tick"))
@@ -434,7 +439,7 @@ fn a_probabilistic_claim_returns_its_subject_alias_and_package() {
                 Some((
                     filament_semantic_value::provenance::OccurrenceKey::new(
                         node("claim"),
-                        filament_exact::Origin::new(filament_exact::Role::new("claim"), 0),
+                        common::origin("claim", 0),
                     ),
                     node("predicate"),
                 )),

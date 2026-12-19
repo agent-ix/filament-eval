@@ -9,14 +9,16 @@ use alloc::vec::Vec;
 use core::mem;
 
 use filament_exact::{
-    Charge, ChargePoint, Incomplete, Integer, LimitKind, Meter, NodeKey, Outcome, Value,
+    evaluate_integer_arithmetic, Integer, IntegerArithmetic, LimitKind, Location, NodeKey, Outcome,
+    Stop, StorageLease, Value,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
 
-use crate::body::{Body, ChildRequest, Resume, Transition};
-use crate::closure::{CheckedClosure, RequestRefusal};
-use crate::live_context::LiveContext;
+use crate::body::{settle, Body, BodyFailure, ChildRequest, Resume, Transition};
+use crate::closure::{BindFailure, CheckedClosure, RequestRefusal};
+use crate::exec::{Exec, FrameRecord};
+use crate::live_context::{live_need, LiveContext};
 use crate::registry::Bindings;
 use crate::result::{CallFailure, Evaluation, FamilyOutcome};
 
@@ -26,6 +28,7 @@ pub const DEFAULT_LIVE_OCCURRENCES: u64 = 1_048_576;
 
 /// The bounds a session enforces itself, bound to it for life at `Begin`
 /// (FR-011). The caller supplies them; this crate reads no ambient setting.
+/// The storage bounds belong to the [`Exec`], not to a session.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct SessionLimits {
     /// The largest live-occurrence count the session may hold: the sum, over
@@ -36,6 +39,9 @@ pub struct SessionLimits {
     /// The count already held by an enclosing application when this session
     /// begins (FR-013). Use zero for an independent application.
     pub held: u64,
+    /// The frames the enclosing application's body holds open in the transition
+    /// that begins this session (FR-012). Use zero for an independent application.
+    pub held_frames: u64,
 }
 
 impl Default for SessionLimits {
@@ -43,6 +49,7 @@ impl Default for SessionLimits {
         Self {
             live_occurrences: DEFAULT_LIVE_OCCURRENCES,
             held: 0,
+            held_frames: 0,
         }
     }
 }
@@ -55,8 +62,9 @@ pub(crate) enum Entry<C: CheckedClosure> {
         arguments: Vec<Value>,
         site: ExpressionLocation,
     },
-    /// A body's saved request, validated when it is entered.
-    Request(ChildRequest),
+    /// A body's saved request, validated when it is entered, with the checked
+    /// location of its call site when the machine resolved one.
+    Request(ChildRequest, Option<Location>),
     /// Evaluate a checked expression root.
     Expression {
         expression: C::Expression,
@@ -77,15 +85,19 @@ struct Frame<C: CheckedClosure> {
     occurrences: u64,
     /// Occurrences opened by this frame inside its transitions and still live.
     carried_occurrences: u64,
-    /// Frames opened by this frame inside its transitions and still live.
-    carried_frames: u64,
+    /// The call site that entered the frame, where a stop of a host body is
+    /// located.
+    site: Option<ExpressionLocation>,
+    /// The frame's own storage on the pending budget, released when the frame
+    /// is popped or dropped.
+    _lease: StorageLease,
 }
 
 /// The result of one [`Session::step`].
 #[must_use = "dropping a runnable session abandons the application"]
-pub enum Progress<'a, C: CheckedClosure> {
+pub enum Progress<'a, 'e, C: CheckedClosure> {
     /// The application is still runnable: step the session again.
-    Runnable(Session<'a, C>),
+    Runnable(Session<'a, 'e, C>),
     /// The application ended, with the evaluation or the call failure. The
     /// session is gone; suspended frames were released without executing
     /// their continuations.
@@ -95,18 +107,19 @@ pub enum Progress<'a, C: CheckedClosure> {
 /// The opaque, live session of one application.
 ///
 /// A session retains its task stack, call frames, lexical bindings, source
-/// locations, losses and accounting across steps. It is bound for life to the
-/// closure and sealed registry it began from, and to its environment and
-/// meter. It cannot be copied or rebound, and [`Self::step`] consumes it, so a session cannot be resumed after a
-/// terminal result.
+/// locations and losses across steps. It is bound for life to the closure and
+/// sealed registry it began from, and to its environment and execution
+/// context. It cannot be copied or rebound, and [`Self::step`] consumes it, so
+/// a session cannot be resumed after a terminal result.
 ///
 /// Dropping a session releases its suspended frames and executes no
-/// continuation.
-pub struct Session<'a, C: CheckedClosure> {
+/// continuation. It also removes its frames from the execution's frame stack,
+/// as does every terminal result.
+pub struct Session<'a, 'e, C: CheckedClosure> {
     closure: Arc<C>,
     bindings: Arc<Bindings>,
     environment: &'a C::Environment,
-    meter: &'a mut Meter,
+    exec: &'a mut Exec<'e>,
     /// What to enter at the next transition, when set.
     entry: Option<Entry<C>>,
     /// The task stack: the callee is on top, its suspended callers below.
@@ -117,27 +130,38 @@ pub struct Session<'a, C: CheckedClosure> {
     live: u64,
     /// The largest live count reached by this session or nested transitions.
     peak: u64,
+    /// The height of the execution's frame stack when this session began.
+    base: usize,
 }
 
-impl<'a, C: CheckedClosure> Session<'a, C> {
+impl<C: CheckedClosure> Drop for Session<'_, '_, C> {
+    fn drop(&mut self) {
+        self.exec.truncate_frames(self.base);
+    }
+}
+
+impl<'a, 'e, C: CheckedClosure> Session<'a, 'e, C> {
     pub(crate) fn new(
         closure: Arc<C>,
         bindings: Arc<Bindings>,
         entry: Entry<C>,
         limits: SessionLimits,
         environment: &'a C::Environment,
-        meter: &'a mut Meter,
+        exec: &'a mut Exec<'e>,
     ) -> Self {
+        let base = exec.frame_height();
+        exec.set_top_carried(limits.held_frames);
         Self {
             closure,
             bindings,
             environment,
-            meter,
+            exec,
             entry: Some(entry),
             frames: Vec::new(),
             limits,
             live: limits.held,
             peak: limits.held,
+            base,
         }
     }
 
@@ -157,10 +181,10 @@ impl<'a, C: CheckedClosure> Session<'a, C> {
     /// Advance the application by one finite saved transition.
     ///
     /// A transition commits its state before returning. Yielding, saving a
-    /// continuation, pushing or popping a frame and delivering a child add
-    /// no charge; the only charges are the call charge of an entered
-    /// application and the kernel charges its body makes.
-    pub fn step(mut self) -> Progress<'a, C> {
+    /// continuation, pushing or popping a frame and delivering a child are not
+    /// dispatches; a dispatch is one node step of an interpreted body or one
+    /// resume of a host body (FR-020).
+    pub fn step(mut self) -> Progress<'a, 'e, C> {
         match self.transition() {
             Ok(None) => Progress::Runnable(self),
             Ok(Some(mut evaluation)) => {
@@ -193,15 +217,16 @@ impl<'a, C: CheckedClosure> Session<'a, C> {
         }
         let live = self.live;
         let limit = self.limits.live_occurrences;
+        let Some(top) = self.frames.len().checked_sub(1) else {
+            return Err(fault("session-without-frame").into());
+        };
+        let index = self.base + top;
+        let carried_frames = self.exec.carried(index);
         let Some(frame) = self.frames.last_mut() else {
             return Err(fault("session-without-frame").into());
         };
-        let mut context = LiveContext::for_transition(
-            live,
-            limit,
-            frame.carried_frames,
-            frame.carried_occurrences,
-        );
+        let mut context =
+            LiveContext::for_transition(live, limit, carried_frames, frame.carried_occurrences);
         let input = mem::replace(&mut frame.input, Resume::Again);
         let transition = match &mut frame.engine {
             Engine::Interpreted(task) => {
@@ -213,44 +238,64 @@ impl<'a, C: CheckedClosure> Session<'a, C> {
                     }
                 };
                 self.closure
-                    .advance(task, delivered, &mut context, self.environment, self.meter)?
+                    .advance(task, delivered, &mut context, self.environment, self.exec)?
             }
-            Engine::Host(body) => body.resume(input, &mut context, self.meter)?,
+            Engine::Host(body) => match self.exec.begin_dispatch() {
+                Ok(step) => {
+                    let next = body.resume(input, &mut context, self.exec)?;
+                    // A nested session inside the resume advanced the counter;
+                    // a stop the body raises itself belongs to this resume.
+                    self.exec.set_current_step(step);
+                    next
+                }
+                // A stopped child unwinds through its callers unchanged: the
+                // first stop keeps its record.
+                Err(_) if matches!(&input, Resume::Child(child) if !is_completed(child)) => {
+                    match input {
+                        Resume::Child(child) => Transition::Done(*child),
+                        _ => {
+                            return Err(CallFailure::Fault(InternalFault::new(
+                                "filament-eval",
+                                "unwinding-input-changed",
+                            )))
+                        }
+                    }
+                }
+                Err(stop) => {
+                    let site = self.exec.innermost_site();
+                    Transition::Done(located(self.exec, stop, frame.site.clone(), site))
+                }
+            },
         };
         self.live = context.live();
         self.peak = self.peak.max(context.peak());
-        frame.carried_frames = context.open_frames();
+        self.exec.set_carried(index, context.open_frames());
         frame.carried_occurrences = context.open_occurrences();
+        let call_site = self.exec.take_call_site();
         match transition {
             Transition::Continue => {}
             Transition::Call(request) => {
-                // The request is saved; the next transition validates,
-                // charges and pushes the callee.
-                self.entry = Some(Entry::Request(request));
+                // The request is saved; the next transition validates and
+                // pushes the callee.
+                self.entry = Some(Entry::Request(request, call_site));
             }
             Transition::Done(mut evaluation) => {
-                if is_live_occurrence_incomplete(&evaluation) {
-                    // FR-013 item 9: add the session frames above the
-                    // selected frame, the returning one included. The frames
-                    // the returning one holds open are already in its depth.
-                    if let Some(returning) = self.frames.last_mut() {
-                        returning.carried_frames = 0;
-                    }
-                    evaluation.frame_depth =
-                        evaluation.frame_depth.saturating_add(self.caller_depth());
+                if !is_completed(&evaluation) && evaluation.stop.is_none() {
+                    // The frames the body held open when its stop arose, not
+                    // those it closed before returning.
+                    self.exec.set_carried(index, context.frames_at_stop());
+                    let site = self.exec.innermost_site();
+                    evaluation.stop = Some(Box::new(self.exec.stop_record(site)));
+                }
+                if is_live_occurrence_stop(&evaluation) {
+                    // FR-013 item 9: the stop ends the application, with the
+                    // frames above the selected frame counted in its depth.
                     evaluation.peak_live_occurrences = self.peak;
                     return Ok(Some(evaluation));
-                }
-                let completed = is_completed(&evaluation);
-                if completed {
-                    evaluation.frame_depth = 0;
                 }
                 self.pop();
                 match self.frames.last_mut() {
                     Some(caller) => {
-                        if !completed {
-                            evaluation.frame_depth = evaluation.frame_depth.saturating_add(1);
-                        }
                         evaluation.peak_live_occurrences = self.peak;
                         caller.input = Resume::Child(Box::new(evaluation));
                     }
@@ -261,35 +306,47 @@ impl<'a, C: CheckedClosure> Session<'a, C> {
         Ok(None)
     }
 
-    /// Enter an application: validate, charge `function.call`, bind and push
-    /// its frame, in that order. An expression root has no call charge.
+    /// Enter an application: validate, test its frame against the
+    /// live-occurrence limit, bind and push its frame, in that order. Entering
+    /// is not a dispatch: the callee's first dispatch polls cancellation.
     fn enter(&mut self, entry: Entry<C>) -> Result<Option<Evaluation>, CallFailure> {
         match entry {
             Entry::Root {
                 callable,
                 arguments,
                 site,
-            } => self.enter_call(callable, arguments, Some(site)),
-            Entry::Request(ChildRequest {
-                callee,
-                arguments,
-                site,
-            }) => {
+            } => self.enter_call(callable, arguments, Some(site), None),
+            Entry::Request(
+                ChildRequest {
+                    callee,
+                    arguments,
+                    site,
+                },
+                site_location,
+            ) => {
                 // The caller's own input was admitted at `Begin`, so a request
                 // that fails admission is a broken body, not an input refusal.
                 match self
                     .closure
-                    .admit_request(&callee, &arguments, self.environment)
+                    .admit_request(&callee, &arguments, self.environment, self.exec)
                 {
                     Ok(()) => {}
                     Err(RequestRefusal::NotAdmitted) => {
                         return Err(fault("child-request-not-admitted").into());
                     }
-                    Err(RequestRefusal::Storage { parameter, failure }) => {
-                        return Err(CallFailure::Storage { parameter, failure });
+                    Err(RequestRefusal::Environment(failure)) => {
+                        return Err(BodyFailure::FsvEnvironment { failure }.into());
+                    }
+                    Err(RequestRefusal::Stopped { stop }) => {
+                        return match settle(stop) {
+                            Ok(stop) => {
+                                Ok(Some(located(self.exec, stop, Some(site), site_location)))
+                            }
+                            Err(failure) => Err(failure.into()),
+                        };
                     }
                 }
-                self.enter_call(callee, arguments, Some(site))
+                self.enter_call(callee, arguments, Some(site), site_location)
             }
             Entry::Expression {
                 expression,
@@ -299,69 +356,120 @@ impl<'a, C: CheckedClosure> Session<'a, C> {
                 // but not tested; each call it reaches is tested with it
                 // included. A count past `u64::MAX` saturates there, which
                 // still exceeds every limit at the first call.
-                let occurrences = frame_occurrences(&parameters).to_u64().unwrap_or(u64::MAX);
-                let task =
-                    self.closure
-                        .bind_expression(&expression, parameters, self.environment)?;
-                self.push(Frame {
-                    engine: Engine::Interpreted(task),
-                    input: Resume::Again,
-                    occurrences,
-                    carried_occurrences: 0,
-                    carried_frames: 0,
-                });
+                let occurrences = match frame_occurrences(self.exec, &parameters) {
+                    Ok(occurrences) => occurrences.to_u64().unwrap_or(u64::MAX),
+                    Err(stop) => return self.entry_stop(stop, None, None),
+                };
+                let lease = match self.exec.pending().reserve(frame_bytes::<C>(0)) {
+                    Ok(lease) => lease,
+                    Err(stop) => return self.entry_stop(stop, None, None),
+                };
+                let task = match self.closure.bind_expression(
+                    &expression,
+                    parameters,
+                    self.environment,
+                    self.exec,
+                ) {
+                    Ok(task) => task,
+                    Err(BindFailure::Stopped(stop)) => return self.entry_stop(stop, None, None),
+                    Err(BindFailure::Fault(fault)) => return Err(fault.into()),
+                };
+                self.push(
+                    Frame {
+                        engine: Engine::Interpreted(task),
+                        input: Resume::Again,
+                        occurrences,
+                        carried_occurrences: 0,
+                        site: None,
+                        _lease: lease,
+                    },
+                    FrameRecord {
+                        callee: None,
+                        site: None,
+                    },
+                );
                 Ok(None)
             }
         }
     }
 
-    /// Charge `function.call` for an admitted application, test its frame
-    /// against the live-occurrence limit, then bind and push the frame: a
-    /// registered host body when `callable` has one, otherwise the closure's
-    /// interpreted body.
+    /// Test the frame of an admitted application against the live-occurrence
+    /// limit, then bind and push it: a registered host body when `callable`
+    /// has one, otherwise the closure's interpreted body.
     fn enter_call(
         &mut self,
         callable: NodeKey,
         arguments: Vec<Value>,
         site: Option<ExpressionLocation>,
+        site_location: Option<Location>,
     ) -> Result<Option<Evaluation>, CallFailure> {
-        if let Err(denied) = self.meter.charge(Charge::new(ChargePoint::FunctionCall)) {
-            return Ok(Some(Self::incomplete(denied, site, self.caller_depth())));
-        }
-        let next_charge = frame_occurrences(&arguments);
-        let Some(occurrences) = self.admit_frame(&next_charge) else {
-            // The granted call charge stays spent; the callee is not bound.
-            let stopped = Incomplete {
-                limit_kind: LimitKind::LiveOccurrences,
-                limit: self.limits.live_occurrences,
-                consumed: self.live,
-                next_charge,
-                charge_point: ChargePoint::FunctionCall,
+        let needed = match frame_occurrences(self.exec, &arguments) {
+            Ok(needed) => needed,
+            Err(stop) => return self.entry_stop(stop, site, site_location),
+        };
+        let Some(occurrences) = self.admit_frame(&needed) else {
+            let stop = Stop::ValueLimit {
+                limit: LimitKind::LiveOccurrences,
+                bound: self.limits.live_occurrences,
+                needed: live_need(self.live, &needed),
             };
-            return Ok(Some(Self::incomplete(stopped, site, self.caller_depth())));
+            return Ok(Some(located(self.exec, stop, site, site_location)));
+        };
+        let record = FrameRecord {
+            callee: Some(callable.clone()),
+            site: site_location.clone(),
         };
         let frame = match self.bindings.get(&callable) {
-            Some(factory) => Frame {
-                engine: Engine::Host(factory.begin()),
-                input: Resume::Start(arguments),
-                occurrences,
-                carried_occurrences: 0,
-                carried_frames: 0,
-            },
-            None => Frame {
-                engine: Engine::Interpreted(self.closure.bind_call(
-                    &callable,
-                    arguments,
-                    self.environment,
-                )?),
-                input: Resume::Again,
-                occurrences,
-                carried_occurrences: 0,
-                carried_frames: 0,
-            },
+            Some(factory) => {
+                let lease = match self
+                    .exec
+                    .pending()
+                    .reserve(frame_bytes::<C>(arguments.len()))
+                {
+                    Ok(lease) => lease,
+                    Err(stop) => return self.entry_stop(stop, site, site_location),
+                };
+                Frame {
+                    engine: Engine::Host(factory.begin()),
+                    input: Resume::Start(arguments),
+                    occurrences,
+                    carried_occurrences: 0,
+                    site,
+                    _lease: lease,
+                }
+            }
+            None => {
+                let lease = match self.exec.pending().reserve(frame_bytes::<C>(0)) {
+                    Ok(lease) => lease,
+                    Err(stop) => return self.entry_stop(stop, site, site_location),
+                };
+                Frame {
+                    engine: Engine::Interpreted(self.closure.bind_call(
+                        &callable,
+                        arguments,
+                        self.environment,
+                    )?),
+                    input: Resume::Again,
+                    occurrences,
+                    carried_occurrences: 0,
+                    site,
+                    _lease: lease,
+                }
+            }
         };
-        self.push(frame);
+        self.push(frame, record);
         Ok(None)
+    }
+
+    /// End the application with a stop raised while entering a call.
+    fn entry_stop(
+        &mut self,
+        stop: Stop,
+        site: Option<ExpressionLocation>,
+        site_location: Option<Location>,
+    ) -> Result<Option<Evaluation>, CallFailure> {
+        let stop = settle(stop)?;
+        Ok(Some(located(self.exec, stop, site, site_location)))
     }
 
     /// The new frame's occurrences when adding them keeps the live count
@@ -374,10 +482,11 @@ impl<'a, C: CheckedClosure> Session<'a, C> {
     }
 
     /// Push `frame`, adding its occurrences to the live count.
-    fn push(&mut self, frame: Frame<C>) {
+    fn push(&mut self, frame: Frame<C>, record: FrameRecord) {
         self.live = self.live.saturating_add(frame.occurrences);
         self.peak = self.peak.max(self.live);
         self.frames.push(frame);
+        self.exec.push_frame(record);
     }
 
     /// Pop the top frame, removing its occurrences from the live count. The
@@ -388,44 +497,51 @@ impl<'a, C: CheckedClosure> Session<'a, C> {
                 .live
                 .saturating_sub(frame.occurrences)
                 .saturating_sub(frame.carried_occurrences);
-        }
-    }
-
-    /// The number of call frames open above the selected application's frame,
-    /// carried in-transition frames included.
-    fn caller_depth(&self) -> u32 {
-        let depth = u64::try_from(self.frames.len().saturating_sub(1))
-            .unwrap_or(u64::MAX)
-            .saturating_add(self.frames.iter().fold(0_u64, |total, frame| {
-                total.saturating_add(frame.carried_frames)
-            }));
-        u32::try_from(depth).unwrap_or(u32::MAX)
-    }
-
-    /// The located incomplete result of a denied charge. A charge the meter's
-    /// cancellation handle denied is a denied charge like any other
-    /// (FR-262): earlier spend is retained, the denied charge is unrecorded,
-    /// and the handle's `tripped()` reports the cause for the caller to read.
-    fn incomplete(
-        denied: Incomplete,
-        site: Option<ExpressionLocation>,
-        frame_depth: u32,
-    ) -> Evaluation {
-        Evaluation {
-            outcome: FamilyOutcome::Evaluated(Outcome::Incomplete(denied)),
-            location: site,
-            losses: Vec::new(),
-            frame_depth,
-            peak_live_occurrences: 0,
+            self.exec.pop_frame();
         }
     }
 }
 
+/// The bytes a frame holds on the pending budget: the frame itself and, for a
+/// host body, its starting arguments.
+fn frame_bytes<C: CheckedClosure>(arguments: usize) -> u64 {
+    let bytes = mem::size_of::<Frame<C>>()
+        .saturating_add(arguments.saturating_mul(mem::size_of::<Value>()));
+    u64::try_from(bytes).unwrap_or(u64::MAX)
+}
+
+/// The evaluation of a stop raised in the innermost frame, located at
+/// `location` and carrying the execution's stop record.
+fn located(
+    exec: &Exec<'_>,
+    stop: Stop,
+    site: Option<ExpressionLocation>,
+    location: Option<Location>,
+) -> Evaluation {
+    Evaluation {
+        outcome: FamilyOutcome::Evaluated(Outcome::Stopped(stop)),
+        location: site,
+        losses: Vec::new(),
+        stop: Some(Box::new(exec.stop_record(location))),
+        peak_live_occurrences: 0,
+    }
+}
+
 /// One for the frame plus `occ` of each value bound in it at entry (FR-011).
-fn frame_occurrences(values: &[Value]) -> Integer {
-    values
-        .iter()
-        .fold(Integer::one(), |sum, value| sum.add(&value.occ()))
+fn frame_occurrences(exec: &Exec<'_>, values: &[Value]) -> Result<Integer, Stop> {
+    values.iter().try_fold(Integer::one(), |sum, value| {
+        let occurrences = value.occ(exec.entry_bounds(), exec.builder())?;
+        let total = evaluate_integer_arithmetic(
+            IntegerArithmetic::Add(&sum, &occurrences),
+            None,
+            exec.entry_bounds(),
+            exec.builder(),
+        );
+        match total {
+            Outcome::Completed(total) => Ok(total),
+            Outcome::Stopped(stop) => Err(stop),
+        }
+    })
 }
 
 fn is_completed(evaluation: &Evaluation) -> bool {
@@ -435,11 +551,13 @@ fn is_completed(evaluation: &Evaluation) -> bool {
     )
 }
 
-fn is_live_occurrence_incomplete(evaluation: &Evaluation) -> bool {
+fn is_live_occurrence_stop(evaluation: &Evaluation) -> bool {
     matches!(
         &evaluation.outcome,
-        FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete))
-            if incomplete.limit_kind == LimitKind::LiveOccurrences
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::LiveOccurrences,
+            ..
+        }))
     )
 }
 

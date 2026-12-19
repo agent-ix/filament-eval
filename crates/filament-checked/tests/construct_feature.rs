@@ -213,7 +213,10 @@ fn checked_body_reader_preserves_local_frame_requirements() {
     let root = body.root();
     assert_eq!(root.id().index(), 1);
     assert_eq!(root.children().len(), 1);
-    assert_eq!(root.at(construct::node_id(0)).kind(), &NodeKind::Local(2));
+    assert!(matches!(
+        root.at(construct::node_id(0)).kind(),
+        NodeKind::Local(2)
+    ));
 
     let mut visited = Vec::new();
     root.try_for_each_child(&mut |child| {

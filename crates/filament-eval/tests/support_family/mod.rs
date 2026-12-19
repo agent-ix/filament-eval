@@ -1,24 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Fixtures for the S2b-S5 node-family tests: composite declarations, node
-//! builders over [`term::Body`], and readers for the charge log.
+//! builders over [`term::Body`], and readers for an evaluation's outcome.
 //!
-//! Every expected value and charge list in the tests is derived by hand from
-//! the FSpec accounting definition (`filament.value.accounting/v1`) and the
-//! kernel's charge points. None is read from a product run.
+//! Every expected value in the tests is derived by hand from the FSpec
+//! definitions. None is read from a product run.
 #![allow(dead_code)] // Each integration test uses a different part of this module.
 
 use filament_checked::node::{CaseArm, IndexedKind, NodeId, RecordField, RecordSlot};
 use filament_checked::NodeKind;
 use filament_eval::{Evaluation, FamilyOutcome};
 use filament_exact::{
-    ChargePoint, FieldValue, Identifier, Incomplete, Integer, Meter, NodeKey, Outcome, Presence,
-    Undefined, UnionMember, Value, ValueType, VariantId,
+    FieldValue, Identifier, Integer, NodeKey, Outcome, Presence, SemanticStop, Stop, Undefined,
+    UnionMember, Value, ValueType, VariantId,
 };
 use filament_semantic_value::declaration::{
-    CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment, UnionMemberDeclaration,
+    CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment, TypeEnvironmentLimits,
+    UnionMemberDeclaration,
 };
 
-use super::term::{int, int_type, key, Body};
+use super::term::{bounds, completed_int, int, int_type, key, storage, Body};
 
 /// The tuple `Pair(Boolean, Integer)`.
 pub fn pair_key() -> NodeKey {
@@ -46,8 +46,13 @@ pub const EMPTY: usize = 0;
 pub const RECT: usize = 1;
 pub const CIRCLE: usize = 2;
 
+fn ident(name: &str) -> Identifier {
+    Identifier::construct(name.into(), &bounds(), &storage()).expect("a fixture identifier")
+}
+
 fn binding(name: &str) -> UnionMember {
-    UnionMember::from_admitted(shape_key(), name).expect("a fixture union member")
+    UnionMember::construct(shape_key(), name.into(), &bounds(), &storage())
+        .expect("a fixture union member")
 }
 
 /// A type environment holding `Pair`, `Cfg` and the sealed union `Shape`.
@@ -69,23 +74,29 @@ pub fn types() -> TypeEnvironment {
         shape_handle(),
         "Shape",
         CompositeShape::Union(vec![
-            UnionMemberDeclaration::resolved(Identifier::new("Empty").unwrap(), vec![]),
+            UnionMemberDeclaration::resolved(ident("Empty"), vec![]),
             UnionMemberDeclaration::resolved(
-                Identifier::new("Rect").unwrap(),
+                ident("Rect"),
                 vec![ValueType::Integer, ValueType::Integer],
             ),
-            UnionMemberDeclaration::resolved(
-                Identifier::new("Circle").unwrap(),
-                vec![ValueType::Integer],
-            ),
+            UnionMemberDeclaration::resolved(ident("Circle"), vec![ValueType::Integer]),
         ]),
     );
-    let mut types = TypeEnvironment::new([pair, cfg, shape], []).expect("the declarations admit");
+    let mut types = TypeEnvironment::bounded(
+        [pair, cfg, shape],
+        [],
+        TypeEnvironmentLimits::default(),
+        &bounds(),
+        &storage(),
+    )
+    .expect("the declarations admit");
     types
         .seal_union_verified(
             shape_handle(),
             shape_key(),
             vec![binding("Empty"), binding("Rect"), binding("Circle")],
+            &bounds(),
+            &storage(),
         )
         .expect("the union seals");
     types
@@ -93,7 +104,8 @@ pub fn types() -> TypeEnvironment {
 
 /// The variant `name` of `Shape`.
 pub fn variant(name: &str) -> VariantId {
-    VariantId::new(shape_key(), name).expect("a fixture variant")
+    VariantId::construct(shape_key(), name.into(), &bounds(), &storage())
+        .expect("a fixture variant")
 }
 
 /// `Pair(first, second)`.
@@ -228,10 +240,7 @@ pub fn index(
 
 /// The integer a completed evaluation holds.
 pub fn int_result(evaluation: &Evaluation) -> Option<Integer> {
-    match &evaluation.outcome {
-        FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value))) => Some(value.clone()),
-        _ => None,
-    }
+    completed_int(evaluation)
 }
 
 /// The Boolean a completed evaluation holds.
@@ -243,28 +252,21 @@ pub fn bool_result(evaluation: &Evaluation) -> Option<bool> {
 }
 
 /// The undefined reason of an undefined evaluation.
-pub fn undefined(evaluation: &Evaluation) -> Option<Undefined> {
+pub fn undefined(evaluation: &Evaluation) -> Option<&Undefined> {
     match &evaluation.outcome {
-        FamilyOutcome::Evaluated(Outcome::Undefined(reason)) => Some(reason.clone()),
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+            reason,
+        )))) => Some(reason),
         _ => None,
     }
 }
 
-/// The incomplete record of an incomplete evaluation.
-pub fn incomplete(evaluation: &Evaluation) -> Option<&Incomplete> {
+/// The stop of a stopped evaluation, of any kind.
+pub fn stopped(evaluation: &Evaluation) -> Option<&Stop> {
     match &evaluation.outcome {
-        FamilyOutcome::Evaluated(Outcome::Incomplete(record)) => Some(record),
+        FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => Some(stop),
         _ => None,
     }
-}
-
-/// The admitted charges of `meter` as `(point, value_occurrences)` pairs.
-pub fn sized(meter: &Meter) -> Vec<(ChargePoint, Option<u64>)> {
-    meter
-        .admitted_charges()
-        .iter()
-        .map(|charge| (charge.point, charge.value_occurrences))
-        .collect()
 }
 
 /// A present integer slot value.

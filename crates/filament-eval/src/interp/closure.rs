@@ -29,7 +29,7 @@ use super::clause;
 use super::coverage::{self, Entry, Unhandled};
 use super::env::ValueEnvironment;
 use super::input::InterpInput;
-use super::machine::{self, fault, Machine, Source, State, Task, Work};
+use super::machine::{self, Machine, Source, State, Task, Work, fault};
 use super::view::UnitView;
 
 /// Independent qualification authority for the shipped interpreter task.
@@ -57,12 +57,11 @@ impl<'g, E: ValueEnvironment + 'static> ContinuationVerifier<FunctionClosure<'g,
         // length, and dynamic backing is attributed per grant on this same
         // cursor. Still derive against this exact invocation's limits below;
         // a future limit-dependent component cannot be silently skipped.
-        let reference = reference?;
-        let declared = closure.continuation_footprint(callable, reference, limits)?;
+        let declared = closure.continuation_footprint(callable)?;
         let located = closure.callables.callable(callable)?;
         let state = closure.state_of(located).ok()?;
         let derived = reference_bounds(state.body().body(), state.slots(), 0)?;
-        if reference != &derived
+        if reference != Some(&derived)
             || declared.work_items < derived.work_items
             || declared.pending_arity < derived.pending_arity
             || declared.binding_slots < derived.binding_slots
@@ -83,7 +82,7 @@ impl<'g, E: ValueEnvironment + 'static> ContinuationVerifier<FunctionClosure<'g,
         read_map: Option<&clause::ReadMap>,
         limits: crate::SessionLimits,
     ) -> Option<QualifiedContinuation> {
-        let declared = closure.expression_continuation_footprint(expression, reference, limits)?;
+        let declared = closure.expression_continuation_footprint(expression)?;
         let (body, slots, read_map_entries, _) = expression_parts(expression)?;
         let derived = reference_bounds(body, slots, read_map_entries)?;
         if reference != &derived
@@ -282,13 +281,11 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
         )
     }
 
-    fn continuation_footprint(
-        &self,
-        _callable: &NodeKey,
-        reference: &ReferenceCursorBounds,
-        _limits: crate::SessionLimits,
-    ) -> Option<ContinuationFootprint> {
-        Some(interpreter_footprint(*reference))
+    fn continuation_footprint(&self, callable: &NodeKey) -> Option<ContinuationFootprint> {
+        let located = self.callables.callable(callable)?;
+        let state = self.state_of(located).ok()?;
+        let reference = reference_bounds(state.body().body(), state.slots(), 0)?;
+        Some(interpreter_footprint(reference))
     }
 
     fn callable_read_map(&self, _callable: &NodeKey) -> Option<&clause::ReadMap> {
@@ -307,11 +304,11 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
 
     fn expression_continuation_footprint(
         &self,
-        _expression: &InterpInput,
-        reference: &ReferenceCursorBounds,
-        _limits: crate::SessionLimits,
+        expression: &InterpInput,
     ) -> Option<ContinuationFootprint> {
-        Some(interpreter_footprint(*reference))
+        let (body, slots, read_map_entries, _) = expression_parts(expression)?;
+        let reference = reference_bounds(body, slots, read_map_entries)?;
+        Some(interpreter_footprint(reference))
     }
 
     fn admit_call(
@@ -487,8 +484,6 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
         _environment: &E,
         cursor: &mut Cursor<'_>,
         origin: &crate::origins::CheckedOrigin,
-        _reference: &crate::closure::ReferenceCursorBounds,
-        _limits: crate::SessionLimits,
         origins: &dyn CheckedOrigins,
     ) -> Result<Transition, BodyFailure> {
         let Task {
@@ -662,33 +657,35 @@ fn reference_bounds_with_origin(
 
 /// Resolve the actual checked plan, its frame size, retained read-map size,
 /// and occurrence scope for one expression entry.
-fn expression_parts(expression: &InterpInput) -> Option<(&CheckedBody, usize, usize, OriginScope)> {
+fn expression_parts(
+    expression: &InterpInput,
+) -> Option<(&CheckedBody, usize, usize, OriginScope)> {
     match expression {
-        InterpInput::Checked(checked) => {
-            Some((checked.body(), checked.slots(), 0, OriginScope::Expression))
-        }
-        InterpInput::Clause(request) => {
-            let footprint = request.footprint();
-            match request.form() {
-                clause::ClauseForm::Expression(checked) => Some((
-                    checked.body(),
-                    checked.slots(),
-                    footprint.read_map_entries,
-                    OriginScope::Expression,
-                )),
-                clause::ClauseForm::Body(form) => {
-                    if form.root.index() >= form.body.len() {
-                        return None;
-                    }
-                    Some((
-                        &form.body,
-                        footprint.frame_slots?.max(footprint.frame_entries),
-                        footprint.read_map_entries,
-                        OriginScope::Unit(form.unit),
-                    ))
+        InterpInput::Checked(checked) => Some((
+            checked.body(),
+            checked.slots(),
+            0,
+            OriginScope::Expression,
+        )),
+        InterpInput::Clause(request) => match request.form() {
+            clause::ClauseForm::Expression(checked) => Some((
+                checked.body(),
+                checked.slots(),
+                request.read_map().len(),
+                OriginScope::Expression,
+            )),
+            clause::ClauseForm::Body(form) => {
+                if form.root.index() >= form.body.len() {
+                    return None;
                 }
+                Some((
+                    &form.body,
+                    form.slots.max(form.frame.len()),
+                    request.read_map().len(),
+                    OriginScope::Unit(form.unit),
+                ))
             }
-        }
+        },
     }
 }
 

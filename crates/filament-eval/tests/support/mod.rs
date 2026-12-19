@@ -31,9 +31,10 @@ use filament_eval::accounting::{
 };
 use filament_eval::{
     BackingBound, Body, BodyFactory, BodyFailure, BoundBasis, CallFailure, CheckedClosure,
-    CheckedOrigin, CheckedOrigins, ChildRequest, ContinuationFootprint, ContinuationVerifier,
-    Evaluation, FamilyOutcome, HeapBound, LiveContext, OriginScope, QualifiedContinuation,
-    ReferenceCursorBounds, RequestRefusal, Resume, SessionLimits, Signature, Transition,
+    CheckedOrigin, CheckedOrigins, ChildRequest, ContinuationFootprint,
+    ContinuationVerifier, Evaluation, FamilyOutcome, HeapBound, LiveContext, OriginScope,
+    QualifiedContinuation, ReferenceCursorBounds, RequestRefusal, Resume, SessionLimits, Signature,
+    Transition,
 };
 use filament_exact::accounting_v2::{Cursor, EventDescriptor, EventKind, GrantRequest};
 use filament_exact::{
@@ -343,9 +344,10 @@ fn checked_toy() -> &'static (CheckedGraph, [CheckedBody; 4]) {
 pub fn origins() -> &'static fixture::OriginSource<'static> {
     static ORIGINS: OnceLock<fixture::OriginSource<'static>> = OnceLock::new();
     let (graph, bodies) = checked_toy();
-    ORIGINS.get_or_init(|| {
-        fixture::OriginSource::units([graph]).with_expressions("toy_expression", bodies)
-    })
+    ORIGINS
+        .get_or_init(|| {
+            fixture::OriginSource::units([graph]).with_expressions("toy_expression", bodies)
+        })
 }
 
 impl Default for Toy {
@@ -587,7 +589,10 @@ impl ContinuationVerifier<Toy> for ToyVerifier {
         if read_map.is_some() {
             return None;
         }
-        let reference = reference(Toy::arity(callable), Toy::pending_arity(callable));
+        let reference = reference(
+            Toy::arity(callable),
+            Toy::pending_arity(callable),
+        );
         if provided != Some(&reference) {
             return None;
         }
@@ -655,7 +660,9 @@ impl ContinuationVerifier<Toy> for ToyVerifier {
         read_map: Option<&filament_eval::interp::clause::ReadMap>,
         limits: SessionLimits,
     ) -> Option<QualifiedContinuation> {
-        if read_map.is_some() || expression_reference(expression) != *provided {
+        if read_map.is_some()
+            || expression_reference(expression) != *provided
+        {
             return None;
         }
         Some(QualifiedContinuation::interpreted::<
@@ -742,7 +749,11 @@ impl CheckedClosure for Toy {
             .functions()
             .iter()
             .find(|f| f.identity() == callable)?;
-        if !checked_origins_cover(function.body(), OriginScope::Unit(0), origins) {
+        if !checked_origins_cover(
+            function.body(),
+            OriginScope::Unit(0),
+            origins,
+        ) {
             return None;
         }
         Some(reference(
@@ -758,30 +769,21 @@ impl CheckedClosure for Toy {
         _: SessionLimits,
     ) -> Option<ReferenceCursorBounds> {
         let (index, bounds) = expression_parts(expression);
-        checked_origins_cover(
-            &self.expression_bodies[index],
-            OriginScope::Expression,
-            origins,
-        )
-        .then_some(bounds)
+        checked_origins_cover(&self.expression_bodies[index], OriginScope::Expression, origins)
+            .then_some(bounds)
     }
 
-    fn continuation_footprint(
-        &self,
-        callable: &NodeKey,
-        bounds: &ReferenceCursorBounds,
-        _: SessionLimits,
-    ) -> Option<ContinuationFootprint> {
-        Some(toy_footprint(*bounds, Self::retained_arguments(callable)))
+    fn continuation_footprint(&self, callable: &NodeKey) -> Option<ContinuationFootprint> {
+        let bounds = reference(Self::arity(callable), Self::pending_arity(callable));
+        Some(toy_footprint(bounds, Self::retained_arguments(callable)))
     }
 
     fn expression_continuation_footprint(
         &self,
-        _expression: &Expression,
-        bounds: &ReferenceCursorBounds,
-        _: SessionLimits,
+        expression: &Expression,
     ) -> Option<ContinuationFootprint> {
-        Some(toy_footprint(*bounds, 0))
+        let bounds = expression_parts(expression).1;
+        Some(toy_footprint(bounds, 0))
     }
 
     fn admit_call(
@@ -962,8 +964,6 @@ impl CheckedClosure for Toy {
         _environment: &(),
         cursor: &mut Cursor<'_>,
         _origin: &CheckedOrigin,
-        _reference: &ReferenceCursorBounds,
-        _limits: SessionLimits,
         origins: &dyn CheckedOrigins,
     ) -> Result<Transition, BodyFailure> {
         let (state, arguments, root) = task;
@@ -1327,11 +1327,7 @@ pub struct Relay {
 }
 
 impl BodyFactory for Relay {
-    fn continuation_footprint(
-        &self,
-        _: &ReferenceCursorBounds,
-        _: SessionLimits,
-    ) -> Option<ContinuationFootprint> {
+    fn continuation_footprint(&self) -> Option<ContinuationFootprint> {
         Some(footprint::<RelayBody>(1, 1, 0, true))
     }
     fn first_pending(&self, _: &Location, origin: &CheckedOrigin, ordinal: u64) -> EventDescriptor {
@@ -1366,8 +1362,6 @@ impl Body for RelayBody {
         _cursor: &mut Cursor<'_>,
         _origin: &CheckedOrigin,
         _origins: &dyn CheckedOrigins,
-        _reference: &ReferenceCursorBounds,
-        _limits: SessionLimits,
     ) -> Result<Transition, BodyFailure> {
         self.counts.resumed.fetch_add(1, Ordering::SeqCst);
         match input {
@@ -1403,11 +1397,7 @@ pub struct ChargingRelay {
 }
 
 impl BodyFactory for ChargingRelay {
-    fn continuation_footprint(
-        &self,
-        _: &ReferenceCursorBounds,
-        _: SessionLimits,
-    ) -> Option<ContinuationFootprint> {
+    fn continuation_footprint(&self) -> Option<ContinuationFootprint> {
         Some(footprint::<ChargingBody>(1, 1, 0, true))
     }
     fn first_pending(&self, _: &Location, origin: &CheckedOrigin, ordinal: u64) -> EventDescriptor {
@@ -1473,8 +1463,6 @@ impl Body for ChargingBody {
         cursor: &mut Cursor<'_>,
         _origin: &CheckedOrigin,
         _origins: &dyn CheckedOrigins,
-        _reference: &ReferenceCursorBounds,
-        _limits: SessionLimits,
     ) -> Result<Transition, BodyFailure> {
         self.counts.resumed.fetch_add(1, Ordering::SeqCst);
         if let Err(stop) = self.work(cursor, matches!(&input, Resume::Start(_))) {
@@ -1512,11 +1500,7 @@ pub struct BadRequest {
 }
 
 impl BodyFactory for BadRequest {
-    fn continuation_footprint(
-        &self,
-        _: &ReferenceCursorBounds,
-        _: SessionLimits,
-    ) -> Option<ContinuationFootprint> {
+    fn continuation_footprint(&self) -> Option<ContinuationFootprint> {
         Some(footprint::<BadRequestBody>(
             1,
             self.arguments.len(),
@@ -1551,8 +1535,6 @@ impl Body for BadRequestBody {
         _cursor: &mut Cursor<'_>,
         _origin: &CheckedOrigin,
         _origins: &dyn CheckedOrigins,
-        _reference: &ReferenceCursorBounds,
-        _limits: SessionLimits,
     ) -> Result<Transition, BodyFailure> {
         Ok(Transition::Call(ChildRequest {
             callee: self.callee.clone(),
@@ -1569,11 +1551,7 @@ pub struct Yielding {
 }
 
 impl BodyFactory for Yielding {
-    fn continuation_footprint(
-        &self,
-        _: &ReferenceCursorBounds,
-        _: SessionLimits,
-    ) -> Option<ContinuationFootprint> {
+    fn continuation_footprint(&self) -> Option<ContinuationFootprint> {
         Some(footprint::<YieldingBody>(1, 1, 1, true))
     }
     fn first_pending(&self, _: &Location, origin: &CheckedOrigin, ordinal: u64) -> EventDescriptor {
@@ -1603,8 +1581,6 @@ impl Body for YieldingBody {
         _cursor: &mut Cursor<'_>,
         _origin: &CheckedOrigin,
         _origins: &dyn CheckedOrigins,
-        _reference: &ReferenceCursorBounds,
-        _limits: SessionLimits,
     ) -> Result<Transition, BodyFailure> {
         match input {
             Resume::Start(arguments) => {
@@ -1625,11 +1601,7 @@ impl Body for YieldingBody {
 pub struct Echo;
 
 impl BodyFactory for Echo {
-    fn continuation_footprint(
-        &self,
-        _: &ReferenceCursorBounds,
-        _: SessionLimits,
-    ) -> Option<ContinuationFootprint> {
+    fn continuation_footprint(&self) -> Option<ContinuationFootprint> {
         Some(footprint::<EchoBody>(1, 0, 0, false))
     }
     fn first_pending(&self, _: &Location, origin: &CheckedOrigin, ordinal: u64) -> EventDescriptor {
@@ -1651,8 +1623,6 @@ impl Body for EchoBody {
         _cursor: &mut Cursor<'_>,
         _origin: &CheckedOrigin,
         _origins: &dyn CheckedOrigins,
-        _reference: &ReferenceCursorBounds,
-        _limits: SessionLimits,
     ) -> Result<Transition, BodyFailure> {
         match input {
             Resume::Start(arguments) => Ok(Transition::Done(Evaluation::completed(
@@ -1671,11 +1641,7 @@ pub struct Sequence {
 }
 
 impl BodyFactory for Sequence {
-    fn continuation_footprint(
-        &self,
-        _: &ReferenceCursorBounds,
-        _: SessionLimits,
-    ) -> Option<ContinuationFootprint> {
+    fn continuation_footprint(&self) -> Option<ContinuationFootprint> {
         Some(footprint::<SequenceBody>(
             1,
             usize::from(self.times != 0),
@@ -1716,8 +1682,6 @@ impl Body for SequenceBody {
         _cursor: &mut Cursor<'_>,
         _origin: &CheckedOrigin,
         _origins: &dyn CheckedOrigins,
-        _reference: &ReferenceCursorBounds,
-        _limits: SessionLimits,
     ) -> Result<Transition, BodyFailure> {
         if let Resume::Child(child) = input {
             if completed_int(&child).is_none() {

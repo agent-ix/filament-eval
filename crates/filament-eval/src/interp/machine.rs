@@ -12,9 +12,9 @@ use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
+use filament_checked::CheckedBody;
 use filament_checked::model::expression::CheckedExpression;
 use filament_checked::node::{CheckedNode, NodeId};
-use filament_checked::CheckedBody;
 use filament_exact::accounting_v2::{
     AdmissionResult, Cursor, EventDescriptor, EventKind, EventLocus, PreflightStop, SizeIncrement,
 };

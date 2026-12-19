@@ -27,11 +27,7 @@ struct FailureBody {
 }
 
 impl BodyFactory for ReturnFailure {
-    fn continuation_footprint(
-        &self,
-        _: &filament_eval::ReferenceCursorBounds,
-        _: SessionLimits,
-    ) -> Option<filament_eval::ContinuationFootprint> {
+    fn continuation_footprint(&self) -> Option<filament_eval::ContinuationFootprint> {
         Some(support::footprint::<FailureBody>(1, 0, 0, true))
     }
     fn first_pending(&self, _: &Location, origin: &CheckedOrigin, ordinal: u64) -> EventDescriptor {
@@ -54,8 +50,6 @@ impl Body for FailureBody {
         cursor: &mut Cursor<'_>,
         _origin: &CheckedOrigin,
         _origins: &dyn CheckedOrigins,
-        _reference: &filament_eval::ReferenceCursorBounds,
-        _limits: SessionLimits,
     ) -> Result<Transition, BodyFailure> {
         let ordinal = cursor.pending().stream_ordinal;
         let next = ordinal
@@ -83,11 +77,7 @@ struct ReturnFalse;
 struct FalseBody;
 
 impl BodyFactory for ReturnFalse {
-    fn continuation_footprint(
-        &self,
-        _: &filament_eval::ReferenceCursorBounds,
-        _: SessionLimits,
-    ) -> Option<filament_eval::ContinuationFootprint> {
+    fn continuation_footprint(&self) -> Option<filament_eval::ContinuationFootprint> {
         Some(support::footprint::<FalseBody>(1, 0, 0, false))
     }
     fn first_pending(&self, _: &Location, origin: &CheckedOrigin, ordinal: u64) -> EventDescriptor {
@@ -107,8 +97,6 @@ impl Body for FalseBody {
         _cursor: &mut Cursor<'_>,
         _origin: &CheckedOrigin,
         _origins: &dyn CheckedOrigins,
-        _reference: &filament_eval::ReferenceCursorBounds,
-        _limits: SessionLimits,
     ) -> Result<Transition, BodyFailure> {
         Ok(Transition::Done(Evaluation::completed(Value::Boolean(
             false,

@@ -6,10 +6,10 @@ mod support;
 use filament_eval::{
     Admission, CallFailure, FamilyOutcome, Progress, Registry, SessionLimits, Signature,
 };
-use filament_exact::{Cancel, CancelCause, ChargePoint, LimitKind, Outcome, ValueType};
+use filament_exact::{Cancel, CancelCause, Outcome, Stop, ValueType};
 use filament_semantic_value::call::InputRefusal;
 use support::{
-    absent, boom, completed_int, count, host_a, int, int_signature, meter, root_site, Counts,
+    bounds, bounds_with, exec, absent, boom, completed_int, count, host_a, int, int_signature, root_site, Counts,
     Expression, Finish, Relay, Toy,
 };
 
@@ -58,13 +58,14 @@ fn registration_decides_in_the_documented_order() {
 #[test]
 fn a_failed_begin_leaves_the_registry_open_and_a_successful_begin_seals_it() {
     let mut registry = Registry::new(Toy::default());
-    let mut m = meter(1_000);
+    let bounds_m = bounds();
+    let mut m = exec(&bounds_m);
 
-    // Wrong arity: refused before any charge.
-    let refused = registry.begin_call(count(), vec![], SessionLimits::default(), &(), &mut m);
+    // Wrong arity: refused before any dispatch.
+    let refused = registry.begin_call(count(), vec![], SessionLimits::default(), &(), &mut m).err();
     assert!(matches!(
         refused,
-        Err(CallFailure::Input(InputRefusal::Arity {
+        Some(CallFailure::Input(InputRefusal::Arity {
             declared: 1,
             supplied: 0
         }))
@@ -76,10 +77,10 @@ fn a_failed_begin_leaves_the_registry_open_and_a_successful_begin_seals_it() {
         SessionLimits::default(),
         &(),
         &mut m,
-    );
+    ).err();
     assert!(matches!(
         unknown,
-        Err(CallFailure::Input(InputRefusal::UnknownFunction(_)))
+        Some(CallFailure::Input(InputRefusal::UnknownFunction(_)))
     ));
     assert!(!registry.is_sealed());
     let expression = registry.begin_expression(
@@ -88,10 +89,9 @@ fn a_failed_begin_leaves_the_registry_open_and_a_successful_begin_seals_it() {
         SessionLimits::default(),
         &(),
         &mut m,
-    );
-    assert!(matches!(expression, Err(CallFailure::Input(_))));
+    ).err();
+    assert!(matches!(expression, Some(CallFailure::Input(_))));
     assert!(!registry.is_sealed());
-    assert_eq!(spent(&m), 0, "a rejected root input charges nothing");
     assert_eq!(
         registry.register(host_a(), &int_signature(), relay(&Counts::default())),
         Admission::Accepted,
@@ -116,7 +116,8 @@ fn a_sealed_registry_keeps_its_bindings_for_every_session() {
         registry.register(host_a(), &int_signature(), relay(&first)),
         Admission::Accepted
     );
-    let mut m = meter(1_000);
+    let bounds_m = bounds();
+    let mut m = exec(&bounds_m);
     let ran = registry
         .begin_call(
             host_a(),
@@ -145,7 +146,8 @@ fn a_sealed_registry_keeps_its_bindings_for_every_session() {
     );
 
     // A later session still runs the first factory's body, not the refused one.
-    let mut again = meter(1_000);
+    let bounds_again = bounds();
+    let mut again = exec(&bounds_again);
     let later = registry
         .begin_call(
             host_a(),
@@ -163,9 +165,10 @@ fn a_sealed_registry_keeps_its_bindings_for_every_session() {
 
 /// Toy-closure test of the scheduler behaviour its name states.
 #[test]
-fn a_literal_expression_charges_no_call_and_a_step_is_not_a_charge() {
+fn a_literal_expression_completes_through_the_scheduler() {
     let mut registry = Registry::new(Toy::default());
-    let mut m = meter(0);
+    let bounds_m = bounds();
+    let mut m = exec(&bounds_m);
     let mut session = registry
         .begin_expression(
             Expression::Literal(7),
@@ -188,23 +191,18 @@ fn a_literal_expression_charges_no_call_and_a_step_is_not_a_charge() {
         "the root is entered, then run: more than one step"
     );
     assert_eq!(completed_int(&result.expect("completes")), Some(7));
-    // With zero fuel, only a charged application could have been denied.
-    assert_eq!(spent(&m), 0);
 }
 
-fn spent(meter: &filament_exact::Meter) -> u64 {
-    support::spent(meter)
-}
-
-/// A cancelled handle on the meter ends `Begin` with `Cancelled` before any
-/// charge, and leaves the registry open (FR-262: the supplied-value run polls
-/// the meter's handle).
+/// A cancelled handle in the bounds ends `Begin` with `Cancelled` before any
+/// dispatch, and leaves the registry open (FR-262: the supplied-value run polls
+/// the bounds' handle).
 #[test]
-fn begin_observes_the_meters_cancelled_handle_before_any_charge() {
+fn begin_observes_the_cancelled_handle_before_any_dispatch() {
     let mut registry = Registry::new(Toy::default());
     let cancel = filament_exact::Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Deadline);
-    let mut m = meter(1_000).with_cancel(cancel);
+    let bounds_m = bounds_with(cancel);
+    let mut m = exec(&bounds_m);
     let refused = registry.begin_call(count(), vec![int(1)], SessionLimits::default(), &(), &mut m);
     assert!(matches!(
         refused,
@@ -213,7 +211,6 @@ fn begin_observes_the_meters_cancelled_handle_before_any_charge() {
         ))
     ));
     assert!(!registry.is_sealed());
-    assert_eq!(spent(&m), 0);
 }
 
 /// Trace: FR-262-AC-13.
@@ -222,7 +219,8 @@ fn missing_checked_body_root_refuses_begin_without_sealing_or_charging() {
     let toy = Toy::without_root_site();
     let binds = toy.binds();
     let mut registry = Registry::new(toy);
-    let mut m = meter(1_000);
+    let bounds_m = bounds();
+    let mut m = exec(&bounds_m);
     let refused = registry.begin_call(count(), vec![int(1)], SessionLimits::default(), &(), &mut m);
     match refused {
         Err(CallFailure::Fault(fault)) => assert_eq!(
@@ -232,7 +230,6 @@ fn missing_checked_body_root_refuses_begin_without_sealing_or_charging() {
         _ => panic!("expected the missing root site fault"),
     }
     assert!(!registry.is_sealed());
-    assert_eq!(spent(&m), 0);
     assert!(binds.lock().expect("bind log").is_empty());
     assert_eq!(
         registry.register(host_a(), &int_signature(), relay(&Counts::default())),
@@ -248,8 +245,10 @@ fn each_root_call_denial_uses_its_admitted_body_site() {
     let binds = toy.binds();
     let mut registry = Registry::new(toy);
     for callable in [count(), host_a()] {
-        let mut m = meter(0);
-        let result = registry
+        let cancel = Cancel::new();
+        let bounds_m = bounds_with(cancel.clone());
+        let mut m = exec(&bounds_m);
+        let session = registry
             .begin_call(
                 callable.clone(),
                 vec![int(1)],
@@ -257,11 +256,10 @@ fn each_root_call_denial_uses_its_admitted_body_site() {
                 &(),
                 &mut m,
             )
-            .expect("admitted root")
-            .run()
-            .expect("a denied charge is an evaluation");
+            .expect("admitted root");
+        cancel.cancel(CancelCause::Requested);
+        let result = session.run().expect("a cancelled dispatch is an evaluation");
         assert_eq!(result.location, Some(root_site(&callable)));
-        assert_eq!(spent(&m), 0);
         assert!(binds.lock().expect("bind log").is_empty());
     }
     assert_ne!(root_site(&count()), root_site(&host_a()));
@@ -277,7 +275,8 @@ fn cancellation_after_begin_locates_the_denied_root_call() {
         Admission::Accepted
     );
     let cancel = Cancel::new();
-    let mut m = meter(1_000).with_cancel(cancel.clone());
+    let bounds_m = bounds_with(cancel.clone());
+    let mut m = exec(&bounds_m);
     let session = registry
         .begin_call(
             host_a(),
@@ -288,15 +287,15 @@ fn cancellation_after_begin_locates_the_denied_root_call() {
         )
         .expect("admitted root");
     cancel.cancel(CancelCause::Requested);
-    let result = session.run().expect("a denied charge is an evaluation");
+    let result = session.run().expect("a cancelled dispatch is an evaluation");
     assert_eq!(result.location, Some(root_site(&host_a())));
-    let FamilyOutcome::Evaluated(Outcome::Incomplete(denied)) = result.outcome else {
-        panic!("expected incomplete at the root call charge");
+    let FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled { cause })) = result.outcome
+    else {
+        panic!("expected a cancelled stop at the root call");
     };
-    assert_eq!(denied.charge_point, ChargePoint::FunctionCall);
-    assert_eq!(denied.limit_kind, LimitKind::WorkUnits);
-    assert_eq!(cancel.tripped(), Some(CancelCause::Requested));
-    assert_eq!(spent(&m), 0);
+    assert_eq!(cause, CancelCause::Requested);
+    let record = result.stop.expect("a stop carries its record");
+    assert_eq!(record.steps, 1, "cancelled at the first dispatch");
     assert_eq!(
         counts.begun(),
         0,

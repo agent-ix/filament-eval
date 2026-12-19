@@ -449,6 +449,9 @@ impl<'a, 'e, C: CheckedClosure> Session<'a, 'e, C> {
         site_location: Option<Location>,
     ) -> Result<Option<Evaluation>, CallFailure> {
         let stop = settle(stop)?;
+        if matches!(stop, Stop::Cancelled { .. }) {
+            self.exec.prevent_next_dispatch();
+        }
         Ok(Some(located(self.exec, stop, site, site_location)))
     }
 

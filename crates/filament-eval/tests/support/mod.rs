@@ -21,26 +21,28 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use filament_eval::{
-    Body, BodyFactory, BodyFailure, CallFailure, CheckedClosure, ChildRequest, Evaluation,
-    FamilyOutcome, LiveContext, RequestRefusal, Resume, Signature, Transition,
+    BindFailure, Body, BodyFactory, BodyFailure, CallFailure, CheckedClosure, ChildRequest,
+    Evaluation, Exec, FamilyOutcome, LiveContext, RequestRefusal, Resume, Signature, Transition,
 };
 use filament_exact::{
-    Charge, ChargePoint, IeeeFlag, IeeeWidth, Integer, LimitKind, Meter, NodeKey, Outcome,
-    PathSegment, Refusal, ScalarLimits, Undefined, Value, ValueType,
+    Bounds, Cancel, IeeeFlag, IeeeWidth, Integer, NodeKey, Outcome, PathSegment, PhysicalStop,
+    Refusal, SemanticStop, Stop, StorageBudget, StorageClass, Undefined, Value, ValueLimits,
+    ValueType,
 };
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
-use filament_semantic_value::declaration::{EnvironmentFailure, StorageRequest, StorageUnit};
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use filament_semantic_value::loss::{LocatedLoss, ValueLoss};
 
 /// A fixture node key: the toy closure's own structural identities, the
 /// `ordinal`th node of the toy package.
 pub fn key(ordinal: u8) -> NodeKey {
-    NodeKey::new(
-        "toy",
+    NodeKey::construct(
+        "toy".into(),
         vec![PathSegment::Text("closure".into())],
         u64::from(ordinal),
+        &bounds(),
+        &workspace(),
     )
     .expect("a toy node identity is well formed")
 }
@@ -134,7 +136,10 @@ pub fn native_carry_call() -> NodeKey {
 }
 
 pub fn signature_of_arity(arity: usize) -> Signature {
-    Signature::new(vec![ValueType::Integer; arity], ValueType::Integer)
+    Signature::new(
+        (0..arity).map(|_| ValueType::Integer).collect::<Vec<_>>(),
+        ValueType::Integer,
+    )
 }
 
 pub fn int_signature() -> Signature {
@@ -174,26 +179,61 @@ pub fn completed_int(evaluation: &Evaluation) -> Option<u64> {
     }
 }
 
-/// A meter with `work_units` fuel and every other limit generous.
-pub fn meter(work_units: u64) -> Meter {
+/// Value limits that no fixture reaches.
+pub fn bounds() -> Bounds {
     let limit = u64::from(u32::MAX);
-    Meter::new(ScalarLimits {
-        integer_bits: limit,
-        decimal_digits: limit,
-        scale_expansion: limit,
-        text_input_bytes: limit,
-        text_scalars: limit,
-        normalized_scalars: limit,
-        unit_edges: limit,
-        value_occurrences: limit,
-        work_units,
-        result_units: limit,
-        projection_bytes: 0,
-    })
+    Bounds::new(
+        ValueLimits {
+            integer_bits: limit,
+            decimal_digits: limit,
+            scale_expansion: limit,
+            text_input_bytes: limit,
+            text_scalars: limit,
+            normalized_scalars: limit,
+            unit_edges: limit,
+            value_occurrences: limit,
+        },
+        Cancel::new(),
+    )
 }
 
-pub fn spent(meter: &Meter) -> u64 {
-    meter.consumed(LimitKind::WorkUnits)
+/// Generous bounds that observe `cancel`.
+pub fn bounds_with(cancel: Cancel) -> Bounds {
+    let generous = bounds();
+    Bounds::new(*generous.limits(), cancel)
+}
+
+/// The checked origins of a fixture: none.
+pub const NO_ORIGINS: filament_eval::origins::CheckedOriginMaps<'static> =
+    filament_eval::origins::CheckedOriginMaps {
+        units: &[],
+        expression: None,
+    };
+
+/// A fresh execution over `bounds` with no origins and default storage.
+pub fn exec(bounds: &Bounds) -> Exec<'_> {
+    Exec::new(bounds, &NO_ORIGINS, filament_eval::StorageLimits::default())
+}
+
+/// A generous workspace owner for fixture construction.
+pub fn workspace() -> StorageBudget {
+    StorageBudget::new(StorageClass::Workspace, u64::MAX / 2)
+}
+
+/// An owned copy of a value made of integers, which is all the toy language has.
+pub fn dup(value: &Value) -> Value {
+    match value {
+        Value::Integer(n) => Value::Integer(
+            n.checked_copy(&bounds(), &workspace())
+                .expect("a toy integer copies"),
+        ),
+        _ => panic!("the toy language holds only integers"),
+    }
+}
+
+/// Owned copies of toy values.
+pub fn dups(values: &[Value]) -> Vec<Value> {
+    values.iter().map(dup).collect()
 }
 
 pub enum Expression {
@@ -357,8 +397,9 @@ impl CheckedClosure for Toy {
     type Environment = ();
     type Task = (Task, Vec<Value>);
 
-    fn signature(&self, callable: &NodeKey) -> Option<Signature> {
-        Self::admitted(callable).then(|| signature_of_arity(Self::arity(callable)))
+    fn admits_signature(&self, callable: &NodeKey, expected: &Signature) -> Option<bool> {
+        Self::admitted(callable)
+            .then(|| *expected == signature_of_arity(Self::arity(callable)))
     }
 
     fn root_call_site(&self, callable: &NodeKey) -> Option<ExpressionLocation> {
@@ -370,9 +411,9 @@ impl CheckedClosure for Toy {
         callable: &NodeKey,
         arguments: &[Value],
         _environment: &(),
-        meter: &Meter,
+        exec: &Exec<'_>,
     ) -> Result<(), CallFailure> {
-        if let Some(cause) = meter.cancel().and_then(filament_exact::Cancel::cause) {
+        if let Some(cause) = exec.bounds().cancel().cause() {
             return Err(CallFailure::Cancelled(cause));
         }
         if !Self::admitted(callable) {
@@ -393,6 +434,7 @@ impl CheckedClosure for Toy {
         callable: &NodeKey,
         arguments: &[Value],
         _environment: &(),
+        _exec: &Exec<'_>,
     ) -> Result<(), RequestRefusal> {
         if !Self::admitted(callable) || arguments.len() != Self::arity(callable) {
             return Err(RequestRefusal::NotAdmitted);
@@ -405,12 +447,9 @@ impl CheckedClosure for Toy {
             return Err(RequestRefusal::NotAdmitted);
         }
         if *callable == storage() {
-            return Err(RequestRefusal::Storage {
+            return Err(RequestRefusal::Stopped {
                 parameter: 0,
-                failure: EnvironmentFailure::Allocation(StorageRequest::new(
-                    8,
-                    StorageUnit::AdditionalElements,
-                )),
+                stop: Stop::Physical(PhysicalStop::Allocation { requested_bytes: 8 }),
             });
         }
         Ok(())
@@ -421,7 +460,7 @@ impl CheckedClosure for Toy {
         expression: &Expression,
         parameters: &[Value],
         _environment: &(),
-        _meter: &Meter,
+        _exec: &Exec<'_>,
     ) -> Result<(), CallFailure> {
         if parameters.is_empty() || matches!(expression, Expression::ApplyWith { .. }) {
             Ok(())
@@ -512,7 +551,8 @@ impl CheckedClosure for Toy {
         expression: &Expression,
         parameters: Vec<Value>,
         _environment: &(),
-    ) -> Result<Self::Task, InternalFault> {
+        _exec: &Exec<'_>,
+    ) -> Result<Self::Task, BindFailure> {
         let task = match expression {
             Expression::Literal(n) => Task::Literal(*n),
             Expression::Apply { callee, argument } | Expression::ApplyWith { callee, argument } => {
@@ -537,8 +577,8 @@ impl CheckedClosure for Toy {
         delivered: Option<Evaluation>,
         context: &mut LiveContext,
         _environment: &(),
-        meter: &mut Meter,
-    ) -> Result<Transition, InternalFault> {
+        exec: &mut Exec<'_>,
+    ) -> Result<Transition, BodyFailure> {
         let (state, arguments) = task;
         if matches!(
             state,
@@ -574,12 +614,12 @@ impl CheckedClosure for Toy {
             Task::RecursiveUndefined => match delivered {
                 Some(child) => Ok(Transition::Done(child)),
                 None if argument <= 1 => Ok(Transition::Done(Evaluation {
-                    outcome: FamilyOutcome::Evaluated(Outcome::Undefined(
+                    outcome: FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
                         Undefined::DivisionByZero,
-                    )),
+                    )))),
                     location: Some(site()),
                     losses: Vec::new(),
-                    frame_depth: 0,
+                    stop: None,
                     peak_live_occurrences: 0,
                 })),
                 None => Ok(Transition::Call(ChildRequest {
@@ -605,19 +645,16 @@ impl CheckedClosure for Toy {
                 }))
             }
             Task::LiveOpen => {
-                meter
-                    .charge(Charge::new(ChargePoint::FunctionCall))
-                    .expect("the test meter admits the in-transition call");
                 match context.open(&Integer::from(4_u64)) {
                     Ok(occurrences) => {
                         context.close(occurrences);
                         Ok(Transition::Done(Evaluation::completed(int(context.live()))))
                     }
-                    Err(incomplete) => Ok(Transition::Done(Evaluation {
-                        outcome: FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)),
+                    Err(stop) => Ok(Transition::Done(Evaluation {
+                        outcome: FamilyOutcome::Evaluated(Outcome::Stopped(stop)),
                         location: Some(site()),
                         losses: Vec::new(),
-                        frame_depth: 0,
+                        stop: None,
                         peak_live_occurrences: 0,
                     })),
                 }
@@ -629,19 +666,14 @@ impl CheckedClosure for Toy {
             } => {
                 let opened = match open_occurrences {
                     Some(occurrences) => {
-                        meter
-                            .charge(Charge::new(ChargePoint::FunctionCall))
-                            .expect("the test meter admits the in-transition call");
                         match context.open(&Integer::from(*occurrences)) {
                             Ok(opened) => Some(opened),
-                            Err(incomplete) => {
+                            Err(stop) => {
                                 return Ok(Transition::Done(Evaluation {
-                                    outcome: FamilyOutcome::Evaluated(Outcome::Incomplete(
-                                        incomplete,
-                                    )),
+                                    outcome: FamilyOutcome::Evaluated(Outcome::Stopped(stop)),
                                     location: Some(site()),
                                     losses: Vec::new(),
-                                    frame_depth: 0,
+                                    stop: None,
                                     peak_live_occurrences: 0,
                                 }));
                             }
@@ -654,10 +686,10 @@ impl CheckedClosure for Toy {
                 let nested = registry
                     .begin_call(
                         callable.clone(),
-                        nested_arguments.clone(),
+                        dups(nested_arguments),
                         limits,
                         &(),
-                        meter,
+                        exec,
                     )
                     .map_err(|_| fault("nested-call-not-admitted"))?
                     .run()
@@ -669,23 +701,16 @@ impl CheckedClosure for Toy {
                 Ok(Transition::Done(nested))
             }
             Task::NativeChain => {
-                meter
-                    .charge(Charge::new(ChargePoint::FunctionCall))
-                    .expect("the test meter admits C");
                 let c = context.open(&Integer::from(3_u64)).expect("C fits");
-                meter
-                    .charge(Charge::new(ChargePoint::FunctionCall))
-                    .expect("the test meter admits N");
                 let n = match context.open(&Integer::from(4_u64)) {
                     Ok(n) => n,
-                    Err(incomplete) => {
+                    Err(stop) => {
                         context.close(c);
                         return Ok(Transition::Done(Evaluation {
-                            outcome: FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)),
+                            outcome: FamilyOutcome::Evaluated(Outcome::Stopped(stop)),
                             location: Some(site()),
                             losses: Vec::new(),
-                            // C is still open where N is refused (FR-013 item 8).
-                            frame_depth: 1,
+                            stop: None,
                             peak_live_occurrences: 0,
                         }));
                     }
@@ -695,13 +720,7 @@ impl CheckedClosure for Toy {
                 Ok(Transition::Done(Evaluation::completed(int(6))))
             }
             Task::NativePeakThenCall => {
-                meter
-                    .charge(Charge::new(ChargePoint::FunctionCall))
-                    .expect("the test meter admits C");
                 let c = context.open(&Integer::from(4_u64)).expect("C fits");
-                meter
-                    .charge(Charge::new(ChargePoint::FunctionCall))
-                    .expect("the test meter admits N");
                 let n = context.open(&Integer::from(4_u64)).expect("N fits");
                 context.close(n);
                 context.close(c);
@@ -719,13 +738,7 @@ impl CheckedClosure for Toy {
                     }
                     Ok(Transition::Done(child))
                 } else {
-                    meter
-                        .charge(Charge::new(ChargePoint::FunctionCall))
-                        .expect("the test meter admits C");
                     carried.push(context.open(&Integer::from(4_u64)).expect("C fits"));
-                    meter
-                        .charge(Charge::new(ChargePoint::FunctionCall))
-                        .expect("the test meter admits N");
                     carried.push(context.open(&Integer::from(4_u64)).expect("N fits"));
                     Ok(Transition::Call(ChildRequest {
                         callee: live_observe(),
@@ -740,14 +753,16 @@ impl CheckedClosure for Toy {
                 outcome: FamilyOutcome::Evaluated(Outcome::Completed(int(1))),
                 location: None,
                 losses: Vec::new(),
-                frame_depth: 7,
+                stop: None,
                 peak_live_occurrences: 0,
             })),
             Task::Boom => Ok(Transition::Done(Evaluation {
-                outcome: FamilyOutcome::Evaluated(Outcome::Undefined(Undefined::DivisionByZero)),
+                outcome: FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+                        Undefined::DivisionByZero,
+                    )))),
                 location: Some(site()),
                 losses: Vec::new(),
-                frame_depth: 0,
+                stop: None,
                 peak_live_occurrences: 0,
             })),
             Task::Add => Ok(Transition::Done(Evaluation::completed(int(integers(
@@ -756,22 +771,22 @@ impl CheckedClosure for Toy {
             .iter()
             .sum())))),
             Task::Refuse => Ok(Transition::Done(Evaluation {
-                outcome: FamilyOutcome::Evaluated(Outcome::Refused(
+                outcome: FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
                     Refusal::IeeeNanPayloadNotRepresentable {
                         target: IeeeWidth::Binary32,
                         source: IeeeWidth::Binary64,
                     },
-                )),
+                    )))),
                 location: Some(site()),
                 losses: Vec::new(),
-                frame_depth: 0,
+                stop: None,
                 peak_live_occurrences: 0,
             })),
             Task::Lossy => Ok(Transition::Done(Evaluation {
                 outcome: FamilyOutcome::Evaluated(Outcome::Completed(int(1))),
                 location: None,
                 losses: vec![loss()],
-                frame_depth: 0,
+                stop: None,
                 peak_live_occurrences: 0,
             })),
             Task::Nested {
@@ -812,8 +827,8 @@ impl CheckedClosure for Toy {
             }
             Task::Applied => delivered
                 .map(Transition::Done)
-                .ok_or_else(|| fault("applied-frame-resumed-without-a-child")),
-            Task::Bodiless => Err(fault("callable-has-no-interpreted-body")),
+                .ok_or_else(|| fault("applied-frame-resumed-without-a-child").into()),
+            Task::Bodiless => Err(fault("callable-has-no-interpreted-body").into()),
         }
     }
 }
@@ -886,12 +901,12 @@ impl Body for RelayBody {
         &mut self,
         input: Resume,
         _context: &mut LiveContext,
-        _meter: &mut Meter,
+        _exec: &mut Exec<'_>,
     ) -> Result<Transition, BodyFailure> {
         self.counts.resumed.fetch_add(1, Ordering::SeqCst);
         match input {
             Resume::Start(arguments) => {
-                let argument = arguments.first().cloned().unwrap_or_else(|| int(0));
+                let argument = arguments.first().map_or_else(|| int(0), dup);
                 if let Value::Integer(n) = &argument {
                     self.saved = n.to_u64();
                 }
@@ -913,8 +928,8 @@ impl Body for RelayBody {
     }
 }
 
-/// A host body for FR-262-AC-8: it charges the meter, saves a local,
-/// requests a child, charges again and continues with the child's value,
+/// A host body for FR-262-AC-8: it does bounded kernel work, saves a local,
+/// requests a child, works again and continues with the child's value,
 /// keeping the child's loss records.
 pub struct ChargingRelay {
     pub target: NodeKey,
@@ -941,15 +956,21 @@ struct ChargingBody {
 impl ChargingBody {
     /// One unit of the body's own kernel work. A denial ends the body with the
     /// located incomplete evaluation, as the `Body` contract says.
-    fn work(meter: &mut Meter) -> Option<Transition> {
-        let denied = meter
-            .charge(Charge::new(ChargePoint::IntegerArithmeticArithmetic))
-            .err()?;
+    fn work(exec: &mut Exec<'_>) -> Option<Transition> {
+        let zero = Integer::zero();
+        let Outcome::Stopped(denied) = filament_exact::evaluate_integer_arithmetic(
+            filament_exact::IntegerArithmetic::Add(&zero, &zero),
+            None,
+            exec.bounds(),
+            exec.builder(),
+        ) else {
+            return None;
+        };
         Some(Transition::Done(Evaluation {
-            outcome: FamilyOutcome::Evaluated(Outcome::Incomplete(denied)),
+            outcome: FamilyOutcome::Evaluated(Outcome::Stopped(denied)),
             location: Some(site()),
             losses: Vec::new(),
-            frame_depth: 0,
+            stop: None,
             peak_live_occurrences: 0,
         }))
     }
@@ -960,10 +981,10 @@ impl Body for ChargingBody {
         &mut self,
         input: Resume,
         _context: &mut LiveContext,
-        meter: &mut Meter,
+        exec: &mut Exec<'_>,
     ) -> Result<Transition, BodyFailure> {
         self.counts.resumed.fetch_add(1, Ordering::SeqCst);
-        if let Some(done) = Self::work(meter) {
+        if let Some(done) = Self::work(exec) {
             return Ok(done);
         }
         match input {
@@ -980,7 +1001,7 @@ impl Body for ChargingBody {
                     outcome: FamilyOutcome::Evaluated(Outcome::Completed(int(value + self.saved))),
                     location: None,
                     losses: child.losses,
-                    frame_depth: 0,
+                    stop: None,
                     peak_live_occurrences: 0,
                 },
                 None => *child,
@@ -1001,7 +1022,7 @@ impl BodyFactory for BadRequest {
     fn begin(&self) -> Box<dyn Body> {
         Box::new(BadRequestBody {
             callee: self.callee.clone(),
-            arguments: self.arguments.clone(),
+            arguments: dups(&self.arguments),
         })
     }
 }
@@ -1016,11 +1037,11 @@ impl Body for BadRequestBody {
         &mut self,
         _input: Resume,
         _context: &mut LiveContext,
-        _meter: &mut Meter,
+        _exec: &mut Exec<'_>,
     ) -> Result<Transition, BodyFailure> {
         Ok(Transition::Call(ChildRequest {
             callee: self.callee.clone(),
-            arguments: self.arguments.clone(),
+            arguments: dups(&self.arguments),
             site: site(),
         }))
     }
@@ -1051,7 +1072,7 @@ impl Body for YieldingBody {
         &mut self,
         input: Resume,
         _context: &mut LiveContext,
-        _meter: &mut Meter,
+        _exec: &mut Exec<'_>,
     ) -> Result<Transition, BodyFailure> {
         match input {
             Resume::Start(arguments) => {
@@ -1060,7 +1081,7 @@ impl Body for YieldingBody {
             }
             Resume::Again => Ok(Transition::Call(ChildRequest {
                 callee: self.target.clone(),
-                arguments: self.arguments.clone(),
+                arguments: dups(&self.arguments),
                 site: site(),
             })),
             Resume::Child(child) => Ok(Transition::Done(*child)),
@@ -1084,7 +1105,7 @@ impl Body for EchoBody {
         &mut self,
         input: Resume,
         _context: &mut LiveContext,
-        _meter: &mut Meter,
+        _exec: &mut Exec<'_>,
     ) -> Result<Transition, BodyFailure> {
         match input {
             Resume::Start(arguments) => Ok(Transition::Done(Evaluation::completed(
@@ -1123,7 +1144,7 @@ impl Body for SequenceBody {
         &mut self,
         input: Resume,
         _context: &mut LiveContext,
-        _meter: &mut Meter,
+        _exec: &mut Exec<'_>,
     ) -> Result<Transition, BodyFailure> {
         if let Resume::Child(child) = input {
             if completed_int(&child).is_none() {

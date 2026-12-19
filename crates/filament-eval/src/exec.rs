@@ -195,6 +195,12 @@ impl<'e> Exec<'e> {
         Ok(step)
     }
 
+    /// Report the cancellation observed between dispatches as the dispatch it
+    /// prevented: the next one.
+    pub(crate) const fn prevent_next_dispatch(&mut self) {
+        self.steps.current = self.steps.next;
+    }
+
     pub(crate) const fn current_step(&self) -> u64 {
         self.steps.current
     }

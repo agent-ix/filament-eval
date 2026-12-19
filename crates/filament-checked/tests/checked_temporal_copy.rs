@@ -114,6 +114,9 @@ struct Shape {
     domains: usize,
     counts: usize,
     windows: usize,
+    fairness: usize,
+    populations: usize,
+    claim_fairness: usize,
 }
 
 impl Shape {
@@ -125,6 +128,9 @@ impl Shape {
         domains: 1,
         counts: 0,
         windows: 0,
+        fairness: 1,
+        populations: 1,
+        claim_fairness: 1,
     };
 }
 
@@ -140,6 +146,9 @@ fn clause_shaped(sites: &Sites, shape: &Shape) -> CheckedTemporalClause {
         domains,
         counts,
         windows,
+        fairness,
+        populations,
+        claim_fairness,
     } = *shape;
     let steps = TemporalInterval::new(1, TemporalUpper::Finite(4)).expect("an interval");
     let mut formula_nodes = vec![
@@ -172,8 +181,13 @@ fn clause_shaped(sites: &Sites, shape: &Shape) -> CheckedTemporalClause {
             .map(|index| ((index, vec![7; path]), DomainKind::Integer))
             .collect(),
         true,
-        vec![construct::population_domain(declaring.clone(), 1, Some(3))],
-        BTreeSet::from([FairnessKind::Strong]),
+        (0..populations)
+            .map(|index| construct::population_domain(declaring.clone(), index, Some(3)))
+            .collect(),
+        [FairnessKind::Weak, FairnessKind::Strong]
+            .into_iter()
+            .take(claim_fairness)
+            .collect::<BTreeSet<_>>(),
         true,
     );
     let window =
@@ -219,11 +233,15 @@ fn clause_shaped(sites: &Sites, shape: &Shape) -> CheckedTemporalClause {
         (0..captures)
             .map(|_| (sites.name(4), ValueType::Integer))
             .collect(),
-        vec![FairnessConstraint::new(
-            FairnessKind::Weak,
-            FairnessOperation::new(declaring, sites.name(5)),
-            FairnessGranularity::Each,
-        )],
+        (0..fairness)
+            .map(|_| {
+                FairnessConstraint::new(
+                    FairnessKind::Weak,
+                    FairnessOperation::new(declaring.clone(), sites.name(5)),
+                    FairnessGranularity::Each,
+                )
+            })
+            .collect(),
         (0..protocols)
             .map(|_| {
                 construct::checked_protocol_fairness(
@@ -270,24 +288,29 @@ fn conditions(sites: &Sites, first: usize) -> CheckedAggregateConditions {
     )
 }
 
-fn clause_node_of(sites: &Sites, conditions_count: usize) -> CheckedTemporalClauseNode {
+fn clause_node_of(
+    sites: &Sites,
+    conditions_count: usize,
+    keys: usize,
+    captures: usize,
+) -> CheckedTemporalClauseNode {
     construct::checked_temporal_clause_node(
         clause(sites),
         node_key("node"),
         common::origin("claim", 1),
         node_key("over"),
-        vec![node_key("a"), node_key("b")],
+        (0..keys).map(|_| node_key("a")).collect(),
         (0..conditions_count)
             .map(|index| (index, slotted(sites, 0)))
             .collect(),
         BTreeMap::from([(0, conditions(sites, 1))]),
         Some(slotted(sites, 5)),
-        vec![slotted(sites, 6)],
+        (0..captures).map(|_| slotted(sites, 6)).collect(),
     )
 }
 
 fn clause_node(sites: &Sites) -> CheckedTemporalClauseNode {
-    clause_node_of(sites, 1)
+    clause_node_of(sites, 1, 2, 1)
 }
 
 /// The sites of a clause node: the clause's and each body's.
@@ -402,7 +425,10 @@ fn growth_is_charged<T>(
 #[trace("FR-020-AC-11")]
 #[test]
 fn the_bound_grows_with_each_added_element() {
+    use filament_checked::model::population::PopulationDomain;
+    use filament_checked::model::protocol::CheckedProtocolFairness;
     use filament_checked::model::temporal::{CheckedAggregate, DurationWindow};
+    use filament_exact::NodeKey;
     use std::mem::size_of;
     const EXTRA: usize = 32;
     let (long, short) = (Sites::at(4, 2000), Sites::short());
@@ -419,7 +445,7 @@ fn the_bound_grows_with_each_added_element() {
         },
         bound_of_clause,
         EXTRA,
-        2000,
+        (2000 + size_of::<(String, ValueType)>()) as u64,
     );
     growth_is_charged(
         |n| {
@@ -506,14 +532,71 @@ fn the_bound_grows_with_each_added_element() {
         },
         bound_of_clause,
         EXTRA,
-        2000,
+        (2000 + size_of::<CheckedProtocolFairness>()) as u64,
+    );
+    let fairness = Sites::at(5, 2000);
+    growth_is_charged(
+        |n| {
+            shaped(
+                &fairness,
+                Shape {
+                    fairness: n,
+                    ..Shape::ONE
+                },
+            )
+        },
+        bound_of_clause,
+        EXTRA,
+        (2000 + size_of::<FairnessConstraint>()) as u64,
+    );
+    growth_is_charged(
+        |n| {
+            shaped(
+                &short,
+                Shape {
+                    populations: n,
+                    ..Shape::ONE
+                },
+            )
+        },
+        bound_of_clause,
+        EXTRA,
+        size_of::<PopulationDomain>() as u64,
+    );
+    // The claim's fairness set has two possible members; an empty set and a
+    // set of one differ by the map node it needs for the member.
+    let claim_bound = |claim_fairness: usize| {
+        bound_of_clause(&shaped(
+            &short,
+            Shape {
+                claim_fairness,
+                ..Shape::ONE
+            },
+        ))
+    };
+    assert!(
+        claim_bound(1) >= claim_bound(0) + size_of::<FairnessKind>() as u64,
+        "a member of the claim's fairness set raises the bound by its slot"
     );
     let body_names = Sites::at(CLAUSE_SITES, 2000);
     growth_is_charged(
-        |n| clause_node_of(&body_names, n),
+        |n| clause_node_of(&body_names, n, 2, 1),
         bound_of_node,
         EXTRA,
         2000,
+    );
+    growth_is_charged(
+        |n| clause_node_of(&short, 1, n, 1),
+        bound_of_node,
+        EXTRA,
+        size_of::<NodeKey>() as u64,
+    );
+    let capture_names = Sites::at(NODE_SITES - 2, 2000);
+    growth_is_charged(
+        |n| clause_node_of(&capture_names, 1, 2, n),
+        bound_of_node,
+        EXTRA,
+        (2000 + size_of::<(CheckedBody, usize)>()) as u64,
     );
 }
 

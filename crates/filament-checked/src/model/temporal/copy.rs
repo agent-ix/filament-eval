@@ -268,6 +268,8 @@ fn copy_timed(held: &Held<'_>, interval: &TimedInterval) -> Result<TimedInterval
         filament_semantic_value::bound::TimedIntervalError::Stopped(stop) => stop,
         // The source interval was admitted and its endpoints are equal, so
         // the copy is admitted too.
+        // Unreachable: see above; a stop of the caller's storage is the
+        // closest honest refusal.
         filament_semantic_value::bound::TimedIntervalError::Invalid(_) => {
             Stop::Physical(PhysicalStop::Capacity {
                 requested: Needed::Unrepresentable,

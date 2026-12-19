@@ -243,18 +243,13 @@ fn finish_decimal(
         Outcome::Completed(result) => result,
         Outcome::Stopped(reason) => return Ok(machine.finish(node, Outcome::Stopped(reason))),
     };
-    // The kernel keeps a decimal loss record only inside its result and exports
-    // no owned copy, so a rounded result has no record to report yet.
-    if result.loss().is_some() {
-        return Err(fault("decimal-loss-not-recordable"));
+    let (value, loss) = result.into_parts();
+    if let Some(loss) = loss {
+        machine.push_loss(LocatedLoss {
+            location: node.location().clone(),
+            loss: ValueLoss::Decimal(loss),
+        });
     }
-    let value = or_stop!(
-        machine,
-        node,
-        result
-            .value()
-            .checked_copy(machine.exec.bounds(), machine.exec.builder())
-    );
     Ok(machine.finish(node, Outcome::Completed(Value::Decimal(value))))
 }
 

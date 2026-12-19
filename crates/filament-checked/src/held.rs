@@ -65,6 +65,23 @@ impl<'a> Held<'a> {
         Ok(values)
     }
 
+    /// Reserve the nodes a `BTreeMap` of `entries` takes before they are made,
+    /// since the map allocates infallibly. A non-root node holds at least 5 of
+    /// the 11 entries a node takes (B = 6), so `entries` need at most
+    /// `ceil(entries / 5) + 1` nodes; each is charged at the size of a full
+    /// internal node: 11 key-value slots, 12 child pointers and a 16-byte header.
+    pub(crate) fn map_nodes<K, V>(&mut self, entries: usize) -> Result<(), Stop> {
+        let node = 11 * size_of::<(K, V)>() + 12 * size_of::<usize>() + 16;
+        let bytes = entries
+            .div_ceil(5)
+            .checked_add(1)
+            .and_then(|nodes| nodes.checked_mul(node))
+            .ok_or(Stop::Physical(PhysicalStop::Capacity {
+                requested: Needed::Unrepresentable,
+            }))?;
+        self.grow(bytes)
+    }
+
     pub(crate) fn text(&mut self, text: &str) -> Result<String, Stop> {
         self.grow(text.len())?;
         let mut copy = String::new();

@@ -2,7 +2,9 @@
 //! Generous kernel bounds and storage for fixture construction.
 #![allow(dead_code)] // Each integration test uses a different part of this module.
 
-use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
+use filament_exact::{
+    Bounds, Cancel, PhysicalStop, Stop, StorageBudget, StorageClass, ValueLimits,
+};
 
 /// Value limits that no fixture reaches.
 pub fn limits() -> ValueLimits {
@@ -106,4 +108,53 @@ pub fn bounds_with(cancel: &Cancel) -> Bounds {
 /// A workspace owner with a fixed live byte bound.
 pub fn storage_of(bound: u64) -> StorageBudget {
     StorageBudget::new(StorageClass::Workspace, bound)
+}
+
+/// Sweep the storage bound upward: every refusal is a workspace limit that
+/// leaves nothing leased, and the bound that finally admits the copy
+/// reproduces its source.
+pub fn denied_until_it_fits<T>(
+    copy: impl Fn(&StorageBudget) -> Result<T, Stop>,
+    same: impl Fn(&T) -> bool,
+) -> u64 {
+    for bound in 0..1 << 16 {
+        let storage = storage_of(bound);
+        match copy(&storage) {
+            Ok(copied) => {
+                assert!(bound > 0, "some bound below the need denied the copy");
+                assert!(same(&copied));
+                assert_eq!(storage.live(), 0);
+                return bound;
+            }
+            Err(Stop::Physical(PhysicalStop::WorkspaceLimit { .. })) => {}
+            Err(other) => panic!("expected a workspace limit, got {other:?}"),
+        }
+        assert_eq!(storage.live(), 0, "a denial retains no bytes");
+    }
+    panic!("no bound up to 64 KiB admitted the copy");
+}
+
+/// The smallest storage bound under which `run` completes, by bisection.
+pub fn admitting_bound<T>(run: impl Fn(&StorageBudget) -> Result<T, Stop>) -> u64 {
+    let denied = |bound: u64| {
+        let storage = storage_of(bound);
+        let result = run(&storage);
+        assert_eq!(storage.live(), 0, "bound {bound} retains no bytes");
+        match result {
+            Ok(_) => false,
+            Err(Stop::Physical(PhysicalStop::WorkspaceLimit { .. })) => true,
+            Err(other) => panic!("expected a workspace limit, got {other:?}"),
+        }
+    };
+    let (mut low, mut high) = (0, 1_u64 << 26);
+    assert!(!denied(high), "the operation fits 64 MiB");
+    while low < high {
+        let middle = low + (high - low) / 2;
+        if denied(middle) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    low
 }

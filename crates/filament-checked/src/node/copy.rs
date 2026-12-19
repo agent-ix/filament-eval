@@ -33,13 +33,18 @@ impl CheckedBody {
     /// byte stays reserved.
     #[implements("FR-020-AC-9")]
     pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
-        let mut held = Held::new(bounds, storage)?;
+        self.copy_in(&mut Held::new(bounds, storage)?)
+    }
+
+    /// Copy this body under a lease the caller holds, so a larger copy can
+    /// hold this body's bytes and its own at once.
+    pub(crate) fn copy_in(&self, held: &mut Held<'_>) -> Result<Self, Stop> {
         let mut nodes = held.vector::<Node>(self.nodes.len())?;
         for node in &self.nodes {
             held.poll()?;
-            let kind = copy_kind(&mut held, &node.kind)?;
+            let kind = copy_kind(held, &node.kind)?;
             let value_type = held.value_type(&node.value_type)?;
-            let location = copy_location(&mut held, &node.location)?;
+            let location = copy_location(held, &node.location)?;
             nodes.push(Node {
                 kind,
                 value_type,

@@ -310,7 +310,7 @@ fn a_table_copy_reserves_the_map_nodes_it_will_allocate() {
     );
 }
 
-/// An operation whose bytes are 16 names of 2,000 bytes: the operation name,
+/// An operation whose bytes are 14 names of 2,000 bytes: the operation name,
 /// parameter names, a clock name and effect keys.
 fn long_operation() -> filament_checked::model::operation::OperationDeclaration {
     let long = |tag: &str| format!("{tag}{}", "x".repeat(1999));
@@ -368,18 +368,19 @@ fn an_operation_copy_equals_its_source_and_denial_retains_nothing() {
 #[trace("FR-020-AC-10")]
 #[test]
 fn an_operation_copy_holds_every_name_at_once() {
+    const NAMES: u64 = 14;
     let bounds = common::bounds();
     let declaration = long_operation();
     let all = admitting_bound(|s| declaration.checked_copy(&bounds, s));
     assert!(
-        all >= 16 * 2000,
-        "the bound {all} covers the 16 copied names held together"
+        all >= NAMES * 2000,
+        "the bound {all} covers the {NAMES} copied names held together"
     );
     let clause = construct::clause_operation(effective("Order"), long_operation());
     let all = admitting_bound(|s| clause.checked_copy(&bounds, s));
     assert!(
-        all >= 16 * 2000,
-        "the bound {all} covers the 16 copied names held together"
+        all >= NAMES * 2000,
+        "the bound {all} covers the {NAMES} copied names held together"
     );
 }
 
@@ -393,7 +394,9 @@ fn a_cancelled_operation_copy_is_the_observed_cause() {
         let storage = common::storage();
         let stopped = Stop::Cancelled { cause };
         assert_eq!(
-            operation("place").checked_copy(&bounds, &storage).unwrap_err(),
+            operation("place")
+                .checked_copy(&bounds, &storage)
+                .unwrap_err(),
             stopped
         );
         let clause = construct::clause_operation(effective("Order"), operation("place"));

@@ -13,6 +13,7 @@ use filament_exact::{
 };
 use filament_semantic_value::declaration::TypeEnvironment;
 
+use crate::held::Held;
 use crate::key::DeclarationKey;
 
 use super::domain_package::OperationEffect;
@@ -277,6 +278,31 @@ impl OperationTable {
         self.0.insert(owner, operations);
     }
 
+    /// Copy this table, every declaration and its effect frame, under the
+    /// caller's bounds and storage budget. The copied bytes are held under one
+    /// lease, so the live total is their sum; cancellation is polled before each
+    /// growth.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of the caller's bounds or storage budget; no copied byte
+    /// stays reserved.
+    #[implements("FR-400-AC-5")]
+    pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        let mut held = Held::new(bounds, storage)?;
+        let mut table = BTreeMap::new();
+        for (owner, operations) in &self.0 {
+            held.grow(core::mem::size_of::<(EffectiveId, Vec<OperationDeclaration>)>())?;
+            let mut copied = held.vector(operations.len())?;
+            for operation in operations {
+                let operation = operation.copy_in(&mut held)?;
+                copied.push(operation);
+            }
+            table.insert(owner.clone(), copied);
+        }
+        Ok(Self(table))
+    }
+
     /// The object's own declared operations, in declaration order.
     pub fn declared_by(&self, owner: EffectiveId) -> &[OperationDeclaration] {
         self.0.get(&owner).map_or(&[], Vec::as_slice)
@@ -357,4 +383,60 @@ impl OperationTable {
             ),
         })
     }
+}
+
+impl OperationDeclaration {
+    fn copy_in(&self, held: &mut Held<'_>) -> Result<Self, Stop> {
+        let mut parameters = held.vector(self.parameters.len())?;
+        for (name, ty) in &self.parameters {
+            let entry = (held.text(name)?, held.value_type(ty)?);
+            parameters.push(entry);
+        }
+        let mut optional_parameters = held.vector(self.optional_parameters.len())?;
+        optional_parameters.extend_from_slice(&self.optional_parameters);
+        let mut clock_parameters = held.vector(self.clock_parameters.len())?;
+        for (position, name) in &self.clock_parameters {
+            let entry = (*position, held.text(name)?);
+            clock_parameters.push(entry);
+        }
+        Ok(Self {
+            name: held.text(&self.name)?,
+            parameters,
+            optional_parameters,
+            required_arity: self.required_arity,
+            result: self
+                .result
+                .as_ref()
+                .map(|ty| held.value_type(ty))
+                .transpose()?,
+            effect: self.effect.copy_in(held)?,
+            clock_parameters,
+            clock_result: self.clock_result,
+        })
+    }
+}
+
+impl OperationEffect {
+    fn copy_in(&self, held: &mut Held<'_>) -> Result<Self, Stop> {
+        Ok(Self {
+            modifies: copy_keys(&self.modifies, held)?,
+            creates: copy_keys(&self.creates, held)?,
+            deletes: copy_keys(&self.deletes, held)?,
+            receiver_modifies: copy_keys(&self.receiver_modifies, held)?,
+            deletes_receiver: self.deletes_receiver,
+            deletes_arguments: held.texts(&self.deletes_arguments)?,
+        })
+    }
+}
+
+fn copy_keys(keys: &[DeclarationKey], held: &mut Held<'_>) -> Result<Vec<DeclarationKey>, Stop> {
+    let mut copy = held.vector(keys.len())?;
+    for key in keys {
+        let key = DeclarationKey {
+            package: held.text(&key.package)?,
+            node: held.text(&key.node)?,
+        };
+        copy.push(key);
+    }
+    Ok(copy)
 }

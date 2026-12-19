@@ -97,3 +97,13 @@ pub fn rational(value: i64) -> filament_exact::Rational {
     )
     .expect("a rational")
 }
+
+/// Generous bounds under a cancellation handle the test controls.
+pub fn bounds_with(cancel: &Cancel) -> Bounds {
+    Bounds::new(limits(), cancel.clone())
+}
+
+/// A workspace owner with a fixed live byte bound.
+pub fn storage_of(bound: u64) -> StorageBudget {
+    StorageBudget::new(StorageClass::Workspace, bound)
+}

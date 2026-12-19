@@ -118,7 +118,7 @@ impl DispatchOperation {
     ///
     /// The kernel stop of the caller's bounds or storage budget; no copied byte
     /// stays reserved.
-    #[implements("FR-400-AC-5")]
+    #[implements("FR-020-AC-8")]
     pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
         let mut held = Held::new(bounds, storage)?;
         let mut parameters = held.vector(self.parameters.len())?;

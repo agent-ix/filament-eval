@@ -192,7 +192,7 @@ fn admitting_bound<T>(run: impl Fn(&StorageBudget) -> Result<T, Stop>) -> u64 {
     low
 }
 
-#[trace("FR-400-AC-5")]
+#[trace("FR-020-AC-8")]
 #[test]
 fn copies_equal_their_sources() {
     let (bounds, storage) = (common::bounds(), common::storage());
@@ -208,7 +208,7 @@ fn copies_equal_their_sources() {
     assert_eq!(storage.live(), 0);
 }
 
-#[trace("FR-400-AC-5")]
+#[trace("FR-020-AC-8")]
 #[test]
 fn storage_denial_retains_no_bytes() {
     let bounds = common::bounds();
@@ -229,7 +229,7 @@ fn storage_denial_retains_no_bytes() {
     );
 }
 
-#[trace("FR-400-AC-5")]
+#[trace("FR-020-AC-8")]
 #[test]
 fn a_table_copy_holds_every_declaration_at_once() {
     const OWNERS: usize = 16;
@@ -242,7 +242,7 @@ fn a_table_copy_holds_every_declaration_at_once() {
     );
 }
 
-#[trace("FR-400-AC-5")]
+#[trace("FR-020-AC-8")]
 #[test]
 fn a_dispatch_copy_holds_its_names_at_once() {
     let bounds = common::bounds();
@@ -253,7 +253,7 @@ fn a_dispatch_copy_holds_its_names_at_once() {
     assert!(all >= 3000, "the bound {all} covers both copied names");
 }
 
-#[trace("FR-400-AC-5")]
+#[trace("FR-020-AC-8")]
 #[test]
 fn a_cancelled_handle_is_the_observed_cause() {
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
@@ -276,4 +276,36 @@ fn a_cancelled_handle_is_the_observed_cause() {
         );
         assert_eq!(storage.live(), 0);
     }
+}
+
+#[trace("FR-020-AC-8")]
+#[test]
+fn a_units_copy_holds_every_unit_at_once() {
+    const COUNT: usize = 16;
+    let bounds = common::bounds();
+    let single = units(1);
+    let one = admitting_bound(|s| single.checked_copy(&bounds, s));
+    let many = units(COUNT);
+    let all = admitting_bound(|s| many.checked_copy(&bounds, s));
+    assert!(
+        all >= COUNT as u64 * one,
+        "the bound {all} for {COUNT} units covers {COUNT} single-unit bounds of {one}"
+    );
+}
+
+#[trace("FR-020-AC-8")]
+#[test]
+fn a_table_copy_reserves_the_map_nodes_it_will_allocate() {
+    const OWNERS: usize = 64;
+    let bounds = common::bounds();
+    let mut source = construct::operation_table();
+    for index in 0..OWNERS {
+        construct::declare_operations(&mut source, effective(&format!("Owner{index}")), vec![]);
+    }
+    let slot = std::mem::size_of::<(filament_exact::EffectiveId, Vec<()>)>() as u64;
+    let all = admitting_bound(|s| source.checked_copy(&bounds, s));
+    assert!(
+        all >= 2 * OWNERS as u64 * slot,
+        "the bound {all} covers the map's nodes, not one slot of {slot} bytes an entry"
+    );
 }

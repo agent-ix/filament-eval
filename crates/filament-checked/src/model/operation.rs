@@ -9,7 +9,8 @@ use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, Nod
 use ix_trace_rs::implements;
 
 use filament_exact::{
-    Bounds, EffectiveId, Identifier, NodeKey, Origin, Stop, StorageBudget, ValueType,
+    Bounds, EffectiveId, Identifier, Needed, NodeKey, Origin, PhysicalStop, Stop, StorageBudget,
+    ValueType,
 };
 use filament_semantic_value::declaration::TypeEnvironment;
 
@@ -287,20 +288,34 @@ impl OperationTable {
     ///
     /// The kernel stop of the caller's bounds or storage budget; no copied byte
     /// stays reserved.
-    #[implements("FR-400-AC-5")]
+    #[implements("FR-020-AC-8")]
     pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        type Entry = (EffectiveId, Vec<OperationDeclaration>);
         let mut held = Held::new(bounds, storage)?;
-        let mut table = BTreeMap::new();
+        let mut entries: Vec<Entry> = held.vector(self.0.len())?;
         for (owner, operations) in &self.0 {
-            held.grow(core::mem::size_of::<(EffectiveId, Vec<OperationDeclaration>)>())?;
             let mut copied = held.vector(operations.len())?;
             for operation in operations {
                 let operation = operation.copy_in(&mut held)?;
                 copied.push(operation);
             }
-            table.insert(owner.clone(), copied);
+            entries.push((owner.clone(), copied));
         }
-        Ok(Self(table))
+        // The map allocates infallibly, so its nodes are reserved before they
+        // are made. A non-root node holds at least 5 of the 11 entries a node
+        // takes (B = 6), so `entries` need at most ceil(entries / 5) + 1
+        // nodes; each is charged at the size of a full internal node: 11
+        // key-value slots, 12 child pointers and a 16-byte header.
+        let node = 11 * core::mem::size_of::<Entry>() + 12 * core::mem::size_of::<usize>() + 16;
+        let nodes = entries.len().div_ceil(5) + 1;
+        held.grow(
+            nodes
+                .checked_mul(node)
+                .ok_or(Stop::Physical(PhysicalStop::Capacity {
+                    requested: Needed::Unrepresentable,
+                }))?,
+        )?;
+        Ok(Self(entries.into_iter().collect()))
     }
 
     /// The object's own declared operations, in declaration order.

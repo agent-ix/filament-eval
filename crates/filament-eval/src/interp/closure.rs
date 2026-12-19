@@ -483,7 +483,7 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
         _context: &mut LiveContext,
         _environment: &E,
         cursor: &mut Cursor<'_>,
-        _origin: &crate::origins::CheckedOrigin,
+        origin: &crate::origins::CheckedOrigin,
         origins: &dyn CheckedOrigins,
     ) -> Result<Transition, BodyFailure> {
         let Task {
@@ -492,7 +492,7 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
             root,
         } = task;
         let expression;
-        let (body, unit, clause, origin_scope) = match source {
+        let (body, unit, clause) = match source {
             Source::Function { unit, function } => {
                 let view = *self
                     .units
@@ -502,7 +502,7 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
                     .functions
                     .function_state(*function)
                     .ok_or_else(|| fault("function-outside-closure"))?;
-                (function.body().body(), view, None, OriginScope::Unit(*unit))
+                (function.body().body(), view, None)
             }
             Source::Expression(checked) => {
                 expression = Arc::clone(checked);
@@ -510,7 +510,7 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
                     .units
                     .first()
                     .ok_or_else(|| fault("closure-without-units"))?;
-                (expression.body(), view, None, OriginScope::Expression)
+                (expression.body(), view, None)
             }
             Source::Clause(task) => {
                 let origin_scope = task.origin_scope();
@@ -523,7 +523,7 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
                     .get(unit)
                     .ok_or_else(|| fault("closure-without-units"))?;
                 let (body, clause) = task.parts();
-                (body, view, Some(clause), origin_scope)
+                (body, view, Some(clause))
             }
         };
         let mut machine = Machine {
@@ -532,9 +532,9 @@ impl<E: ValueEnvironment + 'static> CheckedClosure for FunctionClosure<'_, E> {
             state,
             root,
             cursor,
+            origin,
             span: crate::accounting::PaidSpan::default(),
             origins,
-            origin_scope,
             clause,
         };
         machine::run(&mut machine, delivered)

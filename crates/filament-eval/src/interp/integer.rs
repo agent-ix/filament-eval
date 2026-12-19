@@ -13,7 +13,7 @@ use filament_exact::accounting_v2::EventDescriptor;
 use filament_exact::{
     DivisionMember, DivisionV2Error, EqualityV2Error, IdentityCopyError, Integer,
     IntegerArithmetic, IntegerDomain, IntegerInterval, IntegerReserveError, IntegerV2Error,
-    Outcome, RationalReserveError, RationalV2Error, Refusal, Reservation, ReservationDenied, Value,
+    Outcome, RationalReserveError, RationalV2Error, Refusal, Value,
     ValueType, evaluate_integer_arithmetic_v2, evaluate_integer_division_v2,
     evaluate_integer_modulo_v2, evaluate_integer_negate_v2, evaluate_integer_ordering_v2,
     planned_equality_v2,
@@ -21,15 +21,7 @@ use filament_exact::{
 use filament_semantic_value::catalog::InternalFault;
 
 use super::dispatch::{control_kinds, integer_kinds, later_family_kinds, record_kinds};
-use super::machine::{Flow, Machine, fault, stop, stop_from_admission, stop_from_preflight};
-
-struct Permit;
-
-impl Reservation for Permit {
-    fn reserve(&mut self, _bytes: usize) -> Result<(), ReservationDenied> {
-        Ok(())
-    }
-}
+use super::machine::{Flow, Machine, Permit, fault, stop, stop_from_admission, stop_from_preflight};
 
 enum KernelError {
     Integer(IntegerV2Error),

@@ -288,7 +288,7 @@ pub trait CheckedClosure {
     ///
     /// # Errors
     ///
-    /// A broken invariant.
+    /// A typed body resource failure or a broken invariant.
     fn advance(
         &self,
         task: &mut Self::Task,

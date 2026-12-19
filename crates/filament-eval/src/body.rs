@@ -380,8 +380,10 @@ impl QualifiedContinuation {
 /// A body receives the caller's exclusive cursor for the session's one
 /// accounting stream. Failures constructing or querying a FSV type
 /// environment are returned as [`BodyFailure::FsvEnvironment`]; they must not
-/// be converted to a completed value or an internal fault. Only a broken body
-/// invariant is [`BodyFailure::Fault`].
+/// be converted to a completed value or an internal fault. Exact allocation
+/// and representability failures remain [`BodyFailure::Allocation`] and
+/// [`BodyFailure::Capacity`]. A broken body invariant is
+/// [`BodyFailure::Fault`].
 pub trait Body: Any + Send {
     /// Run one finite transition under the application's live-occurrence
     /// count and limit.
@@ -393,7 +395,7 @@ pub trait Body: Any + Send {
     ///
     /// # Errors
     ///
-    /// A typed FSV environment failure or a broken invariant of the body.
+    /// A typed FSV or Exact resource failure, or a broken invariant of the body.
     fn resume(
         &mut self,
         input: Resume,

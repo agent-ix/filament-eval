@@ -24,8 +24,7 @@ use filament_exact::{
     DecimalResult, DecimalType, DecimalV2Error, IeeeComparison, IeeeOperation, IeeeRationalV2Error,
     IeeeResult, IeeeV2Error, IeeeValue, Integer, IntegerReserveError, Outcome, Rational,
     RationalArithmetic, RationalArithmeticV2Error, RationalDomain, RationalReserveError,
-    RationalV2Error, Reservation, ReservationDenied, RoundingMode, V2Funded, Value,
-    ValueFundingRequest, ValueType,
+    RationalV2Error, RoundingMode, V2Funded, Value, ValueFundingRequest, ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::loss::{LocatedLoss, ValueLoss};
@@ -33,15 +32,7 @@ use filament_semantic_value::quantity::{
     QuantityOperation, QuantityTarget, UnitQuantity, UnitTable,
 };
 
-use super::machine::{fault, map_outcome, Flow, Machine};
-
-struct Permit;
-
-impl Reservation for Permit {
-    fn reserve(&mut self, _bytes: usize) -> Result<(), ReservationDenied> {
-        Ok(())
-    }
-}
+use super::machine::{fault, map_outcome, Flow, Machine, Permit};
 
 /// Whether this family evaluates `kind`.
 pub(crate) fn handles(kind: &NodeKind) -> bool {

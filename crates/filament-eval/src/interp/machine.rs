@@ -18,19 +18,30 @@ use filament_checked::node::{CheckedNode, NodeId};
 use filament_exact::accounting_v2::{
     AdmissionResult, Cursor, EventDescriptor, EventKind, EventLocus, PreflightStop, SizeIncrement,
 };
-use filament_exact::{LimitKind, Location, Outcome, Value};
+use filament_exact::{LimitKind, Location, Outcome, Reservation, ReservationDenied, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::loss::LocatedLoss;
 
 use crate::accounting::{self, AccountingStop, PaidSpan};
 use crate::body::{BodyFailure, ChildRequest, Transition};
-use crate::origins::{self, CheckedOrigins, OriginScope};
+use crate::origins::{CheckedOrigin, CheckedOrigins};
 use crate::result::{Evaluation, FamilyOutcome};
 
 use super::clause::{ClauseState, ClauseTask};
 use super::dispatch;
 use super::view::UnitView;
+
+/// Exact's native allocation hook. FSL has no runtime byte cap: the shared
+/// Cursor accounts logical work, while the allocator reports physical
+/// failures through Exact's result type.
+pub(crate) struct Permit;
+
+impl Reservation for Permit {
+    fn reserve(&mut self, _bytes: usize) -> Result<(), ReservationDenied> {
+        Ok(())
+    }
+}
 
 /// What a body was bound from.
 pub(crate) enum Source {
@@ -151,12 +162,13 @@ pub(crate) struct Machine<'m, 'account> {
     pub(crate) root: &'m Location,
     /// The session's exclusive caller-owned accounting cursor.
     pub(crate) cursor: &'m mut Cursor<'account>,
+    /// The checker-minted root whose occurrence scope authenticates this frame.
+    pub(crate) origin: &'m CheckedOrigin,
     /// The paid ordinary span in this finite frame transition. A body-root
     /// entry and a resumption after a child both start empty.
     pub(crate) span: PaidSpan,
     /// The admitted checked occurrence source for this task's expression paths.
     pub(crate) origins: &'m dyn CheckedOrigins,
-    pub(crate) origin_scope: OriginScope,
     /// The clause context, present only in a clause entry.
     pub(crate) clause: Option<&'m mut ClauseState>,
 }
@@ -271,7 +283,8 @@ impl Machine<'_, '_> {
         &self,
         node: CheckedNode<'_>,
     ) -> Result<Location, InternalFault> {
-        origins::checked_location(self.origins, self.origin_scope, node)
+        self.origin
+            .location_of(self.origins, node)
             .ok_or_else(|| fault("checked-occurrence-absent-or-ambiguous"))
     }
     /// Schedule `node` at `phase`, to run after everything scheduled later.

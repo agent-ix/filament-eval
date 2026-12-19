@@ -29,6 +29,8 @@ scheduler tests.
    host body whose environment call observes a cancel.
 7. Read `size_of::<Evaluation>()`.
 
+8. Copy an operation table, a dispatch operation and formed units with `checked_copy` under a generous bound, under each smaller bound, under bounds for one and for sixteen parts, and under a cancelled handle.
+
 ## Expected Results
 
 Step 1 gives equal stop records and no effect of the stopped dispatch. Step 2
@@ -39,9 +41,9 @@ live bytes at each end. Step 5 gives the checked location, 128 frames with the
 full depth, the outer frames of the nested session and the starting height.
 Step 6 gives the four variants, the two `Err` routes and located stops for the
 rest. Step 7 is within the stated bound. No test asserts a step count outside
-the replay of a recorded stop.
+the replay of a recorded stop. Step 8 gives equal copies, workspace limits with zero live bytes below the need, an admitting bound for N parts of at least N times one part's, and the observed cancel cause.
 
 ## Status
 
-Every step has tests. Step 1 to 3: `replay.rs`. Step 4: `pending_storage.rs` (suspended frames, operands, loss lists, live bytes after a body failure and a dropped session) and `stop_location.rs` (a denied delivery). Step 5: `stop_record.rs` and `stop_location.rs` (real origin tables, replay equality of the checked location). Step 6: `body_failure.rs`. Step 7: `layout_sizes.rs`.
+Every step has tests. Step 1 to 3: `replay.rs`. Step 4: `pending_storage.rs` (suspended frames, operands, loss lists, live bytes after a body failure and a dropped session) and `stop_location.rs` (a denied delivery). Step 5: `stop_record.rs` and `stop_location.rs` (real origin tables, replay equality of the checked location). Step 6: `body_failure.rs`. Step 7: `layout_sizes.rs`. Step 8: `checked_copy.rs` in `filament-checked`.
 

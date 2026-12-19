@@ -188,6 +188,32 @@ fn scale_two(mode: RoundingMode) -> DecimalType {
     decimal_type(-1000, 1000, 2, 2, mode)
 }
 
+/// The evaluation recorded exactly one loss: a decimal loss of `node`, rounded
+/// to `(coefficient, scale)` under `mode`.
+fn assert_one_decimal_loss(
+    evaluation: &filament_eval::Evaluation,
+    node: filament_checked::node::NodeId,
+    coefficient: i64,
+    scale: u32,
+    mode: RoundingMode,
+) {
+    assert_eq!(evaluation.losses.len(), 1);
+    let located = &evaluation.losses[0];
+    assert_eq!(
+        located.location,
+        filament_semantic_value::location::ExpressionLocation::at(
+            filament_semantic_value::location::ExpressionOwner::Expression,
+            &[node.index()]
+        )
+    );
+    let ValueLoss::Decimal(loss) = &located.loss else {
+        panic!("a rounded decimal records a decimal loss");
+    };
+    assert_eq!(loss.rounded_coefficient(), &big(coefficient));
+    assert_eq!(loss.rounded_scale(), scale);
+    assert_eq!(loss.mode(), mode);
+}
+
 #[test]
 #[trace("FR-015-AC-9")]
 fn decimal_addition_aligns_to_the_larger_scale() {
@@ -211,17 +237,11 @@ fn a_rounded_decimal_division_records_its_loss() {
     let mut body = Body::new();
     let one = decimal_literal(&mut body, dec(1, 0), copy_decimal_type(&target));
     let three = decimal_literal(&mut body, dec(3, 0), copy_decimal_type(&target));
-    decimal_op(&mut body, ArithmeticOperator::Divide, one, three, target);
+    let node = decimal_op(&mut body, ArithmeticOperator::Divide, one, three, target);
     let result = run(body);
     let evaluation = result.expect("the quotient evaluates");
     assert_eq!(decimal_result(&evaluation), Some((big(33), 2)));
-    assert_eq!(evaluation.losses.len(), 1);
-    let ValueLoss::Decimal(loss) = &evaluation.losses[0].loss else {
-        panic!("a rounded decimal records a decimal loss");
-    };
-    assert_eq!(loss.rounded_coefficient(), &big(33));
-    assert_eq!(loss.rounded_scale(), 2);
-    assert_eq!(loss.mode(), RoundingMode::NearestEven);
+    assert_one_decimal_loss(&evaluation, node, 33, 2, RoundingMode::NearestEven);
 }
 
 #[test]
@@ -298,10 +318,11 @@ fn a_rational_with_a_wide_denominator_converts_by_decimal_division() {
     let target = scale_two(RoundingMode::NearestEven);
     let mut body = Body::new();
     let third = rational_literal(&mut body, rat(1, 3), domain(-10, 10, 1, 10));
-    convert_decimal(&mut body, third, target);
+    let node = convert_decimal(&mut body, third, target);
     let result = run(body);
     let evaluation = result.expect("the conversion evaluates");
     assert_eq!(decimal_result(&evaluation), Some((big(33), 2)));
+    assert_one_decimal_loss(&evaluation, node, 33, 2, RoundingMode::NearestEven);
 }
 
 #[test]
@@ -312,11 +333,11 @@ fn a_decimal_converts_to_a_narrower_scale_with_a_loss_record() {
     let target = decimal_type(-1000, 1000, 1, 1, RoundingMode::NearestEven);
     let mut body = Body::new();
     let operand = decimal_literal(&mut body, dec(125, 2), source);
-    convert_decimal(&mut body, operand, target);
+    let node = convert_decimal(&mut body, operand, target);
     let result = run(body);
     let evaluation = result.expect("the conversion evaluates");
     assert_eq!(decimal_result(&evaluation), Some((big(12), 1)));
-    assert_eq!(evaluation.losses.len(), 1);
+    assert_one_decimal_loss(&evaluation, node, 12, 1, RoundingMode::NearestEven);
 }
 
 // ---- IEEE -------------------------------------------------------------------

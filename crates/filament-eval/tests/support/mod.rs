@@ -447,7 +447,6 @@ impl CheckedClosure for Toy {
         }
         if *callable == storage() {
             return Err(RequestRefusal::Stopped {
-                parameter: 0,
                 stop: Stop::Physical(PhysicalStop::Allocation { requested_bytes: 8 }),
             });
         }

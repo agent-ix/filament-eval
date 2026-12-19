@@ -24,11 +24,9 @@ pub enum RequestRefusal {
     /// A membership check stopped: cancellation, a value limit, a storage
     /// bound or an allocator denial. A cancellation, value limit or storage
     /// bound is a located stop of the application; an allocator denial or an
-    /// unrepresentable size ends the session as [`CallFailure::Storage`] with
-    /// this parameter index.
+    /// unrepresentable size ends the session as a [`CallFailure::Body`] of
+    /// `Allocation` or `Capacity`, as `settle` maps it.
     Stopped {
-        /// The index of the callee's parameter.
-        parameter: usize,
         /// The stop, unchanged.
         stop: Stop,
     },

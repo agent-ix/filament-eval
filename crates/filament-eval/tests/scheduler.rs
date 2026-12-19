@@ -776,14 +776,18 @@ fn invalid_child_requests_fault_and_a_valid_one_is_applied() {
     }
 }
 
-/// A membership check that cannot decide for want of storage ends the session
-/// as `CallFailure::Storage` with the callee's parameter index (FR-262-AC-11).
+/// A child request's membership check that cannot decide for want of storage ends
+/// the session as the settled body failure (FR-262-AC-11, FR-020 item 8).
 #[test]
-fn an_undecidable_membership_ends_the_session_as_a_storage_failure() {
+fn an_undecidable_membership_ends_the_session_as_a_body_failure() {
     let (result, resumed) = run_bad_request(storage(), &[int(1)]);
     match result {
-        Err(CallFailure::Storage { parameter: 0, .. }) => {}
-        other => panic!("expected CallFailure::Storage at parameter 0, got {other:?}"),
+        Err(CallFailure::Body(failure))
+            if matches!(
+                *failure,
+                BodyFailure::Allocation { .. } | BodyFailure::Capacity { .. }
+            ) => {}
+        other => panic!("expected an allocation or capacity body failure, got {other:?}"),
     }
     assert_eq!(resumed, 1);
 }

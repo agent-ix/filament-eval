@@ -125,23 +125,24 @@ fn length(value: &Value) -> usize {
 /// natively: the same stack builds a 6,000-deep list, so its need does not grow with depth.
 #[test]
 #[trace("FR-015-AC-5")]
-fn record_list_3000_built_by_recursion_on_256kib() {
-    let depth = 3_000;
+fn record_lists_3000_and_6000_built_by_recursion_on_256kib() {
     on_stack(256 * 1024, move || {
         let package = Package::with_types(vec![build_function()], types());
-        let result = call(&package, &key(1), vec![int(depth)]);
-        let evaluation = result.expect("the list builds");
-        let filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(list)) =
-            &evaluation.outcome
-        else {
-            panic!("expected a completed list, got {evaluation:?}");
-        };
-        assert_eq!(length(list), usize::try_from(depth).unwrap());
-        // The head of the outermost record is `depth mod 10`.
-        let Value::Composite(outer) = list else {
-            unreachable!()
-        };
-        assert_eq!(present_int(&outer.slots()[0]), Some(term::big(depth % 10)));
+        for depth in [3_000_i64, 6_000] {
+            let result = call(&package, &key(1), vec![int(depth)]);
+            let evaluation = result.expect("the list builds");
+            let filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(list)) =
+                &evaluation.outcome
+            else {
+                panic!("expected a completed list, got {evaluation:?}");
+            };
+            assert_eq!(length(list), usize::try_from(depth).unwrap());
+            // The head of the outermost record is `depth mod 10`.
+            let Value::Composite(outer) = list else {
+                unreachable!()
+            };
+            assert_eq!(present_int(&outer.slots()[0]), Some(term::big(depth % 10)));
+        }
     });
 }
 

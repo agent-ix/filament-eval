@@ -97,7 +97,7 @@ pub(crate) fn admit_request(
         } else {
             types
                 .admits(declared, argument, exec.entry_bounds(), exec.builder())
-                .map_err(|error| stopped(parameter, error))?
+                .map_err(|error| stopped(error))?
         };
         if !admitted {
             return Err(RequestRefusal::NotAdmitted);
@@ -107,9 +107,9 @@ pub(crate) fn admit_request(
 }
 
 /// The refusal of a membership check that did not decide.
-fn stopped(parameter: usize, error: EnvironmentError) -> RequestRefusal {
+fn stopped(error: EnvironmentError) -> RequestRefusal {
     match error {
-        EnvironmentError::Stopped(stop) => RequestRefusal::Stopped { parameter, stop },
+        EnvironmentError::Stopped(stop) => RequestRefusal::Stopped { stop },
         EnvironmentError::Failure(failure) => RequestRefusal::Environment(failure),
     }
 }

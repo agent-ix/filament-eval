@@ -337,7 +337,7 @@ impl<'a, 'e, C: CheckedClosure> Session<'a, 'e, C> {
                     Err(RequestRefusal::Environment(failure)) => {
                         return Err(BodyFailure::FsvEnvironment { failure }.into());
                     }
-                    Err(RequestRefusal::Stopped { stop, .. }) => {
+                    Err(RequestRefusal::Stopped { stop }) => {
                         return match settle(stop) {
                             Ok(stop) => {
                                 Ok(Some(located(self.exec, stop, Some(site), site_location)))

@@ -63,6 +63,7 @@ fn run_count(
     bounds: &filament_exact::Bounds,
     stop_at: Option<StopAtStep>,
     depth: i64,
+    limits: SessionLimits,
     after_begin: impl FnOnce(),
 ) -> Evaluation {
     let package = Package::new(vec![count_function(key(1), 100)]);
@@ -73,13 +74,7 @@ fn run_count(
     let mut registry = package.registry();
     let environment = term::environment();
     let session = registry
-        .begin_call(
-            key(1),
-            vec![int(depth)],
-            SessionLimits::default(),
-            &environment,
-            &mut exec,
-        )
+        .begin_call(key(1), vec![int(depth)], limits, &environment, &mut exec)
         .expect("admitted");
     after_begin();
     session.run().expect("a stop is an evaluation")
@@ -93,9 +88,16 @@ fn a_cancel_stop_and_its_replay_have_the_same_checked_location() {
     let origins = EveryNode::new();
     let cancel = Cancel::new();
     let observing = bounds_with(cancel.clone());
-    let recorded = run_count(&origins, &observing, None, 3, || {
-        cancel.cancel(CancelCause::Requested);
-    });
+    let recorded = run_count(
+        &origins,
+        &observing,
+        None,
+        3,
+        SessionLimits::default(),
+        || {
+            cancel.cancel(CancelCause::Requested);
+        },
+    );
     let location = record_of(&recorded).location.clone();
     assert!(location.is_some(), "the cancelled node has a location");
 
@@ -109,6 +111,7 @@ fn a_cancel_stop_and_its_replay_have_the_same_checked_location() {
             cause: CancelCause::Requested,
         }),
         3,
+        SessionLimits::default(),
         || {},
     );
     assert_eq!(record_of(&replayed), record_of(&recorded));
@@ -124,11 +127,12 @@ fn a_nested_stop_resolves_its_location_and_call_sites() {
     let evaluation = run_count(
         &origins,
         &quiet,
-        Some(StopAtStep {
-            step: NonZeroU64::new(40).unwrap(),
-            cause: CancelCause::Requested,
-        }),
+        None,
         5,
+        SessionLimits {
+            live_occurrences: 4,
+            ..SessionLimits::default()
+        },
         || {},
     );
     let record = record_of(&evaluation);

@@ -393,7 +393,12 @@ pub fn convert_scalar(
 ) -> NodeId {
     body.add(
         NodeKind::ConvertScalar(
-            std::sync::Arc::new(EqualityOperand::converted(source, copy_type(&target))),
+            filament_exact::StorageBox::admitted(
+                EqualityOperand::converted(source, copy_type(&target)),
+                &bounds(),
+                &storage(),
+            )
+            .expect("the operand is admitted"),
             operand,
         ),
         target,

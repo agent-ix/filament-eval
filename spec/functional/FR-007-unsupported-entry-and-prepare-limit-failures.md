@@ -47,7 +47,11 @@ returns either arm; only a non-interpreter backend and FSL's `execute` do.
    `CallFailure::category` SHALL return `Category::Incomplete` for the arm, and
    its catalog code SHALL be `stage_limit_exceeded`.
 
-All payloads are `Clone`, `Eq` and `PartialEq`, like `CallFailure`.
+4. `UnsupportedEntry::checked_copy(bounds, storage)` SHALL copy the entry under
+   the caller's bounds and storage budget, reserving each retained byte before
+   the growth it pays for, and SHALL return the kernel stop on refusal.
+
+All payloads are `Eq` and `PartialEq`, like `CallFailure`.
 
 ## Acceptance Criteria
 
@@ -56,6 +60,7 @@ All payloads are `Clone`, `Eq` and `PartialEq`, like `CallFailure`.
 | FR-007-AC-1 | `CallFailure::Unsupported` over each of `NotSupplied`, `Untranslatable` and `EnvironmentRefused(ExecutableMemoryRefused)` has category `Category::Unsupported` and catalog code `unimplemented_capability`, and converts from its `UnsupportedEntry`. | Test |
 | FR-007-AC-2 | An `UnsupportedEntry`'s catalog cause is `untranslatable-entry`, `backend-not-supplied` or `environment-refused`; its payload names the `backend` and, for `Untranslatable`, the `construct` kind, `construct_name` and `location` of an expression form, a value type (`Decimal`) and an operation node key, and carries none of them for `NotSupplied` or `EnvironmentRefused(ExecutableMemoryRefused)`. The latter cause names `ExecutableMemoryRefused`. | Test |
 | FR-007-AC-3 | `CallFailure::Limit` has category `Category::Incomplete` and catalog code `stage_limit_exceeded`, holds the setting, bound and actual unchanged, and `PrepareSetting::name()` is `prepare.compile_work_units` or `prepare.code_bytes`. | Test |
+| FR-007-AC-4 | `UnsupportedEntry::checked_copy` equals its source for every cause and construct; it reserves the construct name, the boxed value type and the location owner name, held together, before it grows; every storage bound below the need is a `WorkspaceLimit` that leaves zero live bytes; a cancelled handle yields `Stopped(Cancelled)` with its cause. | Test |
 
 ## Dependencies
 

@@ -6,8 +6,8 @@ use filament_eval::{
     UnsupportedCause, UnsupportedEntry, UntranslatableConstruct,
 };
 use filament_exact::{
-    Bounds, Cancel, DecimalType, Integer, NodeKey, PathSegment, RoundingMode, StorageBudget,
-    StorageClass, ValueLimits, ValueType,
+    Bounds, Cancel, CancelCause, DecimalType, Integer, NodeKey, PathSegment, PhysicalStop,
+    RoundingMode, Stop, StorageBudget, StorageClass, ValueLimits, ValueType,
 };
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
@@ -18,6 +18,10 @@ fn location() -> ExpressionLocation {
 }
 
 fn bounds() -> Bounds {
+    bounds_with(Cancel::new())
+}
+
+fn bounds_with(cancel: Cancel) -> Bounds {
     let limit = u64::MAX / 2;
     Bounds::new(
         ValueLimits {
@@ -30,7 +34,7 @@ fn bounds() -> Bounds {
             unit_edges: limit,
             value_occurrences: limit,
         },
-        Cancel::new(),
+        cancel,
     )
 }
 
@@ -268,4 +272,116 @@ fn the_default_backend_choice_is_the_interpreter() {
         ExecutionBackendChoice::default(),
         ExecutionBackendChoice::Interpreter
     );
+}
+
+const NAME: usize = 4000;
+
+fn long_owner() -> ExpressionLocation {
+    ExpressionLocation::at(
+        ExpressionOwner::StateClause {
+            clause: "c".repeat(NAME),
+            index: 0,
+        },
+        &[1],
+    )
+}
+
+fn long_names() -> UnsupportedEntry {
+    UnsupportedEntry {
+        backend: ExecutionBackendChoice::Aot,
+        cause: UnsupportedCause::Untranslatable {
+            construct: UntranslatableConstruct::ExpressionForm("f".repeat(NAME)),
+            location: long_owner(),
+        },
+    }
+}
+
+fn boolean_type() -> UnsupportedEntry {
+    untranslatable(UntranslatableConstruct::ValueType(Box::new(
+        ValueType::Boolean,
+    )))
+}
+
+/// The smallest storage bound that admits a copy of `entry`. Every bound below
+/// it is tried: each is a workspace limit that retains nothing.
+fn admitting_bound(entry: &UnsupportedEntry) -> u64 {
+    for bound in 0..1 << 16 {
+        let storage = StorageBudget::new(StorageClass::Workspace, bound);
+        let result = entry.checked_copy(&bounds(), &storage);
+        let admitted = match &result {
+            Ok(copy) => {
+                assert_eq!(copy, entry);
+                true
+            }
+            Err(Stop::Physical(PhysicalStop::WorkspaceLimit { .. })) => false,
+            Err(other) => panic!("expected a workspace limit, got {other:?}"),
+        };
+        drop(result);
+        assert_eq!(storage.live(), 0, "bound {bound} retains no bytes");
+        if admitted {
+            return bound;
+        }
+    }
+    panic!("no bound up to 64 KiB admitted the copy");
+}
+
+#[trace("FR-007-AC-4")]
+#[test]
+fn an_entry_copy_equals_its_source_for_every_cause_and_construct() {
+    let entries = [
+        not_supplied(),
+        let_expression(),
+        long_names(),
+        boolean_type(),
+        untranslatable(UntranslatableConstruct::ValueType(Box::new(
+            ValueType::Decimal(decimal_type()),
+        ))),
+        untranslatable(UntranslatableConstruct::Operation(node_key())),
+        UnsupportedEntry {
+            backend: ExecutionBackendChoice::Jit,
+            cause: UnsupportedCause::EnvironmentRefused(
+                EnvironmentRefusal::ExecutableMemoryRefused,
+            ),
+        },
+    ];
+    for entry in entries {
+        assert_eq!(
+            entry.checked_copy(&bounds(), &storage()).expect("admitted"),
+            entry
+        );
+    }
+}
+
+#[trace("FR-007-AC-4")]
+#[test]
+fn an_entry_copy_reserves_its_names_and_boxed_type_before_growing() {
+    assert!(
+        admitting_bound(&long_names()) >= 2 * NAME as u64,
+        "the construct name and the location owner name are held together"
+    );
+    let owner_only = UnsupportedEntry {
+        backend: ExecutionBackendChoice::Aot,
+        cause: UnsupportedCause::Untranslatable {
+            construct: UntranslatableConstruct::Operation(node_key()),
+            location: long_owner(),
+        },
+    };
+    assert!(admitting_bound(&owner_only) >= NAME as u64);
+    assert!(admitting_bound(&boolean_type()) >= size_of::<ValueType>() as u64);
+}
+
+#[trace("FR-007-AC-4")]
+#[test]
+fn a_cancelled_entry_copy_is_the_observed_cause() {
+    for cause in [CancelCause::Requested, CancelCause::Deadline] {
+        let cancel = Cancel::new();
+        cancel.cancel(cause);
+        let cancelled = bounds_with(cancel);
+        let storage = storage();
+        assert_eq!(
+            long_names().checked_copy(&cancelled, &storage).unwrap_err(),
+            Stop::Cancelled { cause }
+        );
+        assert_eq!(storage.live(), 0);
+    }
 }

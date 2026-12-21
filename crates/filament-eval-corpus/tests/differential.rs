@@ -11,7 +11,9 @@ use filament_eval_corpus::{
     run_differential, Bundle, CaseEvaluator, CaseKey, CaseRecord, ComparedRecord, DivergenceKind,
     LoadCode, NoRecord, Pair, Side,
 };
-use filament_exact::{Integer, Outcome, Value};
+use filament_exact::{
+    Bounds, Cancel, Integer, Outcome, StorageBudget, StorageClass, Value, ValueLimits,
+};
 use ix_trace_rs::trace;
 use serde_json::json;
 use support::{case, Bundle as Scratch};
@@ -32,7 +34,21 @@ impl CaseEvaluator for Fixed {
             stop: None,
             peak_live_occurrences: 0,
         });
-        ComparedRecord::build(&run).map_err(|error| NoRecord {
+        let bounds = Bounds::new(
+            ValueLimits {
+                integer_bits: u64::MAX,
+                decimal_digits: u64::MAX,
+                scale_expansion: u64::MAX,
+                text_input_bytes: u64::MAX,
+                text_scalars: u64::MAX,
+                normalized_scalars: u64::MAX,
+                unit_edges: u64::MAX,
+                value_occurrences: u64::MAX,
+            },
+            Cancel::new(),
+        );
+        let storage = StorageBudget::new(StorageClass::Workspace, u64::MAX);
+        ComparedRecord::build(&run, &bounds, &storage).map_err(|error| NoRecord {
             reason: error.to_string(),
         })
     }

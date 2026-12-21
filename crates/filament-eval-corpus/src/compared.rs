@@ -6,8 +6,7 @@ use std::collections::BTreeSet;
 
 use filament_eval::{CallFailure, Evaluation, FamilyOutcome, FamilyResult};
 use filament_exact::{
-    Bounds, Cancel, Needed, Outcome, SemanticStop, Stop, StorageBudget, StorageClass, Undefined,
-    Value as Kernel, ValueLimits,
+    Bounds, Needed, Outcome, SemanticStop, Stop, StorageBudget, Undefined, Value as Kernel,
 };
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner, OperationClauseKind};
 use filament_semantic_value::loss::{LocatedLoss, ValueLoss};
@@ -213,24 +212,6 @@ fn family(result: &FamilyResult) -> Value {
     }
 }
 
-/// Limits that no corpus value reaches, for rendering a completed value.
-fn rendering() -> (Bounds, StorageBudget) {
-    let limits = ValueLimits {
-        integer_bits: u64::MAX,
-        decimal_digits: u64::MAX,
-        scale_expansion: u64::MAX,
-        text_input_bytes: u64::MAX,
-        text_scalars: u64::MAX,
-        normalized_scalars: u64::MAX,
-        unit_edges: u64::MAX,
-        value_occurrences: u64::MAX,
-    };
-    (
-        Bounds::new(limits, Cancel::new()),
-        StorageBudget::new(StorageClass::Workspace, u64::MAX),
-    )
-}
-
 fn needed(needed: &Needed) -> Value {
     match needed {
         Needed::Exact(amount) => dec(amount),
@@ -271,15 +252,18 @@ fn stop(stop: &Stop) -> Value {
     }
 }
 
-fn outcome(outcome: &FamilyOutcome<Kernel>) -> Result<Value, Unencodable> {
+fn outcome(
+    outcome: &FamilyOutcome<Kernel>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Value, Unencodable> {
     match outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(value)) => {
             let member = match value {
                 Kernel::Boolean(flag) => object([("boolean", Value::Bool(*flag))]),
                 Kernel::Integer(integer) => {
-                    let (bounds, storage) = rendering();
                     let digits = integer
-                        .to_decimal_text(&bounds, &storage)
+                        .to_decimal_text(bounds, storage)
                         .map_err(|_| Unencodable { kind: "integer" })?;
                     object([("integer", text(digits.as_str()))])
                 }
@@ -336,11 +320,15 @@ fn failure(failure: &CallFailure) -> Value {
     Value::Object(members)
 }
 
-fn result(result: &Result<Evaluation, CallFailure>) -> Result<Value, Unencodable> {
+fn result(
+    result: &Result<Evaluation, CallFailure>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Value, Unencodable> {
     match result {
         Ok(evaluation) => Ok(object([
             ("kind", text("evaluation")),
-            ("outcome", outcome(&evaluation.outcome)?),
+            ("outcome", outcome(&evaluation.outcome, bounds, storage)?),
             (
                 "location",
                 evaluation.location.as_ref().map_or(Value::Null, location),
@@ -601,14 +589,19 @@ fn first_difference(left: &Value, right: &Value, at: &str) -> Option<Difference>
 }
 
 impl ComparedRecord {
-    /// The record of one run.
+    /// The record of one run, rendering completed integers within the caller's bounds.
     ///
     /// # Errors
     ///
     /// [`Unencodable`] when the run completed with a value that is neither
-    /// `Boolean` nor `Integer`.
-    pub fn build(run: &Result<Evaluation, CallFailure>) -> Result<Self, Unencodable> {
-        let value = object([("result", result(run)?)]);
+    /// `Boolean` nor `Integer`, or when an integer's decimal spelling cannot
+    /// be rendered within the supplied bounds and storage budget.
+    pub fn build(
+        run: &Result<Evaluation, CallFailure>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Unencodable> {
+        let value = object([("result", result(run, bounds, storage)?)]);
         Self::from_value(value).ok_or(Unencodable {
             kind: "unencodable",
         })

@@ -9,7 +9,7 @@ use core::num::NonZeroU64;
 use filament_eval::{Exec, FrameRecord, StopAtStep, StorageLimits};
 use filament_exact::{CancelCause, Stop};
 use ix_trace_rs::trace;
-use support::{bounds, NO_ORIGINS};
+use support::{NO_ORIGINS, bounds};
 
 fn frame() -> FrameRecord {
     FrameRecord {
@@ -37,15 +37,17 @@ fn dispatches_number_from_one_and_the_step_stop_precedes_its_dispatch() {
 
     let stop = exec.begin_dispatch().expect_err("stops before dispatch 3");
     assert!(matches!(
-        stop,
+        &stop,
         Stop::Cancelled {
             cause: CancelCause::Requested
         }
     ));
-    let record = exec.stop_record(None);
-    assert_eq!(record.steps, 3);
-    assert_eq!(record.frames.len(), 2);
-    assert_eq!(record.depth, 1);
+    let record = exec
+        .stop_record(stop, None)
+        .expect("stop record is representable");
+    assert_eq!(record.steps.expect("a recorded dispatch"), 3);
+    assert_eq!(record.call_stack.len(), 2);
+    assert_eq!(record.call_stack.len().saturating_sub(1), 1);
 
     exec.pop_frame();
     exec.pop_frame();
@@ -63,14 +65,23 @@ fn a_stop_after_a_nested_evaluation_is_attributed_to_the_restored_dispatch() {
 
     let mut run = Exec::new(&b, &NO_ORIGINS, StorageLimits::default());
     exec_dispatch_with_nested(&mut run);
-    let recorded = run.stop_record(None);
-    assert_eq!(recorded.steps, 1);
-    assert_eq!(recorded.frames.len(), 1);
+    let recorded = run
+        .stop_record(
+            Stop::Cancelled {
+                cause: CancelCause::Requested,
+            },
+            None,
+        )
+        .expect("stop record is representable");
+    assert_eq!(recorded.steps.expect("a recorded dispatch"), 1);
+    assert_eq!(recorded.call_stack.len(), 1);
 
     let mut replay = Exec::new(&b, &NO_ORIGINS, StorageLimits::default()).stopping_at(stop_at(1));
     replay.push_frame(frame());
-    assert!(replay.begin_dispatch().is_err(), "stops before dispatch 1");
-    assert_eq!(replay.stop_record(None), recorded);
+    let stop = replay
+        .begin_dispatch()
+        .expect_err("stops before dispatch 1");
+    assert_eq!(replay.stop_record(stop, None), Some(recorded));
 }
 
 fn exec_dispatch_with_nested(run: &mut Exec<'_>) {

@@ -6,15 +6,15 @@
 //! definitions; none is read from a product run.
 #![allow(dead_code)] // Each test uses a different part of this module.
 
-use filament_checked::node::NodeId;
 use filament_checked::NodeKind;
+use filament_checked::node::NodeId;
 use filament_eval::{Evaluation, FamilyOutcome};
 use filament_exact::{
     ArithmeticOperator, Decimal, DecimalType, Integer, IntegerInterval, Outcome, Rational,
     RationalDomain, RoundingMode, SemanticStop, Stop, Undefined, Value, ValueType,
 };
 
-use super::term::{bounds, completed_int, copy_type, interval, key, storage, Body};
+use super::term::{Body, bounds, completed_int, copy_type, interval, key, storage};
 
 /// The rational `n/d` in lowest terms.
 pub fn rat(n: i64, d: i64) -> Rational {

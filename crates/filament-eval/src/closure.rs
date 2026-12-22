@@ -8,11 +8,11 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::EnvironmentFailure;
 use filament_semantic_value::location::ExpressionLocation;
 
+use crate::LiveContext;
 use crate::body::{BodyFailure, Transition};
 use crate::exec::Exec;
 use crate::result::{CallFailure, Evaluation};
 use crate::signature::Signature;
-use crate::LiveContext;
 
 /// Why a body's nested request failed validation (FR-262).
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -9,22 +9,22 @@
 
 use alloc::vec::Vec;
 
-use filament_checked::node::CheckedNode;
 use filament_checked::NodeKind;
+use filament_checked::node::CheckedNode;
 use filament_exact::{
-    compare_ieee, evaluate_decimal, evaluate_ieee, evaluate_rational_arithmetic, ieee_to_exact,
     ArithmeticOperator, Bounds, Decimal, DecimalOperation, DecimalResult, DecimalType,
     IeeeComparison, IeeeOperation, IeeeResult, IeeeValue, Integer, Outcome, Quantity, Rational,
-    RationalArithmetic, RoundingMode, Stop, StorageBudget, Value, ValueType,
+    RationalArithmetic, RoundingMode, Stop, StorageBudget, Value, ValueType, compare_ieee,
+    evaluate_decimal, evaluate_ieee, evaluate_rational_arithmetic, ieee_to_exact,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::loss::{LocatedLoss, ValueLoss};
 use filament_semantic_value::quantity::{
-    convert_quantity, evaluate_quantity, ConvertedValue, QuantityFactor, QuantityOperation,
-    QuantityTarget, UnitQuantity, UnitTable,
+    ConvertedValue, QuantityFactor, QuantityOperation, QuantityTarget, UnitQuantity, UnitTable,
+    convert_quantity, evaluate_quantity,
 };
 
-use super::machine::{fault, map_outcome, or_stop, Flow, Machine};
+use super::machine::{Flow, Machine, fault, map_outcome, or_stop};
 use crate::exec::Exec;
 
 /// Whether this family evaluates `kind`.

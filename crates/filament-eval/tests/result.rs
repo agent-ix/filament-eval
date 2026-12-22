@@ -6,8 +6,8 @@ mod support;
 use filament_eval::{CallFailure, EvalOutcome, FamilyOutcome, FamilyResult};
 use filament_exact::{Cancel, CancelCause, Outcome, Stop, Value};
 use filament_semantic_value::call::InputRefusal;
-use filament_semantic_value::catalog::projection::incomplete_fields;
 use filament_semantic_value::catalog::CatalogCode;
+use filament_semantic_value::catalog::projection::incomplete_fields;
 use filament_semantic_value::catalog::{Category, InternalFault};
 use filament_semantic_value::incomplete::UnavailableObservation;
 use filament_semantic_value::supplied_stop::{
@@ -183,4 +183,15 @@ fn a_genuine_kernel_stop_retains_its_original_record() {
         panic!("a kernel stop remains a kernel result: {result:?}");
     };
     assert_eq!(carried, expected);
+}
+
+#[trace("FR-286-AC-5")]
+#[test]
+fn a_canonical_stop_passes_through_s6a_without_kernel_reconstruction() {
+    let record = filament_exact::StopRecord::search_limit("search.max_states", 7, 8);
+    let result = FamilyOutcome::<Value>::from(EvalOutcome::Stopped(record.clone()));
+    let FamilyOutcome::Stopped(carried) = result else {
+        panic!("a canonical stop remains canonical: {result:?}");
+    };
+    assert_eq!(carried, record);
 }

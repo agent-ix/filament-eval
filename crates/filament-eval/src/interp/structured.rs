@@ -15,17 +15,17 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use filament_canonical::{Node, NodeRef};
-use filament_checked::node::{CheckedNode, IndexedKind, StepIdentityMember};
 use filament_checked::NodeKind;
+use filament_checked::node::{CheckedNode, IndexedKind, StepIdentityMember};
 use filament_exact::{
-    compare_keys, Bounds, FieldValue, OptionValue, Outcome, PathSegmentView, Undefined, Value,
+    Bounds, FieldValue, OptionValue, Outcome, PathSegmentView, Undefined, Value, compare_keys,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::CompositeShape;
 use ix_trace_rs::implements;
 
 use super::dispatch::{control_kinds, integer_kinds, record_kinds};
-use super::machine::{copied, fault, stop, undefined, Flow, Machine, Stop};
+use super::machine::{Flow, Machine, Stop, copied, fault, stop, undefined};
 use crate::cause::{StepIdentityProjectRefusal, StepIdentityProjectRefused};
 use crate::exec::Exec;
 use crate::result::{FamilyOutcome, FamilyResult};
@@ -189,7 +189,7 @@ pub fn project_step_identity(
     result_type: &filament_exact::ValueType,
     exec: &Exec<'_>,
 ) -> Result<Outcome<Value>, StepIdentityProjectRefused> {
-    use filament_canonical::{read, Limits};
+    use filament_canonical::{Limits, read};
     let refuse = |reason| StepIdentityProjectRefused { reason };
     let bytes = identity_bytes(operand, "delivery")
         .ok_or_else(|| refuse(StepIdentityProjectRefusal::NotDelivery))?;

@@ -5,8 +5,8 @@
 //! [`family`] is an exhaustive match with no wildcard arm, so a node kind
 //! added to `filament-checked` does not compile until it is placed here.
 
-use filament_checked::node::CheckedNode;
 use filament_checked::NodeKind;
+use filament_checked::node::CheckedNode;
 use filament_semantic_value::catalog::InternalFault;
 
 use super::machine::{Flow, Machine};

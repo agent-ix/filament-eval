@@ -18,20 +18,20 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-use filament_checked::node::{CheckedNode, Visit};
 use filament_checked::NodeKind;
+use filament_checked::node::{CheckedNode, Visit};
 use filament_exact::{
-    compare_keys, form, form_grouped, member_equal, CollectionKind, CollectionType,
-    CollectionValue, Integer, IntegerInterval, LimitKind, Needed, Outcome, Refusal, SemanticStop,
-    Stop as KernelStop, Undefined, Value, ValueArc, ValueType,
+    CollectionKind, CollectionType, CollectionValue, Integer, IntegerInterval, LimitKind, Needed,
+    Outcome, Refusal, SemanticStop, Stop as KernelStop, Undefined, Value, ValueArc, ValueType,
+    compare_keys, form, form_grouped, member_equal,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::incomplete::UnavailableObservation;
 
-use crate::collection::{drop_first, remove_one, RemovalOutcome};
+use crate::collection::{RemovalOutcome, drop_first, remove_one};
 use crate::result::{FamilyOutcome, FamilyResult};
 
-use super::machine::{copied, fault, map_outcome, or_stop, stop, undefined, Flow, Machine, Stop};
+use super::machine::{Flow, Machine, Stop, copied, fault, map_outcome, or_stop, stop, undefined};
 
 /// The first phase of a fold's visit loop: phase `LOOP + k` continues after the
 /// step of occurrence `k` has completed.
@@ -567,7 +567,7 @@ fn record(
                     other => {
                         return Ok(Some(
                             machine.finish(node, map_outcome(other, Value::Integer)),
-                        ))
+                        ));
                     }
                 }
             } else {
@@ -608,7 +608,7 @@ fn sum_occurrence(
                 other => {
                     return Ok(Some(
                         machine.finish(node, map_outcome(other, Value::Integer)),
-                    ))
+                    ));
                 }
             }
         }
@@ -719,7 +719,7 @@ fn finish_query(
                             Refusal::IntegerOutOfDomain { .. },
                         ))) => return Ok(stop(node, undefined(Undefined::SumOutOfDomain))),
                         other => {
-                            return Ok(machine.finish(node, map_outcome(other, Value::Integer)))
+                            return Ok(machine.finish(node, map_outcome(other, Value::Integer)));
                         }
                     }
                 }

@@ -14,15 +14,15 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use filament_checked::node::CheckedNode;
 use filament_checked::NodeKind;
+use filament_checked::node::CheckedNode;
 use filament_semantic_value::catalog::InternalFault;
 
 use crate::body::ChildRequest;
 use crate::cause::{ProtocolReferenceUnsupported, StepReadNoProtocolPosition};
 use crate::result::{FamilyOutcome, FamilyResult};
 
-use super::machine::{fault, Flow, Machine, Stop};
+use super::machine::{Flow, Machine, Stop, fault};
 
 /// Whether this family evaluates `kind`. Every kind is named, so a new
 /// checked node kind does not compile until it is placed here.

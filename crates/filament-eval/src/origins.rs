@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checked occurrence provenance carried through an evaluation session.
 
+use filament_checked::CheckedGraph;
 use filament_checked::model::node_keys::NodeKeyTable;
 use filament_checked::model::occurrence::OccurrenceMap;
 use filament_checked::node::CheckedNode;
-use filament_checked::CheckedGraph;
 use filament_exact::{Bounds, Location, NodeKey, Origin, StorageBudget};
 use filament_semantic_value::location::ExpressionLocation;
 

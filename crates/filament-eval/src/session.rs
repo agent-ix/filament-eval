@@ -9,16 +9,16 @@ use alloc::vec::Vec;
 use core::mem;
 
 use filament_exact::{
-    evaluate_integer_arithmetic, Integer, IntegerArithmetic, LimitKind, Location, NodeKey, Outcome,
-    Stop, StorageLease, Value,
+    Integer, IntegerArithmetic, LimitKind, Location, NodeKey, Outcome, Stop, StorageLease, Value,
+    evaluate_integer_arithmetic,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
 
-use crate::body::{settle, Body, BodyFailure, ChildRequest, Resume, Transition};
+use crate::body::{Body, BodyFailure, ChildRequest, Resume, Transition, settle};
 use crate::closure::{BindFailure, CheckedClosure, RequestRefusal};
 use crate::exec::{Exec, FrameRecord};
-use crate::live_context::{live_need, LiveContext};
+use crate::live_context::{LiveContext, live_need};
 use crate::registry::Bindings;
 use crate::result::{CallFailure, Evaluation, FamilyOutcome};
 
@@ -257,7 +257,7 @@ impl<'a, 'e, C: CheckedClosure> Session<'a, 'e, C> {
                             return Err(CallFailure::Fault(InternalFault::new(
                                 "filament-eval",
                                 "unwinding-input-changed",
-                            )))
+                            )));
                         }
                     }
                 }
@@ -280,12 +280,18 @@ impl<'a, 'e, C: CheckedClosure> Session<'a, 'e, C> {
                 self.entry = Some(Entry::Request(request, call_site));
             }
             Transition::Done(mut evaluation) => {
-                if !is_completed(&evaluation) && evaluation.stop.is_none() {
-                    // The frames the body held open when its stop arose, not
-                    // those it closed before returning.
-                    self.exec.set_carried(index, context.frames_at_stop());
-                    let site = self.exec.innermost_site();
-                    evaluation.stop = Some(Box::new(self.exec.stop_record(site)));
+                if evaluation.stop.is_none() {
+                    let stop = match &evaluation.outcome {
+                        FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => Some(stop.clone()),
+                        _ => None,
+                    };
+                    if let Some(stop) = stop {
+                        // The frames the body held open when its stop arose, not
+                        // those it closed before returning.
+                        self.exec.set_carried(index, context.frames_at_stop());
+                        let site = self.exec.innermost_site();
+                        evaluation.stop = self.exec.stop_record(stop, site).map(Box::new);
+                    }
                 }
                 if is_live_occurrence_stop(&evaluation) {
                     // FR-013 item 9: the stop ends the application, with the
@@ -518,11 +524,12 @@ fn located(
     site: Option<ExpressionLocation>,
     location: Option<Location>,
 ) -> Evaluation {
+    let stop_record = exec.stop_record(stop.clone(), location).map(Box::new);
     Evaluation {
         outcome: FamilyOutcome::Evaluated(Outcome::Stopped(stop)),
         location: site,
         losses: Vec::new(),
-        stop: Some(Box::new(exec.stop_record(location))),
+        stop: stop_record,
         peak_live_occurrences: 0,
     }
 }

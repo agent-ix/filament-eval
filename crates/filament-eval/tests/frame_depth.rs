@@ -9,13 +9,20 @@ use filament_eval::{Admission, Evaluation, Registry, SessionLimits, StopAtStep};
 use filament_exact::CancelCause;
 use ix_trace_rs::trace;
 use support::{
-    boom, bounds, completed_depth, count, exec, host_a, host_b, int, int_signature, ranged,
-    recursive_undefined, Counts, Echo, Finish, Relay, Toy,
+    Counts, Echo, Finish, Relay, Toy, boom, bounds, completed_depth, count, exec, host_a, host_b,
+    int, int_signature, ranged, recursive_undefined,
 };
 
 /// The depth a stopped evaluation reports: callers above the originating frame.
 fn reports_depth(evaluation: &Evaluation, depth: u32) -> bool {
-    evaluation.stop.as_ref().expect("a stop record").depth == depth
+    evaluation
+        .stop
+        .as_ref()
+        .expect("a stop record")
+        .call_stack
+        .len()
+        .saturating_sub(1)
+        == depth as usize
 }
 
 #[trace("TC-004", "FR-012-AC-1")]

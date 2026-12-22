@@ -21,9 +21,9 @@ use filament_semantic_value::supplied_stop::{
 use ix_trace_rs::implements;
 
 use crate::body::BodyFailure;
-use crate::exec::StopRecord;
 use crate::prepare_limit::PrepareLimitReached;
 use crate::unsupported::UnsupportedEntry;
+use filament_exact::StopRecord;
 
 /// ADR-013 O-16: a family's own evaluation-time result. `Refused`, category
 /// `refusal`, holds a family-owned refusal cause; `Undefined`, category
@@ -53,6 +53,8 @@ pub enum FamilyResult {
 pub enum EvalOutcome<T> {
     /// The kernel evaluation outcome, unchanged.
     Kernel(Outcome<T>),
+    /// A canonical FR-286 stop produced without reconstructing a kernel stop.
+    Stopped(StopRecord),
     /// A family-owned refusal, undefined or semantic incomplete result.
     Family(FamilyResult),
 }
@@ -64,6 +66,8 @@ pub enum EvalOutcome<T> {
 pub enum FamilyOutcome<T> {
     /// The kernel evaluation outcome, unchanged.
     Evaluated(Outcome<T>),
+    /// A canonical FR-286 stop produced without reconstructing a kernel stop.
+    Stopped(StopRecord),
     /// The family ran and produced its own evaluation-time result.
     FamilyEvaluated(FamilyResult),
     /// FR-063: exists only so `--cfg seam_probe` makes every `match` over
@@ -80,6 +84,7 @@ impl<T> From<EvalOutcome<T>> for FamilyOutcome<T> {
     fn from(outcome: EvalOutcome<T>) -> Self {
         match outcome {
             EvalOutcome::Kernel(outcome) => Self::Evaluated(outcome),
+            EvalOutcome::Stopped(record) => Self::Stopped(record),
             EvalOutcome::Family(result) => Self::FamilyEvaluated(result),
         }
     }
@@ -212,6 +217,11 @@ pub enum CallFailure {
     /// other arm.
     #[error("supplied-value {phase} reached the unqualified {family:?} helper", phase = .0.context.phase.as_str(), family = .0.family)]
     UnsupportedHelper(Box<UnsupportedHelperStop>),
+    /// The application reached a bound, deadline or cancellation stop.
+    /// Carries the canonical FR-286 record, including its shared cause,
+    /// setting, bound and needed shape.
+    #[error("the call stopped: {0:?}")]
+    Stopped(Box<StopRecord>),
     /// An entry the chosen execution backend cannot run (FR-294, FR-296).
     /// Category unsupported, catalog code `unimplemented_capability`. The
     /// interpreter returns it for an entry that reaches a node kind it does not
@@ -276,7 +286,7 @@ impl CallFailure {
                     Category::Incomplete
                 }
             },
-            Self::Cancelled(_) | Self::Storage { .. } => Category::Incomplete,
+            Self::Cancelled(_) | Self::Storage { .. } | Self::Stopped(_) => Category::Incomplete,
             Self::Supplied(stop) => match stop.cause {
                 SuppliedCause::Input { .. } => Category::Refusal,
                 SuppliedCause::Limit(_)
@@ -353,6 +363,18 @@ mod tests {
         };
         assert_eq!(record.locus, CallAdmissionLocus::Package);
         assert_eq!(record.record, diagnostic);
+    }
+
+    #[trace("FR-286-AC-5")]
+    #[test]
+    fn call_stopped_carries_the_canonical_record() {
+        let record = StopRecord::search_limit("search.max_states", 7, 8);
+        let failure = CallFailure::Stopped(Box::new(record.clone()));
+        assert_eq!(failure.category(), Category::Incomplete);
+        let CallFailure::Stopped(actual) = failure else {
+            panic!("expected a stopped call failure");
+        };
+        assert_eq!(*actual, record);
     }
 
     fn test_key(segment: &str, ordinal: u64) -> NodeKey {

@@ -53,14 +53,15 @@ mod signature;
 mod unsupported;
 
 pub use body::{
-    settle, settle_environment, Body, BodyFactory, BodyFailure, ChildRequest, Resume, Transition,
+    Body, BodyFactory, BodyFailure, ChildRequest, Resume, Transition, settle, settle_environment,
 };
 pub use cause::{
     PreconditionFailure, ProtocolReferenceUnsupported, ReferenceUnresolved, StateModelUndefined,
     StepIdentityProjectRefusal, StepIdentityProjectRefused, StepReadNoProtocolPosition,
 };
 pub use closure::{BindFailure, CheckedClosure, RequestRefusal};
-pub use exec::{Exec, FrameRecord, StopAtStep, StopRecord, StorageLimits, MAX_STACK_FRAMES};
+pub use exec::{Exec, FrameRecord, MAX_STACK_FRAMES, StopAtStep, StorageLimits};
+pub use filament_exact::StopRecord;
 pub use filament_semantic_value::admission::ObservationAdmission;
 pub use integer::modulo;
 pub use interp::structured::project_step_identity;
@@ -71,7 +72,7 @@ pub use result::{
     CallAdmissionFailure, CallAdmissionLocus, CallAdmissionRecord, CallFailure, EvalOutcome,
     Evaluation, FamilyOutcome, FamilyResult,
 };
-pub use session::{Progress, Session, SessionLimits, DEFAULT_LIVE_OCCURRENCES};
+pub use session::{DEFAULT_LIVE_OCCURRENCES, Progress, Session, SessionLimits};
 pub use signature::Signature;
 pub use unsupported::{
     EnvironmentRefusal, ExecutionBackendChoice, UnsupportedCause, UnsupportedEntry,

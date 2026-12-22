@@ -3,11 +3,11 @@
 
 mod support;
 
-use filament_eval::{Evaluation, Registry, SessionLimits, MAX_STACK_FRAMES};
+use filament_eval::{Evaluation, MAX_STACK_FRAMES, Registry, SessionLimits};
 use ix_trace_rs::trace;
-use support::{bounds, count, exec, int, native_nested_over, recursive_undefined, Toy};
+use support::{Toy, bounds, count, exec, int, native_nested_over, recursive_undefined};
 
-fn record_of(evaluation: &Evaluation) -> &filament_eval::StopRecord {
+fn record_of(evaluation: &Evaluation) -> &filament_exact::StopRecord {
     evaluation
         .stop
         .as_deref()
@@ -34,9 +34,9 @@ fn an_unresolved_origin_gives_no_location() {
     assert_eq!(record_of(&stopped).location, None);
 }
 
-#[trace("TC-009", "FR-020-AC-5")]
+#[trace("TC-009", "FR-020-AC-5", "FR-286-AC-5")]
 #[test]
-fn frames_are_capped_with_the_full_depth_reported() {
+fn the_canonical_call_stack_is_capped_at_its_frame_limit() {
     let b = bounds();
     let mut run = exec(&b);
     let mut registry = Registry::new(Toy::default());
@@ -52,15 +52,21 @@ fn frames_are_capped_with_the_full_depth_reported() {
         .run()
         .expect("an undefined body is an evaluation");
     let record = record_of(&stopped);
-    assert_eq!(record.frames.len(), MAX_STACK_FRAMES);
-    assert_eq!(record.depth, 299, "depth is not capped");
-    assert!(record
-        .frames
-        .iter()
-        .all(|frame| frame.callee.as_ref() == Some(&recursive_undefined())));
+    assert_eq!(record.call_stack.len(), MAX_STACK_FRAMES);
+    let recursive_name = recursive_undefined()
+        .to_identity_text(&bounds(), &support::workspace())
+        .expect("the recursive key renders")
+        .as_str()
+        .to_owned();
+    assert!(
+        record
+            .call_stack
+            .iter()
+            .all(|frame| frame.callee == recursive_name)
+    );
 }
 
-#[trace("TC-009", "FR-020-AC-5")]
+#[trace("TC-009", "FR-020-AC-5", "FR-286-AC-5")]
 #[test]
 fn the_frame_stack_returns_to_its_starting_height_after_a_terminal_result() {
     let b = bounds();
@@ -91,11 +97,10 @@ fn the_frame_stack_returns_to_its_starting_height_after_a_terminal_result() {
         .run()
         .expect("an undefined body is an evaluation");
     let record = record_of(&stopped);
-    assert_eq!(record.frames.len(), 4);
-    assert_eq!(record.depth, 3);
+    assert_eq!(record.call_stack.len(), 4);
 }
 
-#[trace("TC-009", "FR-020-AC-5")]
+#[trace("TC-009", "FR-020-AC-5", "FR-286-AC-5")]
 #[test]
 fn the_frame_stack_returns_to_its_starting_height_when_a_session_is_dropped() {
     let b = bounds();
@@ -132,16 +137,14 @@ fn the_frame_stack_returns_to_its_starting_height_when_a_session_is_dropped() {
         .expect("an undefined body is an evaluation");
     let record = record_of(&stopped);
     assert_eq!(
-        record.frames.len(),
+        record.call_stack.len(),
         3,
         "no frame of the dropped session remains"
     );
-    assert_eq!(record.depth, 2);
 }
 
-/// The outer frames are listed, and the depth counts the frame the outer body
-/// holds open inside the transition that begins the nested session.
-#[trace("TC-009", "FR-020-AC-5")]
+/// The canonical call stack lists the outer frames first.
+#[trace("TC-009", "FR-020-AC-5", "FR-286-AC-5")]
 #[test]
 fn a_stop_inside_a_nested_session_lists_the_outer_frames() {
     let b = bounds();
@@ -163,10 +166,12 @@ fn a_stop_inside_a_nested_session_lists_the_outer_frames() {
         .run()
         .expect("a live-occurrence stop is an evaluation");
     let record = record_of(&stopped);
-    let outermost = record.frames.last().expect("the outer frame is listed");
-    assert_eq!(outermost.callee.as_ref(), Some(&native_nested_over()));
-    assert_eq!(
-        record.depth, 1,
-        "the outer body's open frame is above the selected frame"
-    );
+    let outermost = record
+        .call_stack
+        .first()
+        .expect("the outer frame is listed");
+    let expected_name = native_nested_over()
+        .to_identity_text(&bounds(), &support::workspace())
+        .expect("the outer key renders");
+    assert_eq!(outermost.callee, expected_name.as_str());
 }

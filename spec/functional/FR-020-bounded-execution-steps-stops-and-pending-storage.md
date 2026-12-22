@@ -30,6 +30,10 @@ the same stop may depend on its value.
    session begun by a host body reborrows the same `Exec`. The storage bounds
    are parameters of `Exec` construction; `SessionLimits` carries no storage
    bound.
+   When a caller supplies one `StorageBudget` to `Exec::new_with_storage`, the
+   builder and pending paths SHALL share that budget's ledger. Their combined
+   live bytes SHALL be checked against the caller's bound, and a denial SHALL
+   report the caller budget's storage class and bound.
 
 ### Dispatches and steps
 
@@ -108,6 +112,7 @@ the same stop may depend on its value.
 | FR-020-AC-9 | `CheckedBody::checked_copy` equals its source node for node and shares its identity; every storage bound below the need is a `WorkspaceLimit` that leaves zero live bytes; the admitting bound covers the arena, the node names and the node locations held together, so it grows with the node count; a cancelled handle yields `Stopped(Cancelled)` with its cause. | Test (TC-009) |
 | FR-020-AC-10 | `ClauseOperation::checked_copy` and `OperationDeclaration::checked_copy` equal their source; every storage bound below the need is a `WorkspaceLimit` that leaves zero live bytes; the admitting bound covers the names, parameters and effect keys held together, so it grows with their count; a cancelled handle yields `Stopped(Cancelled)` with its cause. | Test (TC-009) |
 | FR-020-AC-11 | `CheckedTemporalClause::checked_copy`, `CheckedAggregateConditions::checked_copy` and `CheckedTemporalClauseNode::checked_copy` equal their source; every storage bound below the need is a `WorkspaceLimit` that leaves zero live bytes; the admitting bound covers the names, formula nodes, bodies, keys and claim entries held together, so it grows with their count; a cancelled handle yields `Stopped(Cancelled)` with its cause. | Test (TC-009) |
+| FR-020-AC-12 | With a caller-supplied `StorageBudget`, builder and pending reservations share its ledger; when their combined live bytes exceed the caller's bound, the denial reports that budget's storage class and bound, and releasing the live reservation returns the ledger to zero. | Test (TC-009) |
 
 ## Dependencies
 

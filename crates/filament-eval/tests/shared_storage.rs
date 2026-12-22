@@ -9,7 +9,7 @@ use filament_exact::{Needed, PhysicalStop, Stop, StorageBudget, StorageClass};
 use ix_trace_rs::trace;
 use term::NO_ORIGINS;
 
-#[trace("FR-020-AC-4")]
+#[trace("FR-020-AC-12")]
 #[test]
 fn pending_storage_uses_the_callers_shared_ledger() {
     let bounds = term::bounds();

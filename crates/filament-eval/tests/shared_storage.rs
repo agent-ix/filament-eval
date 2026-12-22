@@ -5,11 +5,13 @@
 mod term;
 
 use filament_eval::Exec;
-use filament_exact::{StorageBudget, StorageClass};
+use filament_exact::{Needed, PhysicalStop, Stop, StorageBudget, StorageClass};
+use ix_trace_rs::trace;
 use term::NO_ORIGINS;
 
+#[trace("FR-020-AC-4")]
 #[test]
-fn executions_built_from_one_budget_exhaust_it_together() {
+fn pending_storage_uses_the_callers_shared_ledger() {
     let bounds = term::bounds();
     let storage = StorageBudget::new(StorageClass::Builder, 10);
     let first = Exec::new_with_storage(&bounds, &NO_ORIGINS, storage.clone());
@@ -17,11 +19,18 @@ fn executions_built_from_one_budget_exhaust_it_together() {
 
     let held = first.builder().reserve(6).expect("first owner reserves");
     let stop = second
-        .builder()
+        .pending()
         .reserve(5)
-        .expect_err("the second owner shares the first ledger");
+        .expect_err("pending storage shares the caller's builder ledger");
 
-    assert!(matches!(stop, filament_exact::Stop::Physical(_)));
+    assert!(matches!(
+        stop,
+        Stop::Physical(PhysicalStop::WorkspaceLimit {
+            class: StorageClass::Builder,
+            bound: 10,
+            requested: Needed::Exact(11),
+        })
+    ));
     assert_eq!(storage.live(), 6);
     drop(held);
     assert_eq!(storage.live(), 0);

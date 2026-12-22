@@ -12,8 +12,8 @@ use alloc::vec::Vec;
 use core::num::NonZeroU64;
 
 use filament_exact::{
-    evaluate_integer_arithmetic, Bounds, Cancel, CancelCause, Integer, IntegerArithmetic,
-    IntegerInterval, Location, NodeKey, Outcome, Stop, StorageBudget, StorageClass,
+    Bounds, Cancel, CancelCause, Integer, IntegerArithmetic, IntegerInterval, Location, NodeKey,
+    Outcome, Stop, StorageBudget, StorageClass, evaluate_integer_arithmetic,
 };
 
 use crate::origins::CheckedOrigins;
@@ -129,6 +129,34 @@ impl<'e> Exec<'e> {
             origins,
             builder: StorageBudget::new(StorageClass::Builder, storage.builder_bytes),
             pending: StorageBudget::new(StorageClass::Pending, storage.pending_bytes),
+            steps: Steps {
+                next: 1,
+                current: 0,
+                stop_at: None,
+            },
+            frames: Vec::new(),
+            call_site: None,
+        }
+    }
+
+    /// Create an execution context that charges both builder and pending
+    /// storage to the caller's one live byte owner.
+    ///
+    /// `StorageBudget` clones share their ledger, so the evaluator and any
+    /// other execution context built from a clone of `storage` contend for
+    /// the same bound. This constructor does not create a storage budget.
+    #[must_use]
+    pub fn new_with_storage(
+        bounds: &'e Bounds,
+        origins: &'e dyn CheckedOrigins,
+        storage: StorageBudget,
+    ) -> Self {
+        Self {
+            bounds,
+            entry: Bounds::new(*bounds.limits(), Cancel::new()),
+            origins,
+            builder: storage.clone(),
+            pending: storage,
             steps: Steps {
                 next: 1,
                 current: 0,

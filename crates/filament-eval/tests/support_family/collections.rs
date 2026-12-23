@@ -6,17 +6,17 @@
 //! None is read from a product run.
 #![allow(dead_code)] // Each integration test uses a different part of this module.
 
-use filament_checked::NodeKind;
 use filament_checked::node::{NodeId, Visit};
+use filament_checked::NodeKind;
 use filament_eval::{Evaluation, FamilyOutcome, FamilyResult};
 use filament_exact::{
-    CardinalityBound, CollectionKind, CollectionType, Integer, MapType, Outcome, Value, ValueType,
-    form_collection, from_admitted_map,
+    form_collection, from_admitted_map, CardinalityBound, CollectionKind, CollectionType, Integer,
+    MapType, Outcome, Value, ValueType,
 };
 
 use filament_semantic_value::catalog::CatalogCode;
 
-use super::term::{Body, bounds, int, int_type, storage};
+use super::term::{bounds, int, int_type, storage, Body};
 
 /// An owned copy of `collection_type`.
 pub fn copy_collection_type(collection_type: &CollectionType) -> CollectionType {

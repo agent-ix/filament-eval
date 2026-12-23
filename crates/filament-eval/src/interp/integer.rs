@@ -6,16 +6,16 @@
 //! kernel call under the execution's bounds. The node's static type supplies
 //! the result domain.
 
-use filament_checked::NodeKind;
 use filament_checked::node::{Arithmetic, CheckedNode, IntegerDivisionOperator, OrderedKind};
+use filament_checked::NodeKind;
 use filament_exact::{
-    DivisionMember, Integer, IntegerArithmetic, IntegerDomain, IntegerInterval, OrderedOperands,
-    Outcome, Stop, Value, ValueType, divide, evaluate_integer_arithmetic, order_numbers,
+    divide, evaluate_integer_arithmetic, order_numbers, DivisionMember, Integer, IntegerArithmetic,
+    IntegerDomain, IntegerInterval, OrderedOperands, Outcome, Stop, Value, ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
 
 use super::dispatch::{control_kinds, integer_kinds, later_family_kinds, record_kinds};
-use super::machine::{Flow, Machine, fault, map_outcome};
+use super::machine::{fault, map_outcome, Flow, Machine};
 use crate::exec::Exec;
 
 /// Whether this family evaluates `kind`.

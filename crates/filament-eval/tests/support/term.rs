@@ -17,9 +17,9 @@ use filament_checked::node::{
     NodeId, OrderedKind,
 };
 use filament_checked::{CheckedBody, NodeKind};
-use filament_eval::interp::FunctionClosure;
 use filament_eval::interp::env::ClosureEnvironment;
 use filament_eval::interp::view::UnitView;
+use filament_eval::interp::FunctionClosure;
 use filament_eval::origins::CheckedOriginMaps;
 use filament_eval::{CallFailure, Evaluation, Exec, Registry, SessionLimits, StorageLimits};
 use filament_exact::{

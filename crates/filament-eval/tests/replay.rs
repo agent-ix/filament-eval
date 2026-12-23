@@ -10,8 +10,8 @@
 mod support;
 
 use std::num::NonZeroU64;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use filament_eval::{
     Admission, Body, BodyFactory, BodyFailure, ChildRequest, Evaluation, Exec, FamilyOutcome,
@@ -20,8 +20,8 @@ use filament_eval::{
 use filament_exact::{Cancel, CancelCause, NodeKey, Outcome, Stop};
 use ix_trace_rs::trace;
 use support::{
-    Counts, Echo, Finish, Relay, Toy, bounds, bounds_with, count, exec, host_a, int, int_signature,
-    ranged, root_site, site,
+    bounds, bounds_with, count, exec, host_a, int, int_signature, ranged, root_site, site, Counts,
+    Echo, Finish, Relay, Toy,
 };
 
 /// What a tripping body does.
@@ -210,15 +210,8 @@ fn replay(mode: Mode, cause: CancelCause, recorded: &Evaluation) -> (Evaluation,
         Admission::Accepted
     );
     let unobserving = bounds();
-    let step = NonZeroU64::new(
-        recorded
-            .stop
-            .as_ref()
-            .expect("a record")
-            .steps
-            .expect("a recorded stop has a dispatch number"),
-    )
-    .expect("a recorded stop belongs to a dispatch");
+    let step = NonZeroU64::new(recorded.stop.as_ref().expect("a record").steps)
+        .expect("a recorded stop belongs to a dispatch");
     let mut run = exec(&unobserving).stopping_at(StopAtStep { step, cause });
     let evaluation = registry
         .begin_call(
@@ -244,7 +237,19 @@ fn cancelled(evaluation: &Evaluation) -> Option<CancelCause> {
 fn assert_replays(mode: Mode, cause: CancelCause) {
     let (recorded, recorded_begun) = record(mode, cause);
     assert_eq!(cancelled(&recorded), Some(cause), "the cause is unchanged");
-    assert!(recorded.stop.is_some(), "a stop carries its record");
+    let canonical = recorded
+        .stop
+        .as_ref()
+        .and_then(|record| record.canonical.as_ref())
+        .expect("a cancellation carries its canonical record");
+    assert!(
+        !canonical.call_stack.is_empty()
+            && canonical
+                .call_stack
+                .iter()
+                .all(|frame| frame.callee != "<unrendered-frame>"),
+        "a tripped handle still names every frame"
+    );
     let (replayed, replayed_begun) = replay(mode, cause, &recorded);
     assert_eq!(cancelled(&replayed), Some(cause));
     assert_eq!(
@@ -331,14 +336,7 @@ fn stop_at_step_one_stops_before_the_first_effect() {
     assert_eq!(cancelled(&evaluation), Some(CancelCause::Deadline));
     assert_eq!(evaluation.location, Some(root_site(&host_a())));
     assert_eq!(counts.resumed(), 0, "the root body never resumed");
-    assert_eq!(
-        evaluation
-            .stop
-            .expect("a record")
-            .steps
-            .expect("the stop records its dispatch"),
-        1
-    );
+    assert_eq!(evaluation.stop.expect("a record").steps, 1);
 }
 
 #[trace("TC-009", "FR-020-AC-2")]
@@ -372,11 +370,7 @@ fn a_cancel_before_the_first_dispatch_reports_step_one_and_replays_with_step_one
         .expect("a cancelled dispatch is an evaluation");
     assert_eq!(cancelled(&recorded), Some(CancelCause::Requested));
     let record = recorded.stop.as_ref().expect("a record");
-    assert_eq!(
-        record.steps.expect("a recorded dispatch"),
-        1,
-        "no stop reports step 0"
-    );
+    assert_eq!(record.steps, 1, "no stop reports step 0");
 
     let mut registry = Registry::new(Toy::default());
     let relay = Relay {
@@ -390,7 +384,7 @@ fn a_cancel_before_the_first_dispatch_reports_step_one_and_replays_with_step_one
     );
     let unobserving = bounds();
     let mut run = exec(&unobserving).stopping_at(StopAtStep {
-        step: NonZeroU64::new(record.steps.expect("a recorded dispatch")).expect("one"),
+        step: NonZeroU64::new(record.steps).expect("one"),
         cause: CancelCause::Requested,
     });
     let replayed = registry

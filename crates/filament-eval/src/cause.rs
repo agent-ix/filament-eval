@@ -8,8 +8,8 @@ use alloc::vec::Vec;
 
 use filament_exact::ObjectReference;
 use filament_semantic_value::catalog::{
-    CatalogCode, CatalogCoded, STATE_MODEL_CATALOG_PREFIX, UndefinedCoded, UndefinedReason,
-    UndefinedRecord, render_identity,
+    render_identity, CatalogCode, CatalogCoded, UndefinedCoded, UndefinedReason, UndefinedRecord,
+    STATE_MODEL_CATALOG_PREFIX,
 };
 
 /// The `precondition-false` payload (`native-diagnostics.md`): the called

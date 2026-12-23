@@ -6,8 +6,8 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use filament_checked::NodeKind;
 use filament_checked::node::CheckedNode;
+use filament_checked::NodeKind;
 use filament_exact::{NodeKey, Value};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;

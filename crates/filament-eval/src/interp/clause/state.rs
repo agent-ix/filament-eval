@@ -6,10 +6,10 @@ use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use filament_checked::CheckedBody;
 use filament_checked::model::expression::CheckedExpression;
 use filament_checked::model::observation::Observation;
 use filament_checked::node::NodeId;
+use filament_checked::CheckedBody;
 use filament_exact::{Stop, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;

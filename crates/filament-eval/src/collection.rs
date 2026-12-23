@@ -7,8 +7,8 @@ use filament_semantic_value::incomplete::UnavailableObservation;
 use ix_trace_rs::implements;
 
 use filament_exact::{
-    CardinalityBound, CollectionKind, CollectionType, CollectionValue, EmptyCardinalityBound,
-    IllTyped, IllTypedCause, Outcome, Stop, Value, compare_keys, form_grouped, member_equal,
+    compare_keys, form_grouped, member_equal, CardinalityBound, CollectionKind, CollectionType,
+    CollectionValue, EmptyCardinalityBound, IllTyped, IllTypedCause, Outcome, Stop, Value,
 };
 use filament_semantic_value::declaration::{EnvironmentError, EnvironmentFailure, TypeEnvironment};
 

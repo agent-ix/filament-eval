@@ -12,11 +12,13 @@ use alloc::vec::Vec;
 use core::num::NonZeroU64;
 
 use filament_exact::{
-    Bounds, CallFrame, Cancel, CancelCause, Integer, IntegerArithmetic, IntegerInterval, Location,
-    NodeKey, Outcome, Stop, StopRecord, StorageBudget, StorageClass, evaluate_integer_arithmetic,
+    evaluate_integer_arithmetic, Bounds, CallFrame, Cancel, CancelCause, Integer,
+    IntegerArithmetic, IntegerInterval, Location, NodeKey, Outcome, PhysicalStop, Stop,
+    StopRecord as CanonicalStop, StorageBudget, StorageClass,
 };
 
 use crate::origins::CheckedOrigins;
+use crate::result::FamilyOutcome;
 
 /// How many of the innermost frames a stop record lists.
 pub const MAX_STACK_FRAMES: usize = 128;
@@ -59,6 +61,29 @@ pub struct FrameRecord {
     /// The checked call site that entered the frame, or `None` for the root
     /// call, a host body's call and a site the origin tables do not resolve.
     pub site: Option<Location>,
+}
+
+/// Where and when a non-completed evaluation stopped.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StopRecord {
+    /// The checked location of the node of the stopped dispatch, or `None`
+    /// when the origin tables do not resolve it.
+    pub location: Option<Location>,
+    /// The innermost [`MAX_STACK_FRAMES`] frames, innermost first.
+    pub frames: Vec<FrameRecord>,
+    /// The number of call frames open above the selected application's own
+    /// frame when the stop arose (FR-012), counting the outer frames of an
+    /// enclosing execution.
+    pub depth: u32,
+    /// The number of the dispatch the stop belongs to; only a root
+    /// live-occurrence denial, which precedes every dispatch, reports 0.
+    /// Diagnostic only: it is read to replay one recorded
+    /// stop on the same build and for nothing else.
+    pub steps: u64,
+    /// The FR-286 canonical record of a bound, deadline or cancellation stop;
+    /// `None` for a semantic refusal, a physical failure and a family result,
+    /// which have no FR-286 cause.
+    pub canonical: Option<CanonicalStop>,
 }
 
 #[derive(Debug)]
@@ -301,35 +326,76 @@ impl<'e> Exec<'e> {
     /// of the dispatch the stop is attributed to: the last one begun, or the
     /// one last restored with [`Self::set_current_step`] (0 before any).
     #[must_use]
-    pub fn stop_record(&self, stop: Stop, location: Option<Location>) -> Option<StopRecord> {
-        let storage_setting = match &stop {
-            Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit {
+    pub fn stop_record(&self, location: Option<Location>) -> StopRecord {
+        let open = self
+            .frames
+            .iter()
+            .fold(0_u64, |total, entry| total.saturating_add(entry.carried));
+        let depth = open.saturating_add(self.frames.len().saturating_sub(1) as u64);
+        StopRecord {
+            location,
+            frames: self
+                .frames
+                .iter()
+                .rev()
+                .take(MAX_STACK_FRAMES)
+                .map(|entry| entry.record.clone())
+                .collect(),
+            depth: u32::try_from(depth).unwrap_or(u32::MAX),
+            steps: self.steps.current,
+            canonical: None,
+        }
+    }
+
+    /// [`Self::stop_record`] for a non-completed `outcome`, carrying its
+    /// FR-286 canonical record when the outcome is a bound, deadline or
+    /// cancellation stop: the cause, setting, bound and needed shape, the
+    /// location, the call stack outermost first and the dispatch number. A
+    /// semantic refusal, a physical failure and a family result have none.
+    #[must_use]
+    pub fn stop_record_of<T>(
+        &self,
+        outcome: &FamilyOutcome<T>,
+        location: Option<Location>,
+    ) -> StopRecord {
+        let mut record = self.stop_record(location.clone());
+        if let FamilyOutcome::Evaluated(Outcome::Stopped(stop)) = outcome {
+            record.canonical = self.canonical_record(stop, location);
+        }
+        record
+    }
+
+    /// Callee names render under the never-tripped entry bounds and a storage
+    /// owner of their own, so a stop that tripped the cancellation handle or
+    /// exhausted the builder still names every frame.
+    fn canonical_record(&self, stop: &Stop, location: Option<Location>) -> Option<CanonicalStop> {
+        let storage_setting = match stop {
+            Stop::Physical(PhysicalStop::WorkspaceLimit {
                 class: StorageClass::Builder,
                 ..
             }) => "storage.builder_bytes",
             _ => "storage.session_bytes",
         };
-        let mut record = StopRecord::from_kernel(stop, storage_setting).ok()?;
-        record.location = location;
+        let mut canonical = CanonicalStop::from_kernel(stop.clone(), storage_setting).ok()?;
+        let names = StorageBudget::new(StorageClass::Workspace, u64::MAX / 2);
         let first = self.frames.len().saturating_sub(MAX_STACK_FRAMES);
-        record.call_stack = self.frames[first..]
+        canonical.location = location;
+        canonical.call_stack = self.frames[first..]
             .iter()
             .map(|entry| CallFrame {
                 callee: entry.record.callee.as_ref().map_or_else(
                     || "<expression>".into(),
                     |callee| {
-                        callee
-                            .to_identity_text(self.bounds, &self.builder)
-                            .map_or_else(
-                                |_| "<unrendered-frame>".into(),
-                                |text| text.as_str().into(),
-                            )
+                        callee.to_identity_text(&self.entry, &names).map_or_else(
+                            |_| "<unrendered-frame>".into(),
+                            |text| text.as_str().into(),
+                        )
                     },
                 ),
                 location: entry.record.site.clone(),
             })
             .collect();
-        record.steps = Some(self.steps.current);
-        Some(record)
+        canonical.steps = Some(self.steps.current);
+        Some(canonical)
     }
 }

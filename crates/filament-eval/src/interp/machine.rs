@@ -12,17 +12,17 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::mem;
 
-use filament_checked::CheckedBody;
 use filament_checked::model::expression::CheckedExpression;
 use filament_checked::node::{CheckedNode, NodeId};
+use filament_checked::CheckedBody;
 use filament_exact::{Outcome, SemanticStop, Stop as KernelStop, StorageLease, Undefined, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::loss::LocatedLoss;
 
-use crate::body::{BodyFailure, ChildRequest, Transition, settle};
+use crate::body::{settle, BodyFailure, ChildRequest, Transition};
 use crate::exec::Exec;
-use crate::origins::{OriginScope, checked_location};
+use crate::origins::{checked_location, OriginScope};
 use crate::result::{Evaluation, FamilyOutcome};
 
 use super::clause::{ClauseState, ClauseTask};
@@ -401,17 +401,12 @@ fn end_frame(
         machine.exec.entry_bounds(),
         machine.exec.builder(),
     );
-    let stop_record = match &outcome {
-        FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => {
-            machine.exec.stop_record(stop.clone(), at)
-        }
-        _ => None,
-    };
+    let record = machine.exec.stop_record_of(&outcome, at);
     Ok(Transition::Done(Evaluation {
         outcome,
         location: Some(location),
         losses: Vec::new(),
-        stop: stop_record.map(alloc::boxed::Box::new),
+        stop: Some(alloc::boxed::Box::new(record)),
         peak_live_occurrences: 0,
     }))
 }

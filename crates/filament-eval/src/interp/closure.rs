@@ -25,7 +25,7 @@ use super::clause;
 use super::coverage::{self, Entry, Unhandled};
 use super::env::ValueEnvironment;
 use super::input::InterpInput;
-use super::machine::{self, Machine, Source, State, Task, Work, fault};
+use super::machine::{self, fault, Machine, Source, State, Task, Work};
 use super::view::UnitView;
 
 /// Where a function of the closure lives.

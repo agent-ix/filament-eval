@@ -13,10 +13,10 @@ use filament_eval::{
 use filament_exact::{CancelCause, Integer, LimitKind, Needed, Outcome, Stop, Value};
 use ix_trace_rs::trace;
 use support::{
-    Toy, add, bounds, completed_int, dups, exec, host_b, int, live_child_three, live_child_two,
+    add, bounds, completed_int, dups, exec, host_b, int, live_child_three, live_child_two,
     live_done_three, live_done_two, native_carry_call, native_chain, native_nested_fit,
     native_nested_over, native_peak_then_call, nested_fit_child, nested_over_child,
-    signature_of_arity, site,
+    signature_of_arity, site, Toy,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -252,16 +252,7 @@ fn live_stop(evaluation: &Evaluation, bound: u64, consumed: u64, next: u64) {
 
 /// The callers above the frame a stopped evaluation arose in.
 fn depth(evaluation: &Evaluation) -> u32 {
-    u32::try_from(
-        evaluation
-            .stop
-            .as_ref()
-            .expect("a stop record")
-            .call_stack
-            .len()
-            .saturating_sub(1),
-    )
-    .expect("call depth fits u32")
+    evaluation.stop.as_ref().expect("a stop record").depth
 }
 
 #[trace("TC-005", "FR-013-AC-8")]

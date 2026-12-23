@@ -11,14 +11,14 @@
 
 use alloc::boxed::Box;
 
-use filament_checked::NodeKind;
 use filament_checked::node::CheckedNode;
-use filament_exact::{Value, ValueType, form};
+use filament_checked::NodeKind;
+use filament_exact::{form, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use ix_trace_rs::implements;
 
 use crate::interp::env::ObservedRead;
-use crate::interp::machine::{Flow, Machine, Stop, fault};
+use crate::interp::machine::{fault, Flow, Machine, Stop};
 use crate::result::{FamilyOutcome, FamilyResult};
 
 use super::causes::HistoryUnresolved;

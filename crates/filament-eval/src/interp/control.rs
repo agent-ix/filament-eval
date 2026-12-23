@@ -6,15 +6,15 @@
 //! that run no kernel operation; a connective evaluates through the kernel's
 //! bounded Boolean entry.
 
-use filament_checked::NodeKind;
 use filament_checked::node::{CheckedNode, Connective};
-use filament_exact::{BooleanConnective, Integer, Value, evaluate_boolean};
+use filament_checked::NodeKind;
+use filament_exact::{evaluate_boolean, BooleanConnective, Integer, Value};
 use filament_semantic_value::catalog::InternalFault;
 
 use crate::body::ChildRequest;
 
 use super::dispatch::{control_kinds, integer_kinds, later_family_kinds, record_kinds};
-use super::machine::{Flow, Machine, fault, map_outcome};
+use super::machine::{fault, map_outcome, Flow, Machine};
 
 /// Whether this family evaluates `kind`.
 pub(crate) fn handles(kind: &NodeKind) -> bool {

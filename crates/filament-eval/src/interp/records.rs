@@ -8,14 +8,14 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use filament_checked::NodeKind;
 use filament_checked::node::{CheckedNode, RecordSlot};
+use filament_checked::NodeKind;
 use filament_exact::{Bounds, OptionValue, Outcome, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{CompositeShape, FieldExpression};
 
 use super::dispatch::{control_kinds, integer_kinds, later_family_kinds, record_kinds};
-use super::machine::{Flow, Machine, fault};
+use super::machine::{fault, Flow, Machine};
 
 /// Whether this family evaluates `kind`.
 pub(crate) fn handles(kind: &NodeKind) -> bool {

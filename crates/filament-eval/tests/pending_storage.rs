@@ -13,11 +13,11 @@ mod support;
 #[path = "support/term.rs"]
 mod term;
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
-use filament_checked::NodeKind;
 use filament_checked::node::Arithmetic;
+use filament_checked::NodeKind;
 use filament_eval::{
     Admission, Body, BodyFactory, BodyFailure, CallFailure, Evaluation, Exec, FamilyOutcome,
     LiveContext, Progress, Registry, Resume, SessionLimits, Signature, StorageLimits, Transition,
@@ -28,7 +28,7 @@ use filament_exact::{
 };
 use filament_semantic_value::loss::LocatedLoss;
 use ix_trace_rs::trace;
-use support::{NO_ORIGINS, Toy, bounds, count, int, recursive_undefined};
+use support::{bounds, count, int, recursive_undefined, Toy, NO_ORIGINS};
 
 /// Run `count(depth)` with `pending_bytes` of pending storage; the result and
 /// the pending bytes still live afterwards.
@@ -217,10 +217,7 @@ fn measure_need(run: impl Fn(u64) -> (Run, u64)) -> (u64, Evaluation) {
         .stop
         .as_ref()
         .expect("a denial carries a stop record");
-    assert!(
-        record.steps.expect("a denial records its dispatch") >= 1,
-        "the denial belongs to a dispatch"
-    );
+    assert!(record.steps >= 1, "the denial belongs to a dispatch");
     assert_eq!(live, 0, "no live bytes after a stop");
     (need, at.expect("completed"))
 }

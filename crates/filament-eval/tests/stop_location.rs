@@ -11,16 +11,15 @@ use filament_checked::node::{CheckedNode, NodeId};
 use filament_eval::origins::{CheckedOrigins, OriginScope};
 use filament_eval::{
     Body, BodyFactory, BodyFailure, CallFailure, Evaluation, Exec, FamilyOutcome, LiveContext,
-    Resume, SessionLimits, Signature, StopAtStep, StorageLimits, Transition,
+    Resume, SessionLimits, Signature, StopAtStep, StopRecord, StorageLimits, Transition,
 };
 use filament_exact::{
-    Cancel, CancelCause, IeeeFlag, NodeKey, Origin, Outcome, PhysicalStop, Role, Stop, StopRecord,
-    ValueType,
+    Cancel, CancelCause, IeeeFlag, NodeKey, Origin, Outcome, PhysicalStop, Role, Stop, ValueType,
 };
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use filament_semantic_value::loss::{LocatedLoss, ValueLoss};
 use ix_trace_rs::trace;
-use term::{Body as BodyBuilder, Package, bounds, bounds_with, count_function, function, int, key};
+use term::{bounds, bounds_with, count_function, function, int, key, Body as BodyBuilder, Package};
 
 /// Origin tables that name every node of a body: node `i` has the key
 /// `key(1000 + i)` and one expression occurrence.
@@ -103,12 +102,7 @@ fn a_cancel_stop_and_its_replay_have_the_same_checked_location() {
     assert!(location.is_some(), "the cancelled node has a location");
 
     let quiet = bounds();
-    let step = NonZeroU64::new(
-        record_of(&recorded)
-            .steps
-            .expect("a recorded stop has a dispatch number"),
-    )
-    .expect("a dispatch number");
+    let step = NonZeroU64::new(record_of(&recorded).steps).expect("a dispatch number");
     let replayed = run_count(
         &origins,
         &quiet,
@@ -143,12 +137,9 @@ fn a_nested_stop_resolves_its_location_and_call_sites() {
     );
     let record = record_of(&evaluation);
     assert!(record.location.is_some());
-    assert!(
-        record.call_stack.len() > 1,
-        "the recursion left frames open"
-    );
-    let callee_frames = &record.call_stack[..record.call_stack.len() - 1];
-    assert!(callee_frames.iter().all(|frame| frame.location.is_some()));
+    assert!(record.frames.len() > 1, "the recursion left frames open");
+    let callee_frames = &record.frames[..record.frames.len() - 1];
+    assert!(callee_frames.iter().all(|frame| frame.site.is_some()));
 }
 
 /// `tail() = constant()`: the call has no operands and is the last work of the
@@ -264,7 +255,7 @@ fn a_storage_denial_delivering_a_tail_calls_losses_is_a_located_stop() {
             ))) => {
                 assert!(evaluation.stop.is_some(), "a stop carries a record");
                 assert!(evaluation.location.is_some(), "the stop is located");
-                if record_of(&evaluation).call_stack.len() == 1 {
+                if record_of(&evaluation).frames.len() == 1 {
                     denied_at_delivery += 1;
                 }
             }

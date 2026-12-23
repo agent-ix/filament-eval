@@ -5,7 +5,6 @@ use core::fmt;
 use std::collections::BTreeSet;
 
 use filament_eval::{CallFailure, Evaluation, FamilyOutcome, FamilyResult};
-use filament_exact::StopRecord;
 use filament_exact::{
     Bounds, Needed, Outcome, SemanticStop, Stop, StorageBudget, Undefined, Value as Kernel,
 };
@@ -253,22 +252,6 @@ fn stop(stop: &Stop) -> Value {
     }
 }
 
-fn stop_record(stop: &StopRecord) -> Value {
-    let needed_value = stop.needed.map_or(Value::Null, |measurement| {
-        object([
-            ("amount", needed(&measurement.amount)),
-            ("unit", text(measurement.unit.as_str())),
-        ])
-    });
-    object([
-        ("arm", text("stopped")),
-        ("cause", text(stop.cause.as_str())),
-        ("setting", optional(stop.setting)),
-        ("bound", stop.bound.map_or(Value::Null, |bound| dec(&bound))),
-        ("needed", needed_value),
-    ])
-}
-
 fn outcome(
     outcome: &FamilyOutcome<Kernel>,
     bounds: &Bounds,
@@ -292,8 +275,7 @@ fn outcome(
             };
             Ok(object([("arm", text("completed")), ("value", member)]))
         }
-        FamilyOutcome::Evaluated(Outcome::Stopped(reason)) => Ok(stop(&reason)),
-        FamilyOutcome::Stopped(record) => Ok(stop_record(record)),
+        FamilyOutcome::Evaluated(Outcome::Stopped(reason)) => Ok(stop(reason)),
         FamilyOutcome::FamilyEvaluated(result) => Ok(family(result)),
     }
 }
@@ -308,7 +290,6 @@ fn failure(failure: &CallFailure) -> Value {
             ],
         ),
         CallFailure::Admission(_) => ("admission", Vec::new()),
-        CallFailure::Stopped(record) => ("stopped", vec![("stop", stop_record(record))]),
         CallFailure::Fault(fault) => (
             "fault",
             vec![

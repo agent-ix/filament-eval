@@ -11,9 +11,9 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{EnvironmentError, EnvironmentFailure};
 use filament_semantic_value::location::ExpressionLocation;
 
-use crate::LiveContext;
 use crate::exec::Exec;
 use crate::result::Evaluation;
+use crate::LiveContext;
 
 /// A failure returned by a checked body while it is producing one transition.
 ///

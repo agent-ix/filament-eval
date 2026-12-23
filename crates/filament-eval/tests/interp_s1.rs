@@ -16,8 +16,8 @@ use filament_exact::{
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use ix_trace_rs::trace;
 use term::{
-    Body, Package, bounds, bounds_with, call, call_with, completed_int, count_function, exec,
-    function, int, key, on_small_stack,
+    bounds, bounds_with, call, call_with, completed_int, count_function, exec, function, int, key,
+    on_small_stack, Body, Package,
 };
 
 /// `count(depth)` with `pending_bytes` of pending storage; the result and the
@@ -351,16 +351,7 @@ fn child_stop_location_and_depth() {
             &[division_index]
         ))
     );
-    assert_eq!(
-        evaluation
-            .stop
-            .as_ref()
-            .expect("a stop record")
-            .call_stack
-            .len()
-            .saturating_sub(1),
-        2
-    );
+    assert_eq!(evaluation.stop.as_ref().expect("a stop record").depth, 2);
 }
 
 /// `pair(1 div 0, 2 div 0)`: both arguments are undefined at different nodes,

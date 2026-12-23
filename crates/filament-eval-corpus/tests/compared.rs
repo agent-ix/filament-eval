@@ -25,36 +25,10 @@ fn evaluation(outcome: Outcome<Value>) -> Evaluation {
 }
 
 fn build(run: Result<Evaluation, CallFailure>) -> Json {
-    let bounds = bounds(u64::MAX);
-    let storage = StorageBudget::new(StorageClass::Workspace, u64::MAX);
-    build_with(run, &bounds, &storage)
+    ComparedRecord::build(&run)
         .expect("the run is encodable")
         .as_value()
         .clone()
-}
-
-fn build_with(
-    run: Result<Evaluation, CallFailure>,
-    bounds: &Bounds,
-    storage: &StorageBudget,
-) -> Result<ComparedRecord, filament_eval_corpus::Unencodable> {
-    ComparedRecord::build(&run, bounds, storage)
-}
-
-fn bounds(limit: u64) -> Bounds {
-    Bounds::new(
-        ValueLimits {
-            integer_bits: limit,
-            decimal_digits: limit,
-            scale_expansion: limit,
-            text_input_bytes: limit,
-            text_scalars: limit,
-            normalized_scalars: limit,
-            unit_edges: limit,
-            value_occurrences: limit,
-        },
-        Cancel::new(),
-    )
 }
 
 fn stopped(stop: Stop) -> Json {
@@ -186,22 +160,30 @@ fn compared_record_forms_for_each_outcome_arm() {
 #[test]
 fn non_boolean_integer_completion_is_unencodable_value() {
     let limit = u64::MAX / 2;
-    let bounds = bounds(limit);
+    let bounds = Bounds::new(
+        ValueLimits {
+            integer_bits: limit,
+            decimal_digits: limit,
+            scale_expansion: limit,
+            text_input_bytes: limit,
+            text_scalars: limit,
+            normalized_scalars: limit,
+            unit_edges: limit,
+            value_occurrences: limit,
+        },
+        Cancel::new(),
+    );
     let storage = StorageBudget::new(StorageClass::Workspace, limit);
     let text = Value::string("x", &bounds, &storage).expect("the fixture string is admitted");
     let run = Ok(evaluation(Outcome::Completed(text)));
-    let refused =
-        ComparedRecord::build(&run, &bounds, &storage).expect_err("a string is not encodable");
+    let refused = ComparedRecord::build(&run).expect_err("a string is not encodable");
     assert_eq!(refused.kind, "string");
 }
 
 #[trace("TC-008", "FR-018-AC-4")]
 #[test]
-fn completed_integer_rendering_uses_the_caller_bounds() {
-    let run = Ok(evaluation(Outcome::Completed(Value::Integer(
-        Integer::from(-12_i64),
-    ))));
-    let bounds = Bounds::new(
+fn completed_integer_rendering_ignores_the_case_value_limits() {
+    let case_bounds = Bounds::new(
         ValueLimits {
             integer_bits: 64,
             decimal_digits: 64,
@@ -214,11 +196,20 @@ fn completed_integer_rendering_uses_the_caller_bounds() {
         },
         Cancel::new(),
     );
-    let storage = StorageBudget::new(StorageClass::Workspace, 64);
+    let storage = StorageBudget::new(StorageClass::Workspace, u64::MAX);
+    let completed = Integer::from(-12_i64);
+    assert!(
+        completed.to_decimal_text(&case_bounds, &storage).is_err(),
+        "the spelling exceeds the case's text limit"
+    );
 
-    let refused = build_with(run, &bounds, &storage)
-        .expect_err("the caller's text bound is too small for the integer spelling");
-    assert_eq!(refused.kind, "integer");
+    let record = build(Ok(evaluation(Outcome::Completed(Value::Integer(
+        completed,
+    )))));
+    assert_eq!(
+        record["result"]["outcome"],
+        json!({"arm": "completed", "value": {"integer": "-12"}})
+    );
 }
 
 #[trace("TC-008", "FR-018-AC-7")]
@@ -229,10 +220,8 @@ fn first_differing_pointer_is_rfc6901() {
             Integer::from(n),
         ))))
     };
-    let bounds = bounds(u64::MAX);
-    let storage = StorageBudget::new(StorageClass::Workspace, u64::MAX);
-    let a = ComparedRecord::build(&done(5), &bounds, &storage).expect("a");
-    let b = ComparedRecord::build(&done(6), &bounds, &storage).expect("b");
+    let a = ComparedRecord::build(&done(5)).expect("a");
+    let b = ComparedRecord::build(&done(6)).expect("b");
 
     let difference = a.difference(&b).expect("they differ");
     assert_eq!(difference.pointer, "/result/outcome/value/integer");

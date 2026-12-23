@@ -325,13 +325,19 @@ impl<'e> Exec<'e> {
     /// `location`: the frames pushed so far, innermost first, and the number
     /// of the dispatch the stop is attributed to: the last one begun, or the
     /// one last restored with [`Self::set_current_step`] (0 before any).
+    ///
+    /// When `stop` is a bound, deadline or cancellation stop the record also
+    /// carries its FR-286 canonical record (cause, setting, bound, needed,
+    /// location, call stack outermost first, dispatch). A semantic refusal, a
+    /// physical failure, a family result and `None` have none.
     #[must_use]
-    pub fn stop_record(&self, location: Option<Location>) -> StopRecord {
+    pub fn stop_record(&self, stop: Option<&Stop>, location: Option<Location>) -> StopRecord {
         let open = self
             .frames
             .iter()
             .fold(0_u64, |total, entry| total.saturating_add(entry.carried));
         let depth = open.saturating_add(self.frames.len().saturating_sub(1) as u64);
+        let canonical = stop.and_then(|stop| self.canonical_record(stop, location.clone()));
         StopRecord {
             location,
             frames: self
@@ -343,26 +349,8 @@ impl<'e> Exec<'e> {
                 .collect(),
             depth: u32::try_from(depth).unwrap_or(u32::MAX),
             steps: self.steps.current,
-            canonical: None,
+            canonical,
         }
-    }
-
-    /// [`Self::stop_record`] for a non-completed `outcome`, carrying its
-    /// FR-286 canonical record when the outcome is a bound, deadline or
-    /// cancellation stop: the cause, setting, bound and needed shape, the
-    /// location, the call stack outermost first and the dispatch number. A
-    /// semantic refusal, a physical failure and a family result have none.
-    #[must_use]
-    pub fn stop_record_of<T>(
-        &self,
-        outcome: &FamilyOutcome<T>,
-        location: Option<Location>,
-    ) -> StopRecord {
-        let mut record = self.stop_record(location.clone());
-        if let FamilyOutcome::Evaluated(Outcome::Stopped(stop)) = outcome {
-            record.canonical = self.canonical_record(stop, location);
-        }
-        record
     }
 
     /// Callee names render under the never-tripped entry bounds and a storage
@@ -397,5 +385,13 @@ impl<'e> Exec<'e> {
             .collect();
         canonical.steps = Some(self.steps.current);
         Some(canonical)
+    }
+}
+
+/// The kernel stop an outcome ended in, when it ended in one.
+pub(crate) const fn kernel_stop<T>(outcome: &FamilyOutcome<T>) -> Option<&Stop> {
+    match outcome {
+        FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => Some(stop),
+        _ => None,
     }
 }

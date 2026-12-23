@@ -21,7 +21,7 @@ use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::loss::LocatedLoss;
 
 use crate::body::{settle, BodyFailure, ChildRequest, Transition};
-use crate::exec::Exec;
+use crate::exec::{kernel_stop, Exec};
 use crate::origins::{checked_location, OriginScope};
 use crate::result::{Evaluation, FamilyOutcome};
 
@@ -401,7 +401,7 @@ fn end_frame(
         machine.exec.entry_bounds(),
         machine.exec.builder(),
     );
-    let record = machine.exec.stop_record_of(&outcome, at);
+    let record = machine.exec.stop_record(kernel_stop(&outcome), at);
     Ok(Transition::Done(Evaluation {
         outcome,
         location: Some(location),

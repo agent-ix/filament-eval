@@ -17,7 +17,7 @@ use filament_semantic_value::location::ExpressionLocation;
 
 use crate::body::{settle, Body, BodyFailure, ChildRequest, Resume, Transition};
 use crate::closure::{BindFailure, CheckedClosure, RequestRefusal};
-use crate::exec::{Exec, FrameRecord};
+use crate::exec::{kernel_stop, Exec, FrameRecord};
 use crate::live_context::{live_need, LiveContext};
 use crate::registry::Bindings;
 use crate::result::{CallFailure, Evaluation, FamilyOutcome};
@@ -286,7 +286,8 @@ impl<'a, 'e, C: CheckedClosure> Session<'a, 'e, C> {
                     self.exec.set_carried(index, context.frames_at_stop());
                     let site = self.exec.innermost_site();
                     evaluation.stop = Some(Box::new(
-                        self.exec.stop_record_of(&evaluation.outcome, site),
+                        self.exec
+                            .stop_record(kernel_stop(&evaluation.outcome), site),
                     ));
                 }
                 if is_live_occurrence_stop(&evaluation) {
@@ -521,7 +522,7 @@ fn located(
     location: Option<Location>,
 ) -> Evaluation {
     let outcome = FamilyOutcome::Evaluated(Outcome::Stopped(stop));
-    let record = exec.stop_record_of(&outcome, location);
+    let record = exec.stop_record(kernel_stop(&outcome), location);
     Evaluation {
         outcome,
         location: site,

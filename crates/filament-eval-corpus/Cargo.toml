@@ -15,8 +15,8 @@ path = "src/lib.rs"
 
 [dependencies]
 filament-eval = { path = "../filament-eval" }
-filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", branch = "track/bounded-exec", default-features = false }
-filament-exact = { git = "https://github.com/agent-ix/filament-exact", branch = "track/bounded-exec", default-features = false }
+filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "f4d2c4c3c0b6954e17d096220a4e58abb3cfa22b", default-features = false }
+filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "9b7a874b4b83f6e04594a165d8b2353a5705b561", default-features = false }
 quire-canonical = { git = "https://github.com/agent-ix/quire-canonical", rev = "cfa18d4abcd14bf944d7c99e8eec8be5ccf0c860", features = ["serde_json"] }
 serde_json = "1"
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3" }

@@ -237,7 +237,19 @@ fn cancelled(evaluation: &Evaluation) -> Option<CancelCause> {
 fn assert_replays(mode: Mode, cause: CancelCause) {
     let (recorded, recorded_begun) = record(mode, cause);
     assert_eq!(cancelled(&recorded), Some(cause), "the cause is unchanged");
-    assert!(recorded.stop.is_some(), "a stop carries its record");
+    let canonical = recorded
+        .stop
+        .as_ref()
+        .and_then(|record| record.canonical.as_ref())
+        .expect("a cancellation carries its canonical record");
+    assert!(
+        !canonical.call_stack.is_empty()
+            && canonical
+                .call_stack
+                .iter()
+                .all(|frame| frame.callee != "<unrendered-frame>"),
+        "a tripped handle still names every frame"
+    );
     let (replayed, replayed_begun) = replay(mode, cause, &recorded);
     assert_eq!(cancelled(&replayed), Some(cause));
     assert_eq!(

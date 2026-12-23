@@ -170,3 +170,25 @@ fn a_stop_inside_a_nested_session_lists_the_outer_frames() {
         "the outer body's open frame is above the selected frame"
     );
 }
+
+/// A semantic refusal still has a located record (depth, frames, dispatch) but
+/// no FR-286 canonical stop: it has no FR-286 cause.
+#[trace("TC-009", "FR-020-AC-5", "FR-286-AC-5")]
+#[test]
+fn an_undefined_outcome_keeps_its_record_without_a_canonical_stop() {
+    let b = bounds();
+    let mut run = exec(&b);
+    let mut registry = Registry::new(Toy::default());
+    let undefined = registry
+        .begin_call(
+            recursive_undefined(),
+            vec![int(1)],
+            SessionLimits::default(),
+            &(),
+            &mut run,
+        )
+        .expect("admitted")
+        .run()
+        .expect("an undefined body is an evaluation");
+    assert!(record_of(&undefined).canonical.is_none());
+}

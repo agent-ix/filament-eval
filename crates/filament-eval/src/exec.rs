@@ -12,11 +12,13 @@ use alloc::vec::Vec;
 use core::num::NonZeroU64;
 
 use filament_exact::{
-    Bounds, Cancel, CancelCause, Integer, IntegerArithmetic, IntegerInterval, Location, NodeKey,
-    Outcome, Stop, StorageBudget, StorageClass, evaluate_integer_arithmetic,
+    evaluate_integer_arithmetic, Bounds, CallFrame, Cancel, CancelCause, Integer,
+    IntegerArithmetic, IntegerInterval, Location, NodeKey, Outcome, PhysicalStop, Stop,
+    StopRecord as CanonicalStop, StorageBudget, StorageClass,
 };
 
 use crate::origins::CheckedOrigins;
+use crate::result::FamilyOutcome;
 
 /// How many of the innermost frames a stop record lists.
 pub const MAX_STACK_FRAMES: usize = 128;
@@ -78,6 +80,10 @@ pub struct StopRecord {
     /// Diagnostic only: it is read to replay one recorded
     /// stop on the same build and for nothing else.
     pub steps: u64,
+    /// The FR-286 canonical record of a bound, deadline or cancellation stop;
+    /// `None` for a semantic refusal, a physical failure and a family result,
+    /// which have no FR-286 cause.
+    pub canonical: Option<CanonicalStop>,
 }
 
 #[derive(Debug)]
@@ -319,13 +325,19 @@ impl<'e> Exec<'e> {
     /// `location`: the frames pushed so far, innermost first, and the number
     /// of the dispatch the stop is attributed to: the last one begun, or the
     /// one last restored with [`Self::set_current_step`] (0 before any).
+    ///
+    /// When `stop` is a bound, deadline or cancellation stop the record also
+    /// carries its FR-286 canonical record (cause, setting, bound, needed,
+    /// location, call stack outermost first, dispatch). A semantic refusal, a
+    /// physical failure, a family result and `None` have none.
     #[must_use]
-    pub fn stop_record(&self, location: Option<Location>) -> StopRecord {
+    pub fn stop_record(&self, stop: Option<&Stop>, location: Option<Location>) -> StopRecord {
         let open = self
             .frames
             .iter()
             .fold(0_u64, |total, entry| total.saturating_add(entry.carried));
         let depth = open.saturating_add(self.frames.len().saturating_sub(1) as u64);
+        let canonical = stop.and_then(|stop| self.canonical_record(stop, location.clone()));
         StopRecord {
             location,
             frames: self
@@ -337,6 +349,49 @@ impl<'e> Exec<'e> {
                 .collect(),
             depth: u32::try_from(depth).unwrap_or(u32::MAX),
             steps: self.steps.current,
+            canonical,
         }
+    }
+
+    /// Callee names render under the never-tripped entry bounds and a storage
+    /// owner of their own, so a stop that tripped the cancellation handle or
+    /// exhausted the builder still names every frame.
+    fn canonical_record(&self, stop: &Stop, location: Option<Location>) -> Option<CanonicalStop> {
+        let storage_setting = match stop {
+            Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class: StorageClass::Builder,
+                ..
+            }) => "storage.builder_bytes",
+            _ => "storage.session_bytes",
+        };
+        let mut canonical = CanonicalStop::from_kernel(stop.clone(), storage_setting).ok()?;
+        let names = StorageBudget::new(StorageClass::Workspace, u64::MAX / 2);
+        let first = self.frames.len().saturating_sub(MAX_STACK_FRAMES);
+        canonical.location = location;
+        canonical.call_stack = self.frames[first..]
+            .iter()
+            .map(|entry| CallFrame {
+                callee: entry.record.callee.as_ref().map_or_else(
+                    || "<expression>".into(),
+                    |callee| {
+                        callee.to_identity_text(&self.entry, &names).map_or_else(
+                            |_| "<unrendered-frame>".into(),
+                            |text| text.as_str().into(),
+                        )
+                    },
+                ),
+                location: entry.record.site.clone(),
+            })
+            .collect();
+        canonical.steps = Some(self.steps.current);
+        Some(canonical)
+    }
+}
+
+/// The kernel stop an outcome ended in, when it ended in one.
+pub(crate) const fn kernel_stop<T>(outcome: &FamilyOutcome<T>) -> Option<&Stop> {
+    match outcome {
+        FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => Some(stop),
+        _ => None,
     }
 }

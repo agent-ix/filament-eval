@@ -121,7 +121,6 @@ name = "filament-eval-corpus"
 version = "0.1.7"
 dependencies = [
  "filament-eval",
- "filament-eval-corpus",
  "filament-exact",
  "filament-semantic-value",
  "ix-trace-rs",
@@ -132,7 +131,7 @@ dependencies = [
 [[package]]
 name = "filament-exact"
 version = "0.3.1"
-source = "git+https://github.com/agent-ix/filament-exact?rev=35894215325b3e02a33f96df194836219c3e19fd#35894215325b3e02a33f96df194836219c3e19fd"
+source = "git+https://github.com/agent-ix/filament-exact?rev=9b7a874b4b83f6e04594a165d8b2353a5705b561#9b7a874b4b83f6e04594a165d8b2353a5705b561"
 dependencies = [
  "allocator-api2",
  "arrayvec",
@@ -151,7 +150,7 @@ dependencies = [
 [[package]]
 name = "filament-semantic-value"
 version = "0.1.6"
-source = "git+https://github.com/agent-ix/filament-semantic-value?rev=c57d072c7628ab46d50c5753d0c0f5f7040ec674#c57d072c7628ab46d50c5753d0c0f5f7040ec674"
+source = "git+https://github.com/agent-ix/filament-semantic-value?rev=f4d2c4c3c0b6954e17d096220a4e58abb3cfa22b#f4d2c4c3c0b6954e17d096220a4e58abb3cfa22b"
 dependencies = [
  "filament-canonical",
  "filament-exact",

@@ -7,14 +7,11 @@
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
-use core::convert::Infallible;
 use core::fmt;
-use core::marker::PhantomData;
-use core::ops::ControlFlow;
 
 use filament_exact::NodeKey;
 use filament_semantic_value::provenance::OccurrenceKey;
-use filament_walk::{drop_children, walk, Children, Walk};
+use filament_walk::drop_children;
 use ix_trace_rs::implements;
 
 use crate::debug_nest::{debug_nest, DebugField, DebugNode};
@@ -33,7 +30,7 @@ pub struct CheckedPredicate {
 
 /// One convex part of a predicate that reads a clock: a data predicate,
 /// absent for `true`, and a conjunction of clock constraints.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct ClaimClockPart {
     data: Option<Box<CheckedPredicate>>,
     clocks: Vec<CheckedClockConstraint>,
@@ -115,31 +112,6 @@ impl CheckedPredicate {
     pub fn reads_clock(&self) -> bool {
         self.clock.is_some()
     }
-
-    /// The data predicates of this predicate's clock parts, in part order.
-    fn data_predicates(&self) -> impl Iterator<Item = &Self> {
-        self.clock.iter().flatten().filter_map(ClaimClockPart::data)
-    }
-
-    /// A copy of this predicate whose data predicates are the next ones of
-    /// `data`, in part order.
-    fn copy_over(&self, data: &mut impl Iterator<Item = Self>) -> Self {
-        Self {
-            body: self.body.clone(),
-            package_claim: self.package_claim.clone(),
-            package_node: self.package_node.clone(),
-            slots: self.slots,
-            clock: self.clock.as_ref().map(|parts| {
-                parts
-                    .iter()
-                    .map(|part| ClaimClockPart {
-                        data: part.data.as_ref().and_then(|_| data.next()).map(Box::new),
-                        clocks: part.clocks.clone(),
-                    })
-                    .collect()
-            }),
-        }
-    }
 }
 
 impl StatePredicate for CheckedPredicate {
@@ -171,83 +143,6 @@ impl Drop for CheckedPredicate {
                 }
             }
         });
-    }
-}
-
-/// Copies built so far, each predicate's data copies last.
-struct Copies<'a> {
-    built: Vec<CheckedPredicate>,
-    source: PhantomData<&'a CheckedPredicate>,
-}
-
-impl<'a> Walk for Copies<'a> {
-    type Node = &'a CheckedPredicate;
-    type Frame = &'a CheckedPredicate;
-    type Stop = Infallible;
-
-    fn enter(
-        &mut self,
-        node: Self::Node,
-        children: &mut Children<'_, Self::Node>,
-    ) -> ControlFlow<Self::Stop, Self::Frame> {
-        children.extend(node.data_predicates());
-        ControlFlow::Continue(node)
-    }
-
-    fn exit(&mut self, frame: Self::Frame) -> ControlFlow<Self::Stop> {
-        let first = self
-            .built
-            .len()
-            .saturating_sub(frame.data_predicates().count());
-        let mut data = self.built.split_off(first).into_iter();
-        self.built.push(frame.copy_over(&mut data));
-        ControlFlow::Continue(())
-    }
-}
-
-impl Clone for CheckedPredicate {
-    #[implements("FR-400-AC-38")]
-    fn clone(&self) -> Self {
-        let mut copies = Copies {
-            built: Vec::new(),
-            source: PhantomData,
-        };
-        for data in self.data_predicates() {
-            let ControlFlow::Continue(()) = walk(&mut copies, data);
-        }
-        self.copy_over(&mut copies.built.into_iter())
-    }
-}
-
-impl PartialEq for CheckedPredicate {
-    #[implements("FR-400-AC-38")]
-    fn eq(&self, other: &Self) -> bool {
-        let mut pending = Vec::from([(self, other)]);
-        while let Some((left, right)) = pending.pop() {
-            if left.slots != right.slots
-                || left.body != right.body
-                || left.package_claim != right.package_claim
-                || left.package_node != right.package_node
-            {
-                return false;
-            }
-            let (left, right) = match (&left.clock, &right.clock) {
-                (None, None) => continue,
-                (Some(left), Some(right)) if left.len() == right.len() => (left, right),
-                _ => return false,
-            };
-            for (left, right) in left.iter().zip(right) {
-                if left.clocks != right.clocks {
-                    return false;
-                }
-                match (left.data(), right.data()) {
-                    (None, None) => {}
-                    (Some(left), Some(right)) => pending.push((left, right)),
-                    _ => return false,
-                }
-            }
-        }
-        true
     }
 }
 

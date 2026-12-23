@@ -11,48 +11,34 @@ use filament_eval_corpus::{
     run_differential, Bundle, CaseEvaluator, CaseKey, CaseRecord, ComparedRecord, DivergenceKind,
     LoadCode, NoRecord, Pair, Side,
 };
-use filament_exact::{Charge, ChargePoint, LimitKind, Meter, Outcome, ScalarLimits, Value};
+use filament_exact::{Integer, Outcome, Value};
 use ix_trace_rs::trace;
 use serde_json::json;
 use support::{case, Bundle as Scratch};
 
-/// A fixed evaluator: every case completes `true` after one sized charge,
-/// whose size is the case's position in the alphabet (`a` -> 1, `b` -> 2, ...).
+/// A fixed evaluator: every case completes with an integer, the case's
+/// position in the alphabet (`a` -> 1, `b` -> 2, ...).
 struct Fixed;
 
 impl CaseEvaluator for Fixed {
     fn evaluate(&self, key: CaseKey<'_>, _case: &CaseRecord) -> Result<ComparedRecord, NoRecord> {
-        let size = u64::from(key.case_id.as_bytes()[0] - b'a') + 1;
-        let mut meter = Meter::new(ScalarLimits {
-            integer_bits: 64,
-            decimal_digits: 64,
-            scale_expansion: 64,
-            text_input_bytes: 64,
-            text_scalars: 64,
-            normalized_scalars: 64,
-            unit_edges: 64,
-            value_occurrences: 64,
-            work_units: 10,
-            result_units: 64,
-            projection_bytes: 0,
-        });
-        meter
-            .charge(Charge::new(ChargePoint::FunctionCall).size(LimitKind::ValueOccurrences, size))
-            .expect("fits");
+        let size = i64::from(key.case_id.as_bytes()[0] - b'a') + 1;
         let run = Ok(Evaluation {
-            outcome: FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true))),
+            outcome: FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(Integer::from(
+                size,
+            )))),
             location: None,
             losses: Vec::new(),
-            frame_depth: 0,
+            stop: None,
             peak_live_occurrences: 0,
         });
-        ComparedRecord::build(&run, &meter).map_err(|error| NoRecord {
+        ComparedRecord::build(&run).map_err(|error| NoRecord {
             reason: error.to_string(),
         })
     }
 }
 
-/// Wraps a real side and changes one charge size of every case except `a`.
+/// Wraps a real side and changes the result of every case except `a`.
 struct Wrong<'a> {
     inner: &'a dyn CaseEvaluator,
     seen: RefCell<Vec<String>>,
@@ -66,7 +52,7 @@ impl CaseEvaluator for Wrong<'_> {
             return Ok(record);
         }
         let mut value = record.as_value().clone();
-        value["charges"][0]["sizes"]["value_occurrences"] = json!("99");
+        value["result"]["outcome"]["value"]["integer"] = json!("99");
         ComparedRecord::from_value(value).ok_or(NoRecord {
             reason: "form".to_owned(),
         })
@@ -124,7 +110,7 @@ fn wrong_evaluator_stub_names_the_first_differing_case() {
         panic!("expected a differing record, got {first:?}");
     };
     assert_eq!(*pair, Pair::StdNoStd);
-    assert_eq!(difference.pointer, "/charges/0/sizes/value_occurrences");
+    assert_eq!(difference.pointer, "/result/outcome/value/integer");
     // Std recorded size 2 for `b`; the wrong side says 99.
     assert_eq!(difference.left.as_deref(), Some(r#""2""#));
     assert_eq!(difference.right.as_deref(), Some(r#""99""#));

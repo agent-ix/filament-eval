@@ -1,44 +1,47 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Fixtures for the S4 collection-node tests: collection values and types,
-//! node builders over [`term::Body`], and readers for the meter.
+//! node builders over [`term::Body`], and readers for an evaluation's result.
 //!
-//! Every expected value and charge list in the tests is derived by hand from
-//! `filament.value.accounting/v1` and FR-144/FR-145. None is read from a
-//! product run.
+//! Every expected value in the tests is derived by hand from FR-144/FR-145.
+//! None is read from a product run.
 #![allow(dead_code)] // Each integration test uses a different part of this module.
 
 use filament_checked::node::{NodeId, Visit};
 use filament_checked::NodeKind;
 use filament_eval::{Evaluation, FamilyOutcome, FamilyResult};
 use filament_exact::{
-    from_admitted, from_admitted_map, CardinalityBound, ChargePoint, CollectionKind,
-    CollectionType, Integer, LimitKind, MapType, Meter, Outcome, Value, ValueType,
+    form_collection, from_admitted_map, CardinalityBound, CollectionKind, CollectionType, Integer,
+    MapType, Outcome, Value, ValueType,
 };
 
 use filament_semantic_value::catalog::CatalogCode;
 
-use super::term::{int, Body};
+use super::term::{bounds, int, int_type, storage, Body};
 
-pub const ELEMENT: ChargePoint = ChargePoint::CollectionElement;
-pub const VISIT: ChargePoint = ChargePoint::CollectionVisit;
-pub const WALK: ChargePoint = ChargePoint::CollectionMemberWalk;
-pub const TEST: ChargePoint = ChargePoint::CollectionMemberTest;
-pub const BOUND: ChargePoint = ChargePoint::CollectionBound;
-pub const RETAIN: ChargePoint = ChargePoint::CollectionResultRetain;
+/// An owned copy of `collection_type`.
+pub fn copy_collection_type(collection_type: &CollectionType) -> CollectionType {
+    collection_type
+        .checked_copy(&bounds(), &storage())
+        .expect("a collection type copies")
+}
 
-/// The three points of one integer `+`, `-` or `*`.
-pub const ARITHMETIC: [ChargePoint; 3] = [
-    ChargePoint::IntegerArithmeticOperands,
-    ChargePoint::IntegerArithmeticArithmetic,
-    ChargePoint::IntegerArithmeticResultRetain,
-];
+/// The completed value of a kernel construction.
+fn completed(outcome: Outcome<Value>) -> Value {
+    match outcome {
+        Outcome::Completed(value) => value,
+        Outcome::Stopped(stop) => panic!("a fixture collection stopped: {stop:?}"),
+    }
+}
 
-/// The three points of one integer ordering.
-pub const ORDERING: [ChargePoint; 3] = [
-    ChargePoint::OrderingOperands,
-    ChargePoint::OrderingArithmetic,
-    ChargePoint::OrderingResultRetain,
-];
+/// The `ValueType` of `collection_type`.
+pub fn collection_value_type(collection_type: CollectionType) -> ValueType {
+    ValueType::collection(collection_type, &bounds(), &storage()).expect("a collection type")
+}
+
+/// `kind<Integer>` as a `ValueType`, with an optional inclusive bound.
+fn value_type_of(kind: CollectionKind, bound: Option<(u64, u64)>) -> ValueType {
+    collection_value_type(ty(kind, bound))
+}
 
 /// `kind<Integer>` with an optional inclusive bound.
 pub fn ty(kind: CollectionKind, bound: Option<(u64, u64)>) -> CollectionType {
@@ -60,18 +63,28 @@ pub fn typed(
 
 /// The `ValueType` of `kind<Integer>` with no bound.
 pub fn value_type(kind: CollectionKind) -> ValueType {
-    ValueType::collection(ty(kind, None))
+    collection_value_type(ty(kind, None))
+}
+
+/// A collection of `elements` under `collection_type`.
+fn form(collection_type: CollectionType, elements: Vec<Value>) -> Value {
+    completed(form_collection(
+        &collection_type,
+        elements,
+        &bounds(),
+        &storage(),
+    ))
 }
 
 /// A collection value of `kind<Integer>`; `elements` must already be in the
 /// kind's canonical order.
 pub fn collection_of(kind: CollectionKind, elements: &[i64]) -> Value {
-    from_admitted(ty(kind, None), elements.iter().map(|n| int(*n)).collect())
+    form(ty(kind, None), elements.iter().map(|n| int(*n)).collect())
 }
 
 /// A sequence of `Integer` with an unavailable occurrence at each `None`.
 pub fn sequence_with_unavailable(elements: &[Option<i64>]) -> Value {
-    from_admitted(
+    form(
         ty(CollectionKind::Sequence, None),
         elements
             .iter()
@@ -85,42 +98,39 @@ pub fn sequence_with_unavailable(elements: &[Option<i64>]) -> Value {
 
 /// A collection of collections, `outer<inner<Integer>>`.
 pub fn nested_of(outer: CollectionKind, inner: CollectionKind, members: &[&[i64]]) -> Value {
-    let inner_type = ty(inner, None);
-    from_admitted(
-        typed(outer, ValueType::collection(inner_type.clone()), None),
+    form(
+        typed(outer, value_type_of(inner, None), None),
         members
             .iter()
-            .map(|member| {
-                from_admitted(inner_type.clone(), member.iter().map(|n| int(*n)).collect())
-            })
+            .map(|member| form(ty(inner, None), member.iter().map(|n| int(*n)).collect()))
             .collect(),
     )
 }
 
 /// The type of `kind<kind<Integer>>`.
 pub fn nested_type(outer: CollectionKind, inner: CollectionKind) -> ValueType {
-    ValueType::collection(typed(outer, ValueType::collection(ty(inner, None)), None))
+    collection_value_type(typed(outer, value_type_of(inner, None), None))
+}
+
+/// The map type `Map<Int[0, 9], Int[0, 9]>`.
+fn map_type() -> MapType {
+    MapType::new(int_type(0, 9), int_type(0, 9), None).expect("a scalar key type")
 }
 
 /// A `Map<Int[0, 9], Int[0, 9]>` value over `entries` (key, value).
 pub fn map_of(entries: &[(i64, i64)]) -> Value {
-    let key = super::term::int_type(0, 9);
-    let map_type = MapType::new(key.clone(), key, None).expect("a scalar key type");
     from_admitted_map(
-        map_type,
+        map_type(),
         entries.iter().map(|(k, v)| (int(*k), int(*v))).collect(),
+        &bounds(),
+        &storage(),
     )
     .expect("distinct keys")
 }
 
 /// The type of [`map_of`].
 pub fn map_value_type() -> ValueType {
-    let key = super::term::int_type(0, 9);
-    ValueType::Map(
-        MapType::new(key.clone(), key, None)
-            .expect("a scalar key type")
-            .into(),
-    )
+    ValueType::map(map_type(), &bounds(), &storage()).expect("a map type")
 }
 
 /// `kind[elements..]` over `Integer`.
@@ -130,13 +140,12 @@ pub fn literal(
     bound: Option<(u64, u64)>,
     elements: Vec<NodeId>,
 ) -> NodeId {
-    let collection_type = ty(kind, bound);
     body.add(
         NodeKind::Collection {
-            collection_type: collection_type.clone(),
+            collection_type: ty(kind, bound),
             elements,
         },
-        ValueType::collection(collection_type),
+        value_type_of(kind, bound),
     )
 }
 
@@ -220,7 +229,7 @@ pub fn collection_result(evaluation: &Evaluation) -> Option<(CollectionKind, Vec
         .elements()
         .iter()
         .map(|element| match element {
-            Value::Integer(n) => Some(n.clone()),
+            Value::Integer(n) => n.checked_copy(&bounds(), &storage()).ok(),
             _ => None,
         })
         .collect::<Option<Vec<_>>>()?;
@@ -243,25 +252,6 @@ pub fn unavailable_index(evaluation: &Evaluation) -> Option<usize> {
         == CatalogCode::new("unavailable_observation", "missing-required-valuation"))
     .then(|| cause.occurrence_index())
     .flatten()
-}
-
-/// The `work_units` the meter consumed.
-pub fn work(meter: &Meter) -> u64 {
-    meter.consumed(LimitKind::WorkUnits)
-}
-
-/// The `result_units` the meter consumed.
-pub fn results(meter: &Meter) -> u64 {
-    meter.consumed(LimitKind::ResultUnits)
-}
-
-/// The admitted charges of `meter` as `(point, value_occurrences)` pairs.
-pub fn sized(meter: &Meter) -> Vec<(ChargePoint, Option<u64>)> {
-    meter
-        .admitted_charges()
-        .iter()
-        .map(|charge| (charge.point, charge.value_occurrences))
-        .collect()
 }
 
 /// A literal sequence node holding unavailable occurrences. Argument admission

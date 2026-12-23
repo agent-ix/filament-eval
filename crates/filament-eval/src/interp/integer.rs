@@ -2,21 +2,21 @@
 //! Integer nodes (S1): `Arithmetic`, `IntegerDivision`, `Negate`, `Order` and
 //! `Equality`.
 //!
-//! Each node evaluates its operands, left to right, then makes one kernel
-//! call that charges at its own points: `integer-arithmetic.*`,
-//! `integer-division.*` and `integer-modulus.*`, `ordering.*`, and the
-//! `equality.*` schedule. The node's static type supplies the result domain.
+//! Each node evaluates its operands, left to right, then makes one bounded
+//! kernel call under the execution's bounds. The node's static type supplies
+//! the result domain.
 
 use filament_checked::node::{Arithmetic, CheckedNode, IntegerDivisionOperator, OrderedKind};
 use filament_checked::NodeKind;
 use filament_exact::{
     divide, evaluate_integer_arithmetic, order_numbers, DivisionMember, Integer, IntegerArithmetic,
-    IntegerDomain, IntegerInterval, OrderedOperands, Value, ValueType,
+    IntegerDomain, IntegerInterval, OrderedOperands, Outcome, Stop, Value, ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
 
 use super::dispatch::{control_kinds, integer_kinds, later_family_kinds, record_kinds};
 use super::machine::{fault, map_outcome, Flow, Machine};
+use crate::exec::Exec;
 
 /// Whether this family evaluates `kind`.
 pub(crate) fn handles(kind: &NodeKind) -> bool {
@@ -50,10 +50,13 @@ fn bound(value_type: &ValueType) -> Option<&IntegerInterval> {
     }
 }
 
-fn domain(value_type: &ValueType) -> IntegerDomain {
-    bound(value_type).map_or(IntegerDomain::Mathematical, |interval| {
-        IntegerDomain::Bounded(interval.clone())
-    })
+fn domain(value_type: &ValueType, exec: &Exec<'_>) -> Result<IntegerDomain, Stop> {
+    match bound(value_type) {
+        None => Ok(IntegerDomain::Mathematical),
+        Some(interval) => Ok(IntegerDomain::Bounded(
+            interval.checked_copy(exec.bounds(), exec.builder())?,
+        )),
+    }
 }
 
 fn integer(value: &Value) -> Result<&Integer, InternalFault> {
@@ -69,7 +72,7 @@ fn integer(value: &Value) -> Result<&Integer, InternalFault> {
 ///
 /// A broken invariant.
 pub(crate) fn step(
-    machine: &mut Machine<'_>,
+    machine: &mut Machine<'_, '_>,
     node: CheckedNode<'_>,
     phase: u32,
 ) -> Result<Flow, InternalFault> {
@@ -87,8 +90,12 @@ pub(crate) fn step(
                 Arithmetic::Subtract => IntegerArithmetic::Subtract(left, right),
                 Arithmetic::Multiply => IntegerArithmetic::Multiply(left, right),
             };
-            let outcome =
-                evaluate_integer_arithmetic(operation, bound(node.value_type()), machine.meter);
+            let outcome = evaluate_integer_arithmetic(
+                operation,
+                bound(node.value_type()),
+                machine.exec.bounds(),
+                machine.exec.builder(),
+            );
             Ok(machine.finish(node, map_outcome(outcome, Value::Integer)))
         }
         NodeKind::Negate(_) => {
@@ -97,7 +104,8 @@ pub(crate) fn step(
             let outcome = evaluate_integer_arithmetic(
                 IntegerArithmetic::Negate(operand),
                 bound(node.value_type()),
-                machine.meter,
+                machine.exec.bounds(),
+                machine.exec.builder(),
             );
             Ok(machine.finish(node, map_outcome(outcome, Value::Integer)))
         }
@@ -108,10 +116,13 @@ pub(crate) fn step(
         } => {
             let operands = machine.pop_many(2)?;
             let (dividend, divisor) = (integer(&operands[0])?, integer(&operands[1])?);
-            let domain = domain(node.value_type());
+            let domain = match domain(node.value_type(), machine.exec) {
+                Ok(domain) => domain,
+                Err(stop) => return Ok(machine.finish(node, Outcome::Stopped(stop))),
+            };
             let outcome = match (operator, selection) {
                 (IntegerDivisionOperator::Mod, _) => {
-                    crate::integer::modulo(dividend, divisor, &domain, machine.meter)
+                    crate::integer::modulo(dividend, divisor, &domain, machine.exec)
                 }
                 (IntegerDivisionOperator::Div, Some(law)) => divide(
                     law.profile(),
@@ -119,7 +130,8 @@ pub(crate) fn step(
                     dividend,
                     divisor,
                     &domain,
-                    machine.meter,
+                    machine.exec.bounds(),
+                    machine.exec.builder(),
                 ),
                 (IntegerDivisionOperator::Rem, Some(law)) => divide(
                     law.profile(),
@@ -127,7 +139,8 @@ pub(crate) fn step(
                     dividend,
                     divisor,
                     &domain,
-                    machine.meter,
+                    machine.exec.bounds(),
+                    machine.exec.builder(),
                 ),
                 (IntegerDivisionOperator::Div | IntegerDivisionOperator::Rem, None) => {
                     return Err(fault("division-without-admitted-law"));
@@ -142,21 +155,24 @@ pub(crate) fn step(
                     order_numbers(
                         *operator,
                         OrderedOperands::Integers(left, right),
-                        machine.meter,
+                        machine.exec.bounds(),
+                        machine.exec.builder(),
                     )
                 }
                 (OrderedKind::Rationals, Value::Rational(left), Value::Rational(right)) => {
                     order_numbers(
                         *operator,
                         OrderedOperands::Rationals(left, right),
-                        machine.meter,
+                        machine.exec.bounds(),
+                        machine.exec.builder(),
                     )
                 }
                 (OrderedKind::Decimals, Value::Decimal(left), Value::Decimal(right)) => {
                     order_numbers(
                         *operator,
                         OrderedOperands::Decimals(left, right),
-                        machine.meter,
+                        machine.exec.bounds(),
+                        machine.exec.builder(),
                     )
                 }
                 _ => return Err(fault("order-operands-do-not-match-kind")),
@@ -169,7 +185,8 @@ pub(crate) fn step(
                 machine.unit.scope.types(),
                 &operands[0],
                 &operands[1],
-                machine.meter,
+                machine.exec.bounds(),
+                machine.exec.builder(),
             );
             Ok(machine.finish(node, map_outcome(outcome, Value::Boolean)))
         }

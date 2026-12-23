@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Exhaustive FR-400-AC-11 projection of the canonical operation vocabulary.
 
+mod common;
+
+use std::sync::Arc;
+
 use filament_checked::key::DeclarationKey;
 use filament_checked::node::{
     Arithmetic, AuthoredBound, CaseArm, CheckedLiteral, Connective, ConnectiveOrigin, EndSide,
@@ -8,9 +12,9 @@ use filament_checked::node::{
 };
 use filament_checked::{NodeChildIds, NodeKind, NodeRead};
 use filament_exact::{
-    ArithmeticOperator, CollectionKind, CollectionType, DecimalType, EffectiveId, Integer,
-    IntegerInterval, MapType, NodeKey, OrderingOperator, OriginalDeclarationKey, PathSegment,
-    RationalDomain, RoundingMode, Value, ValueType,
+    ArithmeticOperator, CollectionKind, CollectionType, DecimalType, Integer, IntegerInterval,
+    MapType, OrderingOperator, PathSegment, RationalDomain, RoundingMode, StorageBox, Value,
+    ValueType,
 };
 use filament_semantic_value::absence::AbsenceMode;
 use filament_semantic_value::declaration::{
@@ -19,39 +23,66 @@ use filament_semantic_value::declaration::{
 use filament_semantic_value::enumeration::EnumMemberIndex;
 use ix_trace_rs::trace;
 
-/// One case per operation variant: the operation and its operands in
-/// evaluation order.
-fn every_operation() -> Vec<(NodeKind<usize>, Vec<usize>)> {
-    let key = NodeKey::new("fixture", vec![PathSegment::Text("node".into())], 0).unwrap();
-    let tuple_declaration =
-        NodeKey::new("fixture", vec![PathSegment::Text("tuple".into())], 0).unwrap();
-    let declaration = DeclarationKey {
-        package: "fixture".into(),
-        node: "object".into(),
-    };
-    let effective = EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "object"));
-    let field = FieldRef::new(effective.clone(), "total");
-    let record_field = RecordField::new(key.clone(), "total");
-    let interval = IntegerInterval::spanning(Integer::from(-2_i64), Integer::from(3_i64));
-    let positive = IntegerInterval::spanning(Integer::from(1_i64), Integer::from(3_i64));
-    let rational = RationalDomain::new(interval.clone(), positive).unwrap();
-    let decimal = DecimalType::new(
+fn interval(low: i64, high: i64) -> IntegerInterval {
+    IntegerInterval::construct(
+        Integer::from(low),
+        Integer::from(high),
+        &common::bounds(),
+        &common::storage(),
+    )
+    .expect("a non-empty interval")
+}
+
+fn rational() -> RationalDomain {
+    RationalDomain::construct(
+        interval(-2, 3),
+        interval(1, 3),
+        &common::bounds(),
+        &common::storage(),
+    )
+    .expect("a rational domain")
+}
+
+fn decimal() -> DecimalType {
+    DecimalType::from_bounds(
         Integer::from(-2_i64),
         Integer::from(3_i64),
         0,
         2,
         RoundingMode::Exact,
+        &common::bounds(),
+        &common::storage(),
     )
-    .unwrap();
-    let collection = CollectionType::new(CollectionKind::Sequence, ValueType::Boolean, None);
+    .expect("a decimal type within bounds")
+    .expect("a well-formed decimal type")
+}
+
+fn sequence_of_booleans() -> CollectionType {
+    CollectionType::new(CollectionKind::Sequence, ValueType::Boolean, None)
+}
+
+/// One case per operation variant: the operation and its operands in
+/// evaluation order.
+fn every_operation() -> Vec<(NodeKind<usize>, Vec<usize>)> {
+    let (bounds, storage) = (common::bounds(), common::storage());
+    let key = common::node_key("fixture", "node", 0);
+    let tuple_declaration = common::node_key("fixture", "tuple", 0);
+    let declaration = DeclarationKey {
+        package: "fixture".into(),
+        node: "object".into(),
+    };
+    let effective = common::effective("fixture", "object");
+    let field = FieldRef::new(effective.clone(), "total");
+    let record_field = RecordField::new(key.clone(), "total");
     let map_type = MapType::new(ValueType::Integer, ValueType::Boolean, None).unwrap();
-    let operand = EqualityOperand::typed(ValueType::Boolean);
     let equality = TypeEnvironment::default()
         .check_equality(
             EqualityOperator::Equal,
-            operand.clone(),
-            operand.clone(),
+            EqualityOperand::typed(ValueType::Boolean),
+            EqualityOperand::typed(ValueType::Boolean),
             &EnumMemberIndex::default(),
+            &bounds,
+            &storage,
         )
         .unwrap();
     let bound = AuthoredBound {
@@ -67,7 +98,7 @@ fn every_operation() -> Vec<(NodeKind<usize>, Vec<usize>)> {
             NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
             vec![],
         ),
-        (NodeKind::Coerce(1, interval.clone()), vec![1]),
+        (NodeKind::Coerce(1, interval(-2, 3)), vec![1]),
         (NodeKind::Local(7), vec![]),
         (
             NodeKind::Let {
@@ -103,7 +134,7 @@ fn every_operation() -> Vec<(NodeKind<usize>, Vec<usize>)> {
             NodeKind::Divide {
                 left: 1,
                 right: 2,
-                domain: rational.clone(),
+                domain: rational(),
             },
             vec![1, 2],
         ),
@@ -112,21 +143,21 @@ fn every_operation() -> Vec<(NodeKind<usize>, Vec<usize>)> {
                 operator: ArithmeticOperator::Add,
                 left: 1,
                 right: 2,
-                domain: rational.clone(),
+                domain: rational(),
             },
             vec![1, 2],
         ),
-        (NodeKind::RationalNegate(1, rational.clone()), vec![1]),
+        (NodeKind::RationalNegate(1, rational()), vec![1]),
         (
             NodeKind::Decimal {
                 operator: ArithmeticOperator::Add,
                 left: 1,
                 right: 2,
-                target: decimal.clone(),
+                target: decimal(),
             },
             vec![1, 2],
         ),
-        (NodeKind::DecimalNegate(1, decimal.clone()), vec![1]),
+        (NodeKind::DecimalNegate(1, decimal()), vec![1]),
         (
             NodeKind::Ieee(ArithmeticOperator::Add, RoundingMode::Exact, 1, 2),
             vec![1, 2],
@@ -158,13 +189,13 @@ fn every_operation() -> Vec<(NodeKind<usize>, Vec<usize>)> {
             },
             vec![1, 2],
         ),
-        (NodeKind::ConvertDecimal(1, decimal.clone()), vec![1]),
+        (NodeKind::ConvertDecimal(1, decimal()), vec![1]),
         (
             NodeKind::Order(OrderingOperator::Less, OrderedKind::Integers, 1, 2),
             vec![1, 2],
         ),
         (
-            NodeKind::Equality(EqualityOperator::Equal, Box::new(equality), 1, 2),
+            NodeKind::Equality(EqualityOperator::Equal, Arc::new(equality), 1, 2),
             vec![1, 2],
         ),
         (NodeKind::IeeeNumericEquality(1, 2), vec![1, 2]),
@@ -288,7 +319,7 @@ fn every_operation() -> Vec<(NodeKind<usize>, Vec<usize>)> {
         ),
         (
             NodeKind::Collection {
-                collection_type: collection.clone(),
+                collection_type: sequence_of_booleans(),
                 elements: vec![1, 2],
             },
             vec![1, 2],
@@ -302,14 +333,25 @@ fn every_operation() -> Vec<(NodeKind<usize>, Vec<usize>)> {
         ),
         (
             NodeKind::ConvertCollection {
-                target: collection,
+                target: sequence_of_booleans(),
                 operand: 1,
             },
             vec![1],
         ),
-        (NodeKind::ConvertScalar(operand, 1), vec![1]),
+        (
+            NodeKind::ConvertScalar(
+                StorageBox::admitted(
+                    EqualityOperand::typed(ValueType::Boolean),
+                    &common::bounds(),
+                    &common::storage(),
+                )
+                .expect("the operand is admitted"),
+                1,
+            ),
+            vec![1],
+        ),
         (NodeKind::ConvertText(ValueType::Integer, 1), vec![1]),
-        (NodeKind::IeeeToRational(1, rational), vec![1]),
+        (NodeKind::IeeeToRational(1, rational()), vec![1]),
         (
             NodeKind::Query {
                 visit: Visit::Map,
@@ -464,21 +506,26 @@ fn every_operation() -> Vec<(NodeKind<usize>, Vec<usize>)> {
 #[trace("FR-400-AC-11", "FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9")]
 #[test]
 fn every_operation_projects_all_children_and_retains_metadata() {
+    let (bounds, storage) = (common::bounds(), common::storage());
     let cases = every_operation();
     assert_eq!(cases.len(), 75, "a canonical variant was omitted");
     for (stored, expected_children) in cases {
         let mut seen = Vec::new();
         let mut literal_reads = 0;
-        let borrowed = stored.map_ref(
-            |child| {
-                seen.push(*child);
-                *child + 100
-            },
-            |literal| {
-                literal_reads += 1;
-                literal.clone()
-            },
-        );
+        let borrowed = stored
+            .map_ref(
+                |child| {
+                    seen.push(*child);
+                    *child + 100
+                },
+                |literal| {
+                    literal_reads += 1;
+                    &literal.0
+                },
+                &bounds,
+                &storage,
+            )
+            .expect("a projection");
         assert_eq!(
             seen, expected_children,
             "operand sequence changed for {stored:?}"
@@ -487,9 +534,17 @@ fn every_operation_projects_all_children_and_retains_metadata() {
             literal_reads,
             usize::from(matches!(stored, NodeKind::Literal(_)))
         );
-        let restored = borrowed.map_ref(|child| child - 100, |literal| literal.clone());
+        let restored = borrowed
+            .map_ref(|child| child - 100, |literal| *literal, &bounds, &storage)
+            .expect("a round trip");
+        // The operation carries no equality, so compare it by its full debug
+        // rendering against an identity projection of the stored operation.
+        let identity = stored
+            .map_ref(|child| *child, |literal| &literal.0, &bounds, &storage)
+            .expect("an identity projection");
         assert_eq!(
-            restored, stored,
+            format!("{restored:?}"),
+            format!("{identity:?}"),
             "metadata or operand changed for {stored:?}"
         );
     }
@@ -544,9 +599,24 @@ fn root_read_path_is_the_plain_descriptor_type() {
 /// Trace: FR-400-AC-11
 #[test]
 fn imported_call_retains_the_structural_package_in_its_callee() {
-    let path = vec![PathSegment::Text("function".into())];
-    let first = NodeKey::new("first-package", path.clone(), 0).unwrap();
-    let second = NodeKey::new("second-package", path, 0).unwrap();
+    let (bounds, storage) = (common::bounds(), common::storage());
+    let path = |name: &str| vec![PathSegment::Text(name.into())];
+    let first = filament_exact::NodeKey::construct(
+        "first-package".into(),
+        path("function"),
+        0,
+        &bounds,
+        &storage,
+    )
+    .unwrap();
+    let second = filament_exact::NodeKey::construct(
+        "second-package".into(),
+        path("function"),
+        0,
+        &bounds,
+        &storage,
+    )
+    .unwrap();
     assert_ne!(first, second);
 
     let stored = NodeKind::<usize, ()>::ImportedCall {
@@ -554,7 +624,9 @@ fn imported_call_retains_the_structural_package_in_its_callee() {
         function: 7,
         arguments: vec![1, 2],
     };
-    let read = stored.map_ref(|child| *child + 10, |_| unreachable!());
+    let read = stored
+        .map_ref(|child| *child + 10, |_| unreachable!(), &bounds, &storage)
+        .expect("a projection");
     let NodeKind::ImportedCall {
         callee,
         function,
@@ -567,4 +639,31 @@ fn imported_call_retains_the_structural_package_in_its_callee() {
     assert_ne!(callee, second);
     assert_eq!(function, 7);
     assert_eq!(arguments, [11, 12]);
+}
+
+/// Trace: FR-400-AC-11
+#[test]
+fn convert_scalar_projection_shares_the_operand_lease() {
+    let (bounds, storage) = (common::bounds(), common::storage());
+    let operand = StorageBox::admitted(
+        EqualityOperand::typed(ValueType::Boolean),
+        &bounds,
+        &storage,
+    )
+    .expect("the operand is admitted");
+    let live = storage.live();
+    assert!(live > 0, "the admitted operand holds a lease");
+    let node: NodeKind<usize> = NodeKind::ConvertScalar(operand.clone(), 1);
+    let first = node
+        .map_ref(|child| *child, |literal| &literal.0, &bounds, &storage)
+        .expect("a projection");
+    let second = node
+        .map_ref(|child| *child, |literal| &literal.0, &bounds, &storage)
+        .expect("a projection");
+    assert_eq!(storage.live(), live, "projection reserved more storage");
+    drop((first, second));
+    drop(node);
+    assert_eq!(storage.live(), live, "the clone owns the one lease");
+    drop(operand);
+    assert_eq!(storage.live(), 0, "the lease follows the last owner");
 }

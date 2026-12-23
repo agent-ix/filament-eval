@@ -9,7 +9,10 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
-use filament_exact::{Integer, NodeKey, Origin, Rational, ValueType};
+use filament_exact::{
+    evaluate_rational_arithmetic, Bounds, Integer, NodeKey, Origin, Outcome, Rational,
+    RationalArithmetic, Stop, StorageBudget, ValueType,
+};
 use filament_semantic_value::bound::{DomainKind, TemporalInterval, TemporalUpper, TimedInterval};
 use filament_semantic_value::fairness::FairnessConstraint;
 use filament_semantic_value::fairness::{FairnessKind, PropertyForm};
@@ -21,8 +24,14 @@ use ix_trace_rs::implements;
 use super::capability::Capability;
 use super::population::PopulationDomain;
 
+mod copy;
+
 /// An admitted temporal interval.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Debug, Eq, Hash, PartialEq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "bounded numbers are held inline; boxing them costs an allocation per node"
+)]
 pub enum CheckedInterval {
     /// A discrete step interval.
     Steps(TemporalInterval),
@@ -73,7 +82,7 @@ pub enum BinaryTemporal {
 }
 
 /// One span-free node of a checked formula arena.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum FormulaNode {
     /// A boolean constant.
     Constant(bool),
@@ -128,7 +137,7 @@ impl FormulaNode {
 }
 
 /// A checked temporal formula arena, retained in checker-produced order.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct CheckedFormula {
     nodes: Vec<FormulaNode>,
     root: FormulaNodeId,
@@ -359,7 +368,7 @@ pub enum CaptureSite {
 }
 
 /// A window aggregate's kind.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum AggregateKind {
     /// `count`.
     Count,
@@ -376,7 +385,7 @@ pub enum AggregateKind {
 }
 
 /// A checked `past[a, b]` window.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum AggregateWindow {
     /// Position offsets, under the event-position profile.
     Positions {
@@ -390,7 +399,7 @@ pub enum AggregateWindow {
 }
 
 /// A checked duration window: both bounds in one time unit.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct DurationWindow {
     lower: Rational,
     upper: Rational,
@@ -420,7 +429,7 @@ impl DurationWindow {
 
 /// The checked term of one window aggregate atom, beside its typed value,
 /// filter, predicate and threshold expressions.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct CheckedAggregate {
     kind: AggregateKind,
     window: AggregateWindow,
@@ -465,7 +474,7 @@ impl CheckedAggregate {
 }
 
 /// A timed clause's property form (FR-234 "Forms").
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Debug, Eq, Hash, PartialEq)]
 pub enum TimedPropertyForm {
     /// `always holds(I)`.
     TimedInvariant,
@@ -484,7 +493,12 @@ impl TimedPropertyForm {
     /// The form of a timed clause with `formula` and `activation`, tried in
     /// FR-234's order.
     #[implements("FR-400-AC-46")]
-    pub fn of(formula: &CheckedFormula, activation: Activation) -> Self {
+    pub fn of(
+        formula: &CheckedFormula,
+        activation: Activation,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
         let nodes = formula.nodes();
         let invariant = match nodes.get(formula.root().index()) {
             Some(FormulaNode::Unary {
@@ -495,27 +509,37 @@ impl TimedPropertyForm {
             _ => false,
         };
         if invariant {
-            return Self::TimedInvariant;
+            return Ok(Self::TimedInvariant);
         }
         let only_interval_operators = nodes
             .iter()
             .filter(|node| matches!(node, FormulaNode::Unary { .. } | FormulaNode::Binary { .. }))
             .all(|node| timed_interval(node).is_some_and(TimedInterval::is_bounded));
         if activation == Activation::Origin && only_interval_operators {
-            let horizon = nodes
+            let mut horizon =
+                Rational::from_parts(&Integer::zero(), &Integer::one(), bounds, storage)?;
+            for upper in nodes
                 .iter()
                 .filter_map(timed_interval)
                 .filter_map(TimedInterval::upper)
-                .fold(Rational::from_integer(Integer::zero()), |sum, upper| {
-                    sum.add(upper)
-                });
-            return Self::BoundedWindow { horizon };
+            {
+                horizon = match evaluate_rational_arithmetic(
+                    RationalArithmetic::Add(&horizon, upper),
+                    None,
+                    bounds,
+                    storage,
+                ) {
+                    Outcome::Completed(sum) => sum,
+                    Outcome::Stopped(stop) => return Err(stop),
+                };
+            }
+            return Ok(Self::BoundedWindow { horizon });
         }
-        if formula.is_safety() {
+        Ok(if formula.is_safety() {
             Self::TimedSafety
         } else {
             Self::TimedLiveness
-        }
+        })
     }
 }
 
@@ -542,7 +566,7 @@ fn timed_interval(node: &FormulaNode) -> Option<&TimedInterval> {
 }
 
 /// One formula aggregate's checked expressions and evaluation slot counts.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct CheckedAggregateConditions {
     value: Option<(CheckedBody, usize)>,
     filter: Option<(CheckedBody, usize)>,
@@ -615,7 +639,7 @@ pub struct CheckedAggregateConditionsRef<'a> {
 }
 
 /// A checked temporal clause with its evaluator-readable expressions.
-#[derive(Clone, PartialEq)]
+#[derive(PartialEq)]
 pub struct CheckedTemporalClause {
     name: String,
     profile: TemporalProfile,
@@ -707,9 +731,17 @@ impl CheckedTemporalClause {
         aggregates: BTreeMap<usize, CheckedAggregate>,
         property_form: Option<PropertyForm>,
         time_bound: bool,
-    ) -> Self {
-        let timed_form = time_bound.then(|| TimedPropertyForm::of(&formula, activation));
-        Self {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        let timed_form = if time_bound {
+            Some(TimedPropertyForm::of(
+                &formula, activation, bounds, storage,
+            )?)
+        } else {
+            None
+        };
+        Ok(Self {
             name,
             profile,
             over,
@@ -727,7 +759,7 @@ impl CheckedTemporalClause {
             aggregates,
             property_form,
             timed_form,
-        }
+        })
     }
     /// Each window aggregate's term, keyed by formula node index.
     #[implements("FR-400-AC-44")]
@@ -804,7 +836,7 @@ impl CheckedTemporalClause {
 }
 
 /// A formula aggregate attached to its owning temporal clause claim.
-#[derive(Clone, PartialEq)]
+#[derive()]
 pub struct CheckedTemporalClauseNode {
     clause: CheckedTemporalClause,
     identity: NodeKey,
@@ -1062,7 +1094,7 @@ fn subtree(root: CheckedNode<'_>) -> impl Iterator<Item = CheckedNode<'_>> {
 }
 
 /// The kind of a timed model's time source.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Debug, Eq, Hash, PartialEq)]
 pub enum TimeSourceKind {
     /// Dense time.
     Dense,
@@ -1076,7 +1108,7 @@ pub enum TimeSourceKind {
 }
 
 /// The model-time clock bound to a temporal clause.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Debug, Eq, Hash, PartialEq)]
 pub struct ModelTimeBinding {
     model: String,
     source: TimeSourceKind,

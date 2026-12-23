@@ -8,15 +8,18 @@ use core::fmt;
 use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use ix_trace_rs::implements;
 
-use filament_exact::{EffectiveId, Identifier, NodeKey, Origin, ValueType};
+use filament_exact::{
+    Bounds, EffectiveId, Identifier, NodeKey, Origin, Stop, StorageBudget, ValueType,
+};
 use filament_semantic_value::declaration::TypeEnvironment;
 
+use crate::held::Held;
 use crate::key::DeclarationKey;
 
 use super::domain_package::OperationEffect;
 
 /// One admitted operation declaration of an object type.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct OperationDeclaration {
     name: String,
     parameters: Vec<(String, ValueType)>,
@@ -114,7 +117,7 @@ impl OperationDeclaration {
 }
 
 /// An operation named by a checked state clause or protocol attempt.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ClauseOperation {
     declaring: EffectiveId,
     declaration: OperationDeclaration,
@@ -137,6 +140,24 @@ impl ClauseOperation {
     /// The operation declaration.
     pub fn declaration(&self) -> &OperationDeclaration {
         &self.declaration
+    }
+
+    /// Copy this operation and its declaration under the caller's bounds and
+    /// storage budget. The containers and strings are held under one lease
+    /// reserved before they grow; each nested type keeps its own lease for as
+    /// long as the copy lives. Cancellation is polled before each growth.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of the caller's bounds or storage budget; no copied byte
+    /// stays reserved.
+    #[implements("FR-020-AC-10")]
+    pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        let mut held = Held::new(bounds, storage)?;
+        Ok(Self {
+            declaring: self.declaring.clone(),
+            declaration: self.declaration.copy_in(&mut held)?,
+        })
     }
 }
 
@@ -174,7 +195,7 @@ pub struct OperationKey {
 }
 
 /// The operation frame emitted for a named checked operation.
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Eq, PartialEq)]
 pub struct CheckedOperationFrame {
     operation: ClauseOperation,
     anchor: NodeKey,
@@ -261,7 +282,7 @@ pub enum OperationLookup<'a> {
 }
 
 /// Each object type's own declared operations, keyed by its effective identity.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Debug, Default, Eq, PartialEq)]
 pub struct OperationTable(BTreeMap<EffectiveId, Vec<OperationDeclaration>>);
 
 impl OperationTable {
@@ -275,6 +296,32 @@ impl OperationTable {
         self.0.insert(owner, operations);
     }
 
+    /// Copy this table, every declaration and its effect frame, under the
+    /// caller's bounds and storage budget. The copied bytes are held under one
+    /// lease, so the live total is their sum; cancellation is polled before each
+    /// growth.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of the caller's bounds or storage budget; no copied byte
+    /// stays reserved.
+    #[implements("FR-020-AC-8")]
+    pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        type Entry = (EffectiveId, Vec<OperationDeclaration>);
+        let mut held = Held::new(bounds, storage)?;
+        let mut entries: Vec<Entry> = held.vector(self.0.len())?;
+        for (owner, operations) in &self.0 {
+            let mut copied = held.vector(operations.len())?;
+            for operation in operations {
+                let operation = operation.copy_in(&mut held)?;
+                copied.push(operation);
+            }
+            entries.push((owner.clone(), copied));
+        }
+        held.map_nodes::<EffectiveId, Vec<OperationDeclaration>>(entries.len())?;
+        Ok(Self(entries.into_iter().collect()))
+    }
+
     /// The object's own declared operations, in declaration order.
     pub fn declared_by(&self, owner: EffectiveId) -> &[OperationDeclaration] {
         self.0.get(&owner).map_or(&[], Vec::as_slice)
@@ -285,25 +332,26 @@ impl OperationTable {
         &self,
         types: &TypeEnvironment,
         object_type: EffectiveId,
-    ) -> Vec<(EffectiveId, &OperationDeclaration)> {
-        let names: BTreeSet<&str> = self
-            .0
-            .iter()
-            .filter(|(declaring, _)| types.conforms(object_type.clone(), (*declaring).clone()))
-            .flat_map(|(_, operations)| operations.iter().map(OperationDeclaration::name))
-            .collect();
-        names
-            .into_iter()
-            .filter_map(
-                |name| match self.resolve(types, object_type.clone(), name) {
-                    OperationLookup::Declared {
-                        declaring,
-                        operation,
-                    } => Some((declaring, operation)),
-                    OperationLookup::Missing | OperationLookup::Ambiguous(_) => None,
-                },
-            )
-            .collect()
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<(EffectiveId, &OperationDeclaration)>, Stop> {
+        let mut names: BTreeSet<&str> = BTreeSet::new();
+        for (declaring, operations) in &self.0 {
+            if types.conforms(&object_type, declaring, bounds, storage)? {
+                names.extend(operations.iter().map(OperationDeclaration::name));
+            }
+        }
+        let mut out = Vec::new();
+        for name in names {
+            if let OperationLookup::Declared {
+                declaring,
+                operation,
+            } = self.resolve(types, object_type.clone(), name, bounds, storage)?
+            {
+                out.push((declaring, operation));
+            }
+        }
+        Ok(out)
     }
 
     /// Resolve `name` in the object's effective view, preserving declaration identity.
@@ -312,31 +360,36 @@ impl OperationTable {
         types: &TypeEnvironment,
         object_type: EffectiveId,
         name: &str,
-    ) -> OperationLookup<'_> {
-        let candidates: Vec<(EffectiveId, &OperationDeclaration)> = self
-            .0
-            .iter()
-            .filter(|(declaring, _)| {
-                types.object_type((*declaring).clone()).is_some()
-                    && types.conforms(object_type.clone(), (*declaring).clone())
-            })
-            .flat_map(|(declaring, operations)| {
-                operations
-                    .iter()
-                    .filter(|operation| operation.name() == name)
-                    .map(move |operation| (declaring.clone(), operation))
-            })
-            .collect();
-        let nearest: Vec<(EffectiveId, &OperationDeclaration)> = candidates
-            .iter()
-            .filter(|(declaring, _)| {
-                !candidates.iter().any(|(other, _)| {
-                    other != declaring && types.conforms(other.clone(), declaring.clone())
-                })
-            })
-            .cloned()
-            .collect();
-        match nearest.as_slice() {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<OperationLookup<'_>, Stop> {
+        let mut candidates: Vec<(EffectiveId, &OperationDeclaration)> = Vec::new();
+        for (declaring, operations) in &self.0 {
+            if types.object_type((*declaring).clone()).is_some()
+                && types.conforms(&object_type, declaring, bounds, storage)?
+            {
+                candidates.extend(
+                    operations
+                        .iter()
+                        .filter(|operation| operation.name() == name)
+                        .map(|operation| (declaring.clone(), operation)),
+                );
+            }
+        }
+        let mut nearest: Vec<(EffectiveId, &OperationDeclaration)> = Vec::new();
+        for (declaring, operation) in &candidates {
+            let mut shadowed = false;
+            for (other, _) in &candidates {
+                if other != declaring && types.conforms(other, declaring, bounds, storage)? {
+                    shadowed = true;
+                    break;
+                }
+            }
+            if !shadowed {
+                nearest.push((declaring.clone(), *operation));
+            }
+        }
+        Ok(match nearest.as_slice() {
             [] => OperationLookup::Missing,
             [(declaring, operation)] => OperationLookup::Declared {
                 declaring: declaring.clone(),
@@ -347,6 +400,77 @@ impl OperationTable {
                     .map(|(declaring, _)| declaring.clone())
                     .collect(),
             ),
-        }
+        })
     }
+}
+
+impl OperationDeclaration {
+    /// Copy this declaration under the caller's bounds and storage budget. The
+    /// containers and strings are held under one lease reserved before they
+    /// grow, so the live total of those is their sum; each nested type keeps
+    /// its own lease for as long as the copy lives. Cancellation is polled
+    /// before each growth.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of the caller's bounds or storage budget; no copied byte
+    /// stays reserved.
+    #[implements("FR-020-AC-10")]
+    pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        self.copy_in(&mut Held::new(bounds, storage)?)
+    }
+
+    fn copy_in(&self, held: &mut Held<'_>) -> Result<Self, Stop> {
+        let mut parameters = held.vector(self.parameters.len())?;
+        for (name, ty) in &self.parameters {
+            let entry = (held.text(name)?, held.value_type(ty)?);
+            parameters.push(entry);
+        }
+        let mut optional_parameters = held.vector(self.optional_parameters.len())?;
+        optional_parameters.extend_from_slice(&self.optional_parameters);
+        let mut clock_parameters = held.vector(self.clock_parameters.len())?;
+        for (position, name) in &self.clock_parameters {
+            let entry = (*position, held.text(name)?);
+            clock_parameters.push(entry);
+        }
+        Ok(Self {
+            name: held.text(&self.name)?,
+            parameters,
+            optional_parameters,
+            required_arity: self.required_arity,
+            result: self
+                .result
+                .as_ref()
+                .map(|ty| held.value_type(ty))
+                .transpose()?,
+            effect: self.effect.copy_in(held)?,
+            clock_parameters,
+            clock_result: self.clock_result,
+        })
+    }
+}
+
+impl OperationEffect {
+    fn copy_in(&self, held: &mut Held<'_>) -> Result<Self, Stop> {
+        Ok(Self {
+            modifies: copy_keys(&self.modifies, held)?,
+            creates: copy_keys(&self.creates, held)?,
+            deletes: copy_keys(&self.deletes, held)?,
+            receiver_modifies: copy_keys(&self.receiver_modifies, held)?,
+            deletes_receiver: self.deletes_receiver,
+            deletes_arguments: held.texts(&self.deletes_arguments)?,
+        })
+    }
+}
+
+fn copy_keys(keys: &[DeclarationKey], held: &mut Held<'_>) -> Result<Vec<DeclarationKey>, Stop> {
+    let mut copy = held.vector(keys.len())?;
+    for key in keys {
+        let key = DeclarationKey {
+            package: held.text(&key.package)?,
+            node: held.text(&key.node)?,
+        };
+        copy.push(key);
+    }
+    Ok(copy)
 }

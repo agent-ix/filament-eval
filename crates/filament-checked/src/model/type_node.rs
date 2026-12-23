@@ -11,7 +11,7 @@ use filament_exact::{
 };
 
 /// A `scalar_type` checked node's own declared shape.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum ScalarShape {
     /// `Boolean`.
     Boolean,
@@ -97,7 +97,7 @@ pub enum CompositeForm {
 /// The variant payloads are non-exhaustive so other crates may read the
 /// record but can construct it only through the checker-gated
 /// `construct` module.
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Eq, PartialEq)]
 pub enum CheckedTypeNode {
     /// A scalar type declaration.
     #[non_exhaustive]

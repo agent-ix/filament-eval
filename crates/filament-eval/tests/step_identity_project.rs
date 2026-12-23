@@ -13,27 +13,37 @@ mod term;
 use filament_canonical::{Encode, Error, Limits, Sink, Writer};
 use filament_checked::node::StepIdentityMember;
 use filament_checked::NodeKind;
-use filament_exact::{from_admitted_slots, FieldValue, NodeKey, PathSegment, Value, ValueType};
+use filament_exact::{
+    from_admitted_slots, FieldValue, NodeKey, Outcome, PathSegment, Value, ValueType,
+};
 use ix_trace_rs::trace;
-use term::{completed_int, evaluate, expression, Body, Package};
+use term::{bounds, completed_int, evaluate, exec, expression, storage, Body, Package};
 
 fn identity_type(kind: &str) -> ValueType {
-    let path = ["protocol", "step_identity_type", kind]
+    let path: Vec<PathSegment> = ["protocol", "step_identity_type", kind]
         .map(|segment| PathSegment::Text(segment.to_owned()))
-        .to_vec();
-    ValueType::Composite(NodeKey::new("fixture", path, 0).unwrap())
+        .into();
+    ValueType::Composite(
+        NodeKey::construct("fixture".into(), path, 0, &bounds(), &storage()).unwrap(),
+    )
 }
 
 fn identity(kind: &str, bytes: Vec<u8>) -> (Value, ValueType) {
-    let value_type = identity_type(kind);
-    let ValueType::Composite(key) = &value_type else {
-        unreachable!()
+    let path: Vec<PathSegment> = ["protocol", "step_identity_type", kind]
+        .map(|segment| PathSegment::Text(segment.to_owned()))
+        .into();
+    let key = NodeKey::construct("fixture".into(), path, 0, &bounds(), &storage()).unwrap();
+    let Outcome::Completed(value) = from_admitted_slots(
+        key,
+        Box::new([FieldValue::Present(
+            Value::bytes(&bytes, &bounds(), &storage()).unwrap(),
+        )]),
+        &bounds(),
+        &storage(),
+    ) else {
+        panic!("a fixture identity is admitted");
     };
-    let value = from_admitted_slots(
-        key.clone(),
-        Box::new([FieldValue::Present(Value::Bytes(bytes))]),
-    );
-    (value, value_type)
+    (value, identity_type(kind))
 }
 
 struct Occurrence(u64);
@@ -91,11 +101,10 @@ fn project(
     let mut body = Body::new();
     let operand = body.literal(operand.0, operand.1);
     body.add(NodeKind::StepIdentityProject { operand, member }, result);
-    let (result, _) = evaluate(
+    let result = evaluate(
         &Package::new(Vec::new()),
         expression(Vec::new(), body.finish()),
         Vec::new(),
-        1_000,
     );
     result.expect("evaluates")
 }
@@ -122,7 +131,7 @@ fn the_index_of_a_valid_delivery_is_its_integer_index() {
 fn the_message_of_a_valid_delivery_is_the_message_identity_bytes() {
     let delivery = identity("delivery", bytes_of(&Delivery(3, "7".into())));
     let message_type = identity_type("message");
-    let evaluation = project(delivery, StepIdentityMember::Message, message_type.clone());
+    let evaluation = project(delivery, StepIdentityMember::Message, message_type);
     let expected = identity("message", bytes_of(&Occurrence(3))).0;
     match &evaluation.outcome {
         filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(value)) => {
@@ -131,7 +140,7 @@ fn the_message_of_a_valid_delivery_is_the_message_identity_bytes() {
             };
             assert_eq!(got.declaration(), want.declaration());
             let bytes = |slots: &[FieldValue]| match slots {
-                [FieldValue::Present(Value::Bytes(bytes))] => bytes.clone(),
+                [FieldValue::Present(Value::Bytes(bytes))] => bytes.as_slice().to_vec(),
                 other => panic!("not one bytes slot: {other:?}"),
             };
             assert_eq!(bytes(got.slots()), bytes(want.slots()));
@@ -202,19 +211,23 @@ fn an_admitted_delivery_larger_than_64k_projects_both_members() {
         .unwrap()
         .replace("Main/Tx", &node)
         .into_bytes();
-    let projected = filament_eval::project_step_identity(
+    let b = bounds();
+    let Outcome::Completed(projected) = filament_eval::project_step_identity(
         &identity("delivery", delivery).0,
         StepIdentityMember::Message,
         &identity_type("message"),
+        &exec(&b),
     )
-    .unwrap();
+    .unwrap() else {
+        panic!("the projection completes");
+    };
     let Value::Composite(message) = projected else {
         panic!("not a message identity");
     };
     let [FieldValue::Present(Value::Bytes(bytes))] = message.slots() else {
         panic!("not a message identity's bytes slot");
     };
-    assert_eq!(*bytes, expected);
+    assert_eq!(bytes.as_slice(), expected.as_slice());
 }
 
 #[trace("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9")]

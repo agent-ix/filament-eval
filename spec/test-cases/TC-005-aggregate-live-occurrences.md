@@ -27,8 +27,8 @@ Scope: FR-013-AC-1 to FR-013-AC-8.
    evaluates `N` (frame 4) inside its transition. Begin `P` with
    `live_occurrences` 10 and run it. Run the native path (interpreted `P`
    evaluating `C` and `N` inside its transitions) with the same frames and
-   limit. Read the outcome, its `Incomplete` fields, `location`,
-   `frame_depth`, the spent `function.call` units and `P`'s recorded resumes.
+   limit. Read the outcome, its `ValueLimit` fields, `location`,
+   `depth` and `P's recorded resumes.
 2. Repeat both paths with `C` = 3 under `live_occurrences` 10 and under 9; read
    the values and `peak_live_occurrences`.
 3. Record each `LiveContext` that `P` and `C` receive under step 2's limit
@@ -41,7 +41,7 @@ Scope: FR-013-AC-1 to FR-013-AC-8.
    `count(600000)` under `SessionLimits::default()`.
 5. Interpreted root `P` (3) under `live_occurrences` 20 opens `C` (4) and
    `N` (4) inside its transition, closes both, and returns `Transition::Call`
-   for `D` (2) on a meter granting three `function.call` charges. Separately,
+   for `D` (2). Separately,
    a host body runs a nested session that peaks at 9 and calls `reach`.
 6. Interpreted root `P` (3) under `live_occurrences` 20 opens `C` (4) and
    `N` (4) inside its transition and returns `Transition::Call` for `D` (2)
@@ -53,28 +53,28 @@ Scope: FR-013-AC-1 to FR-013-AC-8.
 
 ## Expected Results
 
-- Step 1: both paths end `Incomplete` with `LiveOccurrences`, `limit` 10,
-  `consumed` 7, `next_charge` 4 and `FunctionCall`, at `C`'s call of `N`,
-  with `frame_depth` 1. Three `function.call` units are spent, and the two
+- Step 1: both paths end stopped with `ValueLimit { LiveOccurrences }`, `bound` 10,
+  `needed` Exact(11), at `C's call of `N`,
+  with `depth` 1. The two
   outcomes are equal. `P` was resumed only once, with `Resume::Start`.
 - Step 2: under 10, both complete with equal values and peak 10; under 9,
-  both stop with `consumed` 6 and `next_charge` 4.
+  both stop with `needed` Exact(10) against `bound` 9.
 - Step 3: `P` sees `live` 3. `C` sees `live` 6 and `limit` 10 at each advance,
   in both runs of `P`. `live_occurrences` reads 3, and `limits` equals the
   Begin limits.
 - Step 4: registry nested session: `held` 6; root 4 completes at 10; root 5
-  stops with `consumed` 6 and `next_charge` 5 and ends the outer application.
+  stops with `needed` Exact(11) and ends the outer application.
   Native nested session: `held` 7; root 3 completes at 10; root 4 stops with
-  `consumed` 7. Host-body nested session: `held` 3. Default limits: `held` 0,
+  `needed` Exact(11). Host-body nested session: `held` 3. Default limits: `held` 0,
   and `count(600000)` gives FR-011-AC-1's results.
-- Step 5: the application ends `Incomplete` at `D`'s `function.call` with
+- Step 5: the application completes with
   `peak_live_occurrences` 11; the host body's application reports peak 9.
 - Step 6: the count reads 11, `D` is admitted at 13 and sees `live` 13,
   `P`'s next context has `live` 11, and the application completes with peak
-  13. Under 12, `D` stops with `consumed` 11, `next_charge` 2 and
-  `frame_depth` 2.
+  13. Under 12, `D` stops with `needed` Exact(13) and
+  `depth` 2.
 - Step 7: the first two opens succeed (`live` 8, `peak` 8). The third
-  returns `Incomplete` with `limit` 10, `consumed` 8 and `next_charge` 4,
+  returns `ValueLimit { LiveOccurrences, bound: 10, needed: Exact(12) }
   and leaves `live` 8.
 - No outcome is a `CallFailure`, refusal or fault, and both builds agree.
 

@@ -3,6 +3,8 @@
 //! `StatePredicate` (FR-400, "What a moved record offers").
 #![cfg(all(feature = "construct", feature = "test-support"))]
 
+mod common;
+
 use std::fmt::Write as _;
 
 use filament_checked::construct;
@@ -13,22 +15,17 @@ use filament_checked::model::task::ClockOp;
 use filament_checked::model::timed::{CheckedClockConstraint, ClockId};
 use filament_checked::node::CheckedLiteral;
 use filament_checked::{CheckedBody, NodeKind};
-use filament_exact::{
-    EffectiveId, Integer, NodeKey, OriginalDeclarationKey, PathSegment, Rational, Value, ValueType,
-};
+use filament_exact::{NodeKey, Value, ValueType};
 use filament_semantic_value::location::OperationClauseKind;
 use filament_semantic_value::provenance::OccurrenceKey;
 use ix_trace_rs::trace;
 
 fn node(name: &str) -> NodeKey {
-    NodeKey::new("predicates", vec![PathSegment::Text(name.into())], 0).expect("a node key")
+    common::node_key("predicates", name, 0)
 }
 
 fn claim() -> OccurrenceKey {
-    OccurrenceKey::new(
-        node("claim"),
-        filament_exact::Origin::new(filament_exact::Role::new("claim"), 0),
-    )
+    OccurrenceKey::new(node("claim"), common::origin("claim", 0))
 }
 
 fn body() -> CheckedBody {
@@ -45,7 +42,7 @@ fn constraint(bound: u64) -> CheckedClockConstraint {
         vec![],
         None,
         ClockOp::LessOrEqual,
-        Rational::from_integer(Integer::from(bound)),
+        common::rational(i64::try_from(bound).expect("a small bound")),
         None,
     )
 }
@@ -73,8 +70,8 @@ fn clocked() -> CheckedPredicate {
 #[test]
 fn only_a_package_predicate_returns_a_claim_occurrence() {
     assert_eq!(package().package_claim(), Some(&claim()));
-    assert_eq!(source(1).package_claim(), None);
-    assert_eq!(clocked().package_claim(), None);
+    assert!(source(1).package_claim().is_none());
+    assert!(clocked().package_claim().is_none());
 }
 
 #[trace("FR-400-AC-37")]
@@ -87,16 +84,20 @@ fn a_clock_reading_predicate_returns_its_parts_in_order() {
     let [first, second, third] = predicate.clock_parts().expect("clock parts") else {
         panic!("three parts");
     };
-    assert_eq!(first.data(), Some(&source(1)));
+    assert_eq!(
+        format!("{:?}", first.data()),
+        format!("{:?}", Some(&source(1)))
+    );
     assert_eq!(first.clocks(), [constraint(1), constraint(2)]);
-    assert_eq!(second.data(), None);
+    assert!(second.data().is_none());
     assert!(second.clocks().is_empty());
-    assert_eq!(third.data(), Some(&package()));
+    assert_eq!(
+        format!("{:?}", third.data()),
+        format!("{:?}", Some(&package()))
+    );
     assert_eq!(third.clocks(), [constraint(3)]);
     assert!(source(1).clock_parts().is_none());
     assert!(!package().reads_clock());
-    // A clone holds each data predicate in its own part.
-    assert_eq!(predicate.clone(), predicate);
 }
 
 /// The nest's records with derived `Debug`, as the independent oracle.
@@ -105,33 +106,33 @@ mod derived {
 
     #[derive(Debug)]
     #[allow(dead_code)]
-    pub struct CheckedPredicate {
-        pub body: Option<CheckedBody>,
-        pub package_claim: Option<OccurrenceKey>,
-        pub package_node: Option<NodeKey>,
+    pub struct CheckedPredicate<'a> {
+        pub body: Option<&'a CheckedBody>,
+        pub package_claim: Option<&'a OccurrenceKey>,
+        pub package_node: Option<&'a NodeKey>,
         pub slots: usize,
-        pub clock: Option<Vec<ClaimClockPart>>,
+        pub clock: Option<Vec<ClaimClockPart<'a>>>,
     }
 
     #[derive(Debug)]
     #[allow(dead_code)]
-    pub struct ClaimClockPart {
-        pub data: Option<Box<CheckedPredicate>>,
-        pub clocks: Vec<CheckedClockConstraint>,
+    pub struct ClaimClockPart<'a> {
+        pub data: Option<Box<CheckedPredicate<'a>>>,
+        pub clocks: &'a [CheckedClockConstraint],
     }
 
-    pub fn of(predicate: &super::CheckedPredicate) -> CheckedPredicate {
+    pub fn of(predicate: &super::CheckedPredicate) -> CheckedPredicate<'_> {
         CheckedPredicate {
-            body: predicate.body().cloned(),
-            package_claim: predicate.package_claim().cloned(),
-            package_node: predicate.package_node().cloned(),
+            body: predicate.body(),
+            package_claim: predicate.package_claim(),
+            package_node: predicate.package_node(),
             slots: predicate.slots(),
             clock: predicate.clock_parts().map(|parts| {
                 parts
                     .iter()
                     .map(|part| ClaimClockPart {
                         data: part.data().map(|data| Box::new(of(data))),
-                        clocks: part.clocks().to_vec(),
+                        clocks: part.clocks(),
                     })
                     .collect()
             }),
@@ -180,19 +181,16 @@ impl std::fmt::Write for Count {
 
 #[trace("FR-400-AC-38")]
 #[test]
-fn a_deep_predicate_nest_clones_compares_formats_and_drops() {
+fn a_deep_predicate_nest_formats_and_drops() {
     const DEPTH: usize = 100_000;
     std::thread::Builder::new()
         .stack_size(512 * 1024)
         .spawn(|| {
             let predicate = nest(DEPTH, 1);
-            let copy = predicate.clone();
-            assert!(predicate == copy);
-            assert!(predicate != nest(DEPTH, 9));
             let mut count = Count(0);
-            write!(count, "{copy:?}").expect("a counting sink");
+            write!(count, "{predicate:?}").expect("a counting sink");
             assert_eq!(count.0, DEPTH + 1);
-            drop((predicate, copy));
+            drop(predicate);
         })
         .expect("a thread")
         .join()
@@ -227,7 +225,7 @@ fn an_operation_clause_answers_as_a_state_predicate() {
             package: "test/orders".to_owned(),
             node: "advance".to_owned(),
         },
-        EffectiveId::new(None, OriginalDeclarationKey::new("test/orders", "Order")),
+        common::effective("test/orders", "Order"),
         "advance".to_owned(),
         OperationClauseKind::Requires,
         0,

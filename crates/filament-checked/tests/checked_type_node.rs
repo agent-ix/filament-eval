@@ -2,18 +2,15 @@
 //! FR-400-AC-5's checked type-node data family.
 #![cfg(feature = "construct")]
 
+mod common;
+
 use filament_checked::construct;
 use filament_checked::model::type_node::{CheckedTypeNode, CompositeForm, ScalarShape};
-use filament_exact::{Identifier, Integer, IntegerInterval, NodeKey, PathSegment};
+use filament_exact::NodeKey;
 use ix_trace_rs::trace;
 
 fn node_key(name: &str) -> NodeKey {
-    NodeKey::new(
-        "test-package".to_owned(),
-        vec![PathSegment::Text(name.to_owned())],
-        0,
-    )
-    .expect("a nonempty structural fixture key")
+    common::node_key("test-package", name, 0)
 }
 
 #[trace("FR-400-AC-5")]
@@ -47,9 +44,9 @@ fn checked_type_node_retains_each_record_form_and_sum_carriers() {
     assert_eq!(declaration, declaration_key);
     assert_eq!(form, CompositeForm::Record);
 
-    let bound = IntegerInterval::new(Integer::from(0_i64), Integer::from(9_i64))
-        .expect("a nonempty interval");
-    let bounded = construct::checked_type_node_bounded_domain(node_key("bounded"), bound.clone());
+    let bound = common::interval(0, 9);
+    let bounded =
+        construct::checked_type_node_bounded_domain(node_key("bounded"), common::interval(0, 9));
     let CheckedTypeNode::BoundedDomain { bound: actual, .. } = bounded else {
         panic!("the bounded constructor retains its form")
     };
@@ -57,8 +54,8 @@ fn checked_type_node_retains_each_record_form_and_sum_carriers() {
 
     let variants = construct::sum_variants(
         vec![
-            construct::sum_variant(Identifier::new("Alpha").unwrap()),
-            construct::sum_variant(Identifier::new("Beta").unwrap()),
+            construct::sum_variant(common::identifier("Alpha")),
+            construct::sum_variant(common::identifier("Beta")),
         ],
         false,
     );

@@ -18,8 +18,7 @@ and values derived by hand.
 1. Begin a Body-form request rooted at an imported-graph node; begin an
    Expression-form request over `x + 1` with 10, with no argument and with two.
 2. Run a program that reads no object field through the value entry and
-   through the clause entry in each regime; compare the evaluations, charge
-   lists and consumed counters.
+   through the clause entry in each regime; compare the evaluations.
 3. In the clause regime run programs that read fields; read the read map and
    the clause environment's reports.
 4. Run `Pre`, `PopulationObjects` and `History` in both regimes, including an
@@ -29,12 +28,12 @@ and values derived by hand.
 
 ## Expected Results
 
-Step 1 faults `clause-root-outside-closure` with no charge, gives 11, and
+Step 1 faults `clause-root-outside-closure` with no dispatch, gives 11, and
 refuses `Input` for arity twice. Step 2 gives three equal results. Step 3
 shows each read answered from the map and reported once, in order. Step 4
 gives the clause meanings and the `HistoryUnresolved` cause in both regimes, the
 typed `Unsupported` entry for `NamedPopulation`, and `outside-value-family`
-with no charge through the value entry. Step 5 changes no
+with no dispatch through the value entry. Step 5 changes no
 result.
 
 ## Status

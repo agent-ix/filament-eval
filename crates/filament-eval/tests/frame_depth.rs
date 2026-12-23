@@ -3,22 +3,27 @@
 
 mod support;
 
-use filament_eval::{Admission, Evaluation, Registry, SessionLimits};
+use std::num::NonZeroU64;
+
+use filament_eval::{Admission, Evaluation, Registry, SessionLimits, StopAtStep};
+use filament_exact::CancelCause;
 use ix_trace_rs::trace;
 use support::{
-    boom, completed_depth, count, host_a, host_b, int, int_signature, meter, recursive_undefined,
-    Counts, Finish, Relay, Toy,
+    boom, bounds, completed_depth, count, exec, host_a, host_b, int, int_signature, ranged,
+    recursive_undefined, Counts, Echo, Finish, Relay, Toy,
 };
 
+/// The depth a stopped evaluation reports: callers above the originating frame.
 fn reports_depth(evaluation: &Evaluation, depth: u32) -> bool {
-    evaluation.frame_depth == depth
+    evaluation.stop.as_ref().expect("a stop record").depth == depth
 }
 
 #[trace("TC-004", "FR-012-AC-1")]
 #[test]
 fn a_completed_call_reports_depth_zero() {
     let mut registry = Registry::new(Toy::default());
-    let mut fuel = meter(u64::MAX);
+    let b = bounds();
+    let mut fuel = exec(&b);
     let done = registry
         .begin_call(
             count(),
@@ -30,14 +35,15 @@ fn a_completed_call_reports_depth_zero() {
         .expect("admitted call")
         .run()
         .expect("application");
-    assert!(reports_depth(&done, 0), "{done:?}");
+    assert!(done.stop.is_none() && done.location.is_none(), "{done:?}");
 }
 
 #[trace("TC-004", "FR-012-AC-1")]
 #[test]
 fn a_root_completed_outcome_is_normalized_to_zero() {
     let mut registry = Registry::new(Toy::default());
-    let mut fuel = meter(u64::MAX);
+    let b = bounds();
+    let mut fuel = exec(&b);
     let done = registry
         .begin_call(
             completed_depth(),
@@ -49,7 +55,7 @@ fn a_root_completed_outcome_is_normalized_to_zero() {
         .expect("admitted call")
         .run()
         .expect("application");
-    assert!(reports_depth(&done, 0), "{done:?}");
+    assert!(done.stop.is_none() && done.location.is_none(), "{done:?}");
 }
 
 #[trace("TC-004", "FR-012-AC-2")]
@@ -71,7 +77,8 @@ fn a_relayed_undefined_reports_the_frames_above_the_selected_call() {
         );
     }
     for (callable, depth) in [(boom(), 0), (host_b(), 1), (host_a(), 2)] {
-        let mut fuel = meter(u64::MAX);
+        let b = bounds();
+        let mut fuel = exec(&b);
         let stopped = registry
             .begin_call(
                 callable,
@@ -92,7 +99,8 @@ fn a_relayed_undefined_reports_the_frames_above_the_selected_call() {
 fn a_recursive_undefined_reports_its_depth_at_one_location() {
     let mut registry = Registry::new(Toy::default());
     for (argument, depth) in [(1, 0), (2, 1), (3, 2)] {
-        let mut fuel = meter(u64::MAX);
+        let b = bounds();
+        let mut fuel = exec(&b);
         let evaluation = registry
             .begin_call(
                 recursive_undefined(),
@@ -108,7 +116,8 @@ fn a_recursive_undefined_reports_its_depth_at_one_location() {
         assert_eq!(evaluation.location, Some(support::site()));
     }
 
-    let mut fuel = meter(u64::MAX);
+    let b = bounds();
+    let mut fuel = exec(&b);
     let expression = registry
         .begin_expression(
             support::Expression::Apply {
@@ -125,36 +134,47 @@ fn a_recursive_undefined_reports_its_depth_at_one_location() {
         .expect("undefined is an evaluation");
     assert!(reports_depth(&expression, 1), "{expression:?}");
 }
-
 #[trace("TC-004", "FR-012-AC-4")]
 #[test]
-fn a_denied_call_reports_the_calling_frames_depth() {
+fn a_stopped_dispatch_reports_the_calling_frames_depth() {
     let mut registry = Registry::new(Toy::default());
-    let mut root_fuel = meter(0);
-    let root = registry
-        .begin_call(
-            count(),
-            vec![int(3)],
-            SessionLimits::default(),
-            &(),
-            &mut root_fuel,
-        )
-        .expect("admitted call")
-        .run()
-        .expect("denial is an incomplete evaluation");
-    assert!(reports_depth(&root, 0), "{root:?}");
-
-    let mut nested_fuel = meter(3);
-    let nested = registry
-        .begin_call(
-            recursive_undefined(),
-            vec![int(5)],
-            SessionLimits::default(),
-            &(),
-            &mut nested_fuel,
-        )
-        .expect("admitted call")
-        .run()
-        .expect("denial is an incomplete evaluation");
-    assert!(reports_depth(&nested, 2), "{nested:?}");
+    for (callable, target) in [(host_a(), host_b()), (host_b(), ranged())] {
+        assert_eq!(
+            registry.register(
+                callable,
+                &int_signature(),
+                Relay {
+                    target,
+                    finish: Finish::Direct,
+                    counts: Counts::default(),
+                },
+            ),
+            Admission::Accepted
+        );
+    }
+    assert_eq!(
+        registry.register(ranged(), &int_signature(), Echo),
+        Admission::Accepted
+    );
+    // A cancellation injected before dispatch `step` stops the frame that
+    // dispatch belongs to: the root at step 1, the innermost host at step 3.
+    for (step, depth) in [(1, 0), (3, 2)] {
+        let b = bounds();
+        let mut run = exec(&b).stopping_at(StopAtStep {
+            step: NonZeroU64::new(step).expect("a dispatch number"),
+            cause: CancelCause::Requested,
+        });
+        let stopped = registry
+            .begin_call(
+                host_a(),
+                vec![int(1)],
+                SessionLimits::default(),
+                &(),
+                &mut run,
+            )
+            .expect("admitted call")
+            .run()
+            .expect("a stop is an evaluation");
+        assert!(reports_depth(&stopped, depth), "{stopped:?}");
+    }
 }

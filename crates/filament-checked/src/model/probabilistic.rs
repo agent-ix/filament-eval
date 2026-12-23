@@ -19,7 +19,7 @@ use ix_trace_rs::implements;
 pub use predicate::{CheckedPredicate, ClaimClockPart};
 
 /// One value and exact probability in a checked random support.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct SupportValue {
     value: crate::node::CheckedLiteral,
     weight: Rational,
@@ -55,7 +55,7 @@ impl SupportValue {
 }
 
 /// Source-free evaluator view of one checked random operation parameter.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct CheckedRandomParameter {
     declared: usize,
     operation: ProbabilisticOperation,
@@ -112,7 +112,7 @@ impl CheckedRandomParameter {
 }
 
 /// Source-free checked reward expression and lowering identity.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct CheckedReward {
     declared: usize,
     name: String,
@@ -211,7 +211,7 @@ impl CheckedReward {
 }
 
 /// Reward projection read from an admitted package node.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct CheckedReadReward {
     declared: usize,
     name: String,
@@ -267,7 +267,7 @@ impl CheckedReadReward {
 }
 
 /// Source-free checked probabilistic model projections consumed by evaluators.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct CheckedProbabilisticModel {
     random_parameters: Vec<CheckedRandomParameter>,
     rewards: Vec<CheckedReward>,
@@ -352,7 +352,7 @@ pub enum ProbScheduler {
 }
 
 /// Inclusive probability or measure comparison bound.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 #[allow(missing_docs)]
 pub enum Bound {
     AtLeast(Rational),
@@ -393,7 +393,7 @@ impl ModelSubjectRef {
 }
 
 /// Checked predicates attached to formula atoms of a bounded event.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct CheckedTemporalFormula {
     formula: CheckedFormula,
     conditions: BTreeMap<usize, CheckedPredicate>,
@@ -424,8 +424,12 @@ impl CheckedTemporalFormula {
 }
 
 /// A bounded probabilistic event.
-#[derive(Clone, Debug, PartialEq)]
-#[allow(missing_docs)]
+#[derive(Debug)]
+#[allow(
+    missing_docs,
+    clippy::large_enum_variant,
+    reason = "bounded numbers are held inline; boxing them costs an allocation per node"
+)]
 pub enum Event {
     /// A checked bounded temporal formula.
     Formula {
@@ -449,7 +453,7 @@ pub enum Weighting {
 }
 
 /// A checked fraction over the first bounded window.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct FractionMeasure {
     predicate: CheckedPredicate,
     window: u64,
@@ -490,7 +494,7 @@ impl FractionMeasure {
 }
 
 /// One bounded measure used by probabilistic claims.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 #[allow(missing_docs)]
 pub enum BoundedMeasure {
     /// Accumulated reward until a predicate is reached.
@@ -519,7 +523,7 @@ pub enum BoundedMeasure {
 }
 
 /// Target predicate form for unbounded reachability claims.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 #[allow(missing_docs)]
 pub enum ReachTarget {
     Eventually(CheckedPredicate),
@@ -528,7 +532,7 @@ pub enum ReachTarget {
 }
 
 /// One checked form of a probabilistic claim.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 #[allow(missing_docs)]
 pub enum ProbForm {
     /// Probability of a bounded event.
@@ -566,7 +570,7 @@ pub enum ProbForm {
 }
 
 /// Statistical confidence parameters.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct Confidence {
     alpha: Rational,
     beta: Rational,
@@ -596,7 +600,7 @@ impl Confidence {
 }
 
 /// Evaluation guard for an `on each` claim activation.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct ClaimActivation {
     binder: Option<String>,
     value_type: Option<Box<ValueType>>,
@@ -640,7 +644,7 @@ impl ClaimActivation {
 }
 
 /// A checked probabilistic claim's evaluator-readable value.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct CheckedProbabilisticClaim {
     name: String,
     subject: ModelSubjectRef,
@@ -730,7 +734,7 @@ impl CheckedProbabilisticClaim {
 }
 
 /// Distribution of an operation's exact delay.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 #[allow(missing_docs)]
 pub enum DelayDistribution {
     Uniform,
@@ -740,7 +744,7 @@ pub enum DelayDistribution {
 }
 
 /// A checked delay distribution keyed by operation identity.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct CheckedDelay {
     declared: usize,
     operation: ProbabilisticOperation,

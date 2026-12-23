@@ -189,7 +189,7 @@ impl fmt::Debug for ImportedGraph {
 }
 
 /// Bounded scope projection containing the evaluator's checked lookup data.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct CheckedScopeView {
     types: TypeEnvironment,
     variant_types: Vec<CheckedVariantType>,

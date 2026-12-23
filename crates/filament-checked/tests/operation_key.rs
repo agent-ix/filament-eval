@@ -3,6 +3,8 @@
 
 use std::collections::{BTreeSet, HashSet};
 
+mod common;
+
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation::OperationKey;
 use filament_exact::Identifier;
@@ -14,7 +16,12 @@ fn key(operation: &str) -> OperationKey {
             package: "pkg".to_owned(),
             node: "Model".to_owned(),
         },
-        operation: Identifier::new(operation).expect("valid operation identifier"),
+        operation: Identifier::construct(
+            operation.to_owned(),
+            &common::bounds(),
+            &common::storage(),
+        )
+        .expect("valid operation identifier"),
     }
 }
 

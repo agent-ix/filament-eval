@@ -5,13 +5,13 @@ use crate::node::{CheckedBody, CheckedNode};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
-use filament_exact::{NodeKey, ValueType};
+use filament_exact::{Bounds, NodeKey, Stop, StorageBudget, ValueType};
 use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug, With};
-use filament_semantic_value::quantity::{IdentifiedUnit, UnitScope};
+use filament_semantic_value::quantity::IdentifiedUnit;
 use ix_trace_rs::implements;
 
 /// Compound units admitted while checking a function body.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Debug, Default, Eq, PartialEq)]
 pub struct FormedUnits(Vec<IdentifiedUnit>);
 
 impl FormedUnits {
@@ -20,21 +20,25 @@ impl FormedUnits {
         Self(units)
     }
 
+    /// Copy these units under the caller's bounds and storage budget, every unit and the
+    /// vector held under one lease, so the live total is their sum.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of the caller's bounds or storage budget; no copied byte
+    /// stays reserved.
+    #[implements("FR-020-AC-8")]
+    pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        IdentifiedUnit::checked_copy_all(&self.0, bounds, storage).map(Self)
+    }
+
     /// Units in checker-supplied order.
     pub fn units(&self) -> &[IdentifiedUnit] {
         &self.0
     }
-
-    /// Seed each admitted unit into an evaluator scope.
-    pub fn seed(&self, scope: &mut UnitScope<'_>) {
-        for unit in &self.0 {
-            scope.form(unit.clone());
-        }
-    }
 }
 
 /// One checked function declaration shared by index and name lookup.
-#[derive(Clone)]
 pub struct CheckedFunction {
     identity: NodeKey,
     name: String,
@@ -243,7 +247,7 @@ impl<'a> CallableFunction<'a> {
 }
 
 /// Ordered checked function collection with evaluator lookup projections.
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub struct CheckedFunctions(Vec<CheckedFunction>);
 
 impl DebugWith for CheckedFunctions {

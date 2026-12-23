@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checked descriptors for the Bytes length and concatenation operations.
 
+mod common;
+
 use filament_checked::{NodeKind, NodeRead};
 use filament_exact::ValueType;
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
@@ -13,23 +15,33 @@ fn bytes_operation_nodes_preserve_and_map_their_operands() {
     let concat = NodeKind::<usize>::BytesConcat(5, 8);
     let mut visited = Vec::new();
 
-    let length_read = length.map_ref(
-        |child| {
-            visited.push(*child);
-            *child + 10
-        },
-        |_| (),
-    );
-    let concat_read = concat.map_ref(
-        |child| {
-            visited.push(*child);
-            *child + 10
-        },
-        |_| (),
-    );
+    let (bounds, storage) = (common::bounds(), common::storage());
 
-    assert_eq!(length_read, NodeKind::<usize, ()>::BytesLength(13));
-    assert_eq!(concat_read, NodeKind::<usize, ()>::BytesConcat(15, 18));
+    let length_read = length
+        .map_ref(
+            |child| {
+                visited.push(*child);
+                *child + 10
+            },
+            |_| (),
+            &bounds,
+            &storage,
+        )
+        .expect("a read");
+    let concat_read = concat
+        .map_ref(
+            |child| {
+                visited.push(*child);
+                *child + 10
+            },
+            |_| (),
+            &bounds,
+            &storage,
+        )
+        .expect("a read");
+
+    assert!(matches!(length_read, NodeKind::BytesLength(13)));
+    assert!(matches!(concat_read, NodeKind::BytesConcat(15, 18)));
     assert_eq!(visited, [3, 5, 8]);
 }
 

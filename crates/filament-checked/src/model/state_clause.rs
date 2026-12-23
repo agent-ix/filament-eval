@@ -17,7 +17,7 @@ use crate::node::{AuthoredBound, CheckedBody};
 
 /// One checked invariant, constraint, precondition, or postcondition.
 /// Source spans remain checker-side and are keyed by this record's identity.
-#[derive(Clone, PartialEq)]
+#[derive()]
 pub struct CheckedStateClause {
     name: String,
     kind: StateClauseKind,

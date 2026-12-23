@@ -39,12 +39,7 @@ fn run(vector: Vector, profile: DivisionProfile) -> filament_exact::Integer {
         }
     }
     let package = Package::new(Vec::new());
-    let (result, _) = evaluate(
-        &package,
-        expression(Vec::new(), body.finish()),
-        Vec::new(),
-        10_000,
-    );
+    let result = evaluate(&package, expression(Vec::new(), body.finish()), Vec::new());
     completed_int(&result.expect("a vector evaluates")).expect("a vector completes with an integer")
 }
 

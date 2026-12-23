@@ -3,11 +3,16 @@
 //! entry the chosen execution backend cannot run.
 
 use alloc::boxed::Box;
-use alloc::string::{String, ToString};
+use alloc::string::String;
 
-use filament_exact::{NodeKey, ValueType};
+use core::mem::size_of;
+
+use filament_exact::{
+    Bounds, Needed, NodeKey, PhysicalStop, Stop, StorageBudget, StorageLease, ValueType,
+};
 use filament_semantic_value::catalog::CatalogCode;
-use filament_semantic_value::location::ExpressionLocation;
+use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
+use ix_trace_rs::implements;
 
 /// The catalog code of an unsupported entry (QSpec FR-271).
 const CODE: &str = "unimplemented_capability";
@@ -43,7 +48,7 @@ impl ExecutionBackendChoice {
 }
 
 /// The construct of an entry that a backend cannot translate (FR-294).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum UntranslatableConstruct {
     /// A checked expression form, by its ADR-012 form name (`literal`,
     /// `operator`, `let`, `if`, `call`, `record`, `collection`, or the owning
@@ -74,7 +79,7 @@ impl UntranslatableConstruct {
         match self {
             Self::ExpressionForm(name) => name.clone(),
             Self::ValueType(value_type) => String::from(value_type_name(value_type.as_ref())),
-            Self::Operation(key) => key.to_string(),
+            Self::Operation(key) => alloc::format!("{key:?}"),
         }
     }
 }
@@ -117,7 +122,7 @@ const fn value_type_name(value_type: &ValueType) -> &'static str {
 }
 
 /// Why a backend did not run an entry (FR-294).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum UnsupportedCause {
     /// The caller supplied no such backend (FR-296).
     NotSupplied,
@@ -135,7 +140,7 @@ pub enum UnsupportedCause {
 
 /// An entry the chosen execution backend cannot run (FR-294, FR-296): the
 /// payload of `CallFailure::Unsupported`.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, Eq, PartialEq, thiserror::Error)]
 #[error("the {} backend cannot run the entry: {cause:?}", backend.name())]
 pub struct UnsupportedEntry {
     /// The backend that did not run the entry.
@@ -201,5 +206,88 @@ impl UnsupportedEntry {
                 location: None,
             },
         }
+    }
+
+    /// Copy this entry under the caller's bounds and storage budget. The
+    /// construct name, the boxed value type and the location's owner name are
+    /// held under one lease reserved before each grows; the value type's own
+    /// descriptor keeps a kernel lease for as long as the copy lives. The node
+    /// key and the location path are shared handles, retained rather than
+    /// duplicated. Cancellation is polled before each growth.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of the caller's bounds or storage budget; no copied byte
+    /// stays reserved.
+    #[implements("FR-007-AC-4")]
+    pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        bounds.poll()?;
+        let mut lease = storage.reserve(0)?;
+        let cause = match &self.cause {
+            UnsupportedCause::NotSupplied => UnsupportedCause::NotSupplied,
+            UnsupportedCause::EnvironmentRefused(refusal) => {
+                UnsupportedCause::EnvironmentRefused(*refusal)
+            }
+            UnsupportedCause::Untranslatable {
+                construct,
+                location,
+            } => {
+                let construct = match construct {
+                    UntranslatableConstruct::ExpressionForm(form) => {
+                        hold(bounds, &mut lease, form.len())?;
+                        let mut copy = String::new();
+                        copy.try_reserve_exact(form.len()).map_err(|_| {
+                            Stop::Physical(PhysicalStop::Allocation {
+                                requested_bytes: form.len(),
+                            })
+                        })?;
+                        copy.push_str(form);
+                        UntranslatableConstruct::ExpressionForm(copy)
+                    }
+                    UntranslatableConstruct::ValueType(value_type) => {
+                        hold(bounds, &mut lease, size_of::<ValueType>())?;
+                        UntranslatableConstruct::ValueType(Box::new(
+                            value_type.checked_copy(bounds, storage)?,
+                        ))
+                    }
+                    UntranslatableConstruct::Operation(key) => {
+                        UntranslatableConstruct::Operation(key.clone())
+                    }
+                };
+                hold(bounds, &mut lease, owner_bytes(&location.origin))?;
+                UnsupportedCause::Untranslatable {
+                    construct,
+                    location: location.clone(),
+                }
+            }
+        };
+        Ok(Self {
+            backend: self.backend,
+            cause,
+        })
+    }
+}
+
+/// Reserve `bytes` more on `lease` before the growth they pay for is made.
+fn hold(bounds: &Bounds, lease: &mut StorageLease, bytes: usize) -> Result<(), Stop> {
+    bounds.poll()?;
+    let capacity = Stop::Physical(PhysicalStop::Capacity {
+        requested: Needed::Unrepresentable,
+    });
+    let bytes = u64::try_from(bytes).map_err(|_| capacity.clone())?;
+    let total = lease.bytes().checked_add(bytes).ok_or(capacity)?;
+    lease.resize(total)
+}
+
+/// The bytes of the name a location's owner holds.
+fn owner_bytes(owner: &ExpressionOwner) -> usize {
+    match owner {
+        ExpressionOwner::Body { function, .. } | ExpressionOwner::Measure { function, .. } => {
+            function.len()
+        }
+        ExpressionOwner::TypeDeclaration { name } => name.len(),
+        ExpressionOwner::StateClause { clause, .. } => clause.len(),
+        ExpressionOwner::ModelOperationClause { operation, .. } => operation.len(),
+        ExpressionOwner::Expression | ExpressionOwner::ProtocolAttempt { .. } => 0,
     }
 }

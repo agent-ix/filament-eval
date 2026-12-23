@@ -105,7 +105,7 @@ impl CheckedQuantifier {
 }
 
 /// The evaluator-readable value of a step-label argument read.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ArgumentRead {
     trace: String,
     operation: OperationKey,
@@ -154,7 +154,7 @@ impl ArgumentRead {
 }
 
 /// A source-free step-label read used by a checked relation.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum StepRead {
     /// Read the operation label.
     Operation {
@@ -175,7 +175,7 @@ pub enum StepRead {
 }
 
 /// One checked conjunct of the source `match` expression, with syntax and spans removed.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct CheckedStepPredicate {
     variables: Vec<String>,
     reads: Vec<StepRead>,
@@ -222,7 +222,7 @@ impl CheckedStepPredicate {
 ///
 /// Mirrors `CheckedHyperClause::package_atoms`: the condition is a node key and
 /// slot count instead of a source-lowered [`CheckedBody`].
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct PackageStepPredicate {
     variables: Vec<String>,
     reads: Vec<StepRead>,
@@ -266,7 +266,7 @@ impl PackageStepPredicate {
 }
 
 /// Package-form `match` conjuncts and `align_skip` operations of a hyperproperty.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Debug, Default, Eq, PartialEq)]
 pub struct PackageSteps {
     mu_universal: Vec<PackageStepPredicate>,
     mu_existential: Vec<PackageStepPredicate>,
@@ -377,7 +377,7 @@ impl AtomSlot {
 }
 
 /// A checked holds-atom body and its component routing.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct CheckedAtomCondition {
     body: crate::node::CheckedBody,
     slots: usize,
@@ -414,7 +414,7 @@ impl CheckedAtomCondition {
 ///
 /// Equality compares every member held here. A parameter's overlapping
 /// populations are a checker-side fact and no part of it.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct HyperIdentity {
     aliases: Vec<String>,
     parameters: Vec<ObjectParameter>,
@@ -518,7 +518,7 @@ pub enum HyperUnsupported {
 }
 
 /// A checked hyperproperty's source-free evaluator payload.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct CheckedHyperClause {
     name: String,
     profile: TemporalProfile,

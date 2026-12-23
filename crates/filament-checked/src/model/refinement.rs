@@ -15,7 +15,7 @@ use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, Nod
 use ix_trace_rs::implements;
 
 /// A population-dependent result used by one checked refinement row.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 #[allow(missing_docs)]
 pub enum PopulationValue {
     Objects,
@@ -24,7 +24,7 @@ pub enum PopulationValue {
 }
 
 /// Population-use evidence without its source span.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct CheckedPopulationUse {
     row: String,
     population: String,
@@ -79,7 +79,7 @@ impl CheckedPopulationUse {
 }
 
 /// One checked refinement row without source spans or syntax.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct CheckedRow {
     name: String,
     parameters: Vec<(String, ValueType)>,
@@ -148,7 +148,7 @@ impl CheckedPopulationRow {
 }
 
 /// One field expression of a checked refinement object row.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct CheckedFieldRow {
     field: DeclarationKey,
     expression: CheckedRow,
@@ -169,7 +169,7 @@ impl CheckedFieldRow {
 }
 
 /// One object mapping in a checked refinement.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct CheckedObjectRow {
     abstract_type: DeclarationKey,
     concrete_type: DeclarationKey,
@@ -273,7 +273,7 @@ pub enum CheckedStepClass {
 }
 
 /// Target of one checked refinement step row.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 #[allow(missing_docs)]
 pub enum CheckedStepTarget {
     Abstract {
@@ -293,7 +293,7 @@ pub enum CheckedStepTarget {
 }
 
 /// One checked step mapping without its lowering metadata.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct CheckedStepRow {
     class: CheckedStepClass,
     target: CheckedStepTarget,
@@ -327,7 +327,7 @@ impl CheckedStepRow {
 }
 
 /// Update of a refinement history field on one concrete operation.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct CheckedHistoryUpdate {
     operation: DeclarationKey,
     expression: CheckedRow,
@@ -351,7 +351,7 @@ impl CheckedHistoryUpdate {
 }
 
 /// One checked refinement history field.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct CheckedHistoryRow {
     object_type: DeclarationKey,
     field: String,
@@ -427,7 +427,7 @@ impl<'a> RefinementEmission<'a> {
 }
 
 /// Evaluator-readable outer owner for checked refinement rows and identity.
-#[derive(Clone)]
+#[derive()]
 pub struct CheckedRefinement {
     name: String,
     abstract_model: String,

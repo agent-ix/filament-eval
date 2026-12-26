@@ -87,7 +87,10 @@ fn unsupported_entry_arms_are_public_catalogued_failures() {
     assert_eq!(expression_payload.backend, "jit");
     assert_eq!(expression_payload.construct, Some("expression-form"));
     assert_eq!(expression_payload.construct_name.as_deref(), Some("let"));
-    assert_eq!(expression_payload.location, Some(&location()));
+    assert_eq!(
+        expression_payload.location,
+        Some(&UntranslatableLocation::Expression(location()))
+    );
 
     let absent_payload = absent.payload();
     assert_eq!(absent_payload.construct, None);

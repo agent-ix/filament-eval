@@ -28,10 +28,15 @@ returns either arm; only a non-interpreter backend and FSL's `execute` do.
    (`Interpreter`, `Aot` or `Jit`) and an `UnsupportedCause`: `NotSupplied`,
    `Untranslatable { construct, location }` with an `UntranslatableConstruct`
    (`ExpressionForm(name)`, `ValueType(Box<ValueType>)` or `Operation(NodeKey)`) and
-   an `ExpressionLocation`, or `EnvironmentRefused(EnvironmentRefusal)` naming
-   the refused resource. `EnvironmentRefusal::ExecutableMemoryRefused` names an
-   operating-system refusal to provide executable memory required by the JIT.
-   For `EnvironmentRefused`, the entry SHALL have no expression construct or
+   an `UntranslatableLocation`, or `EnvironmentRefused(EnvironmentRefusal)`
+   naming the refused resource. `UntranslatableLocation` SHALL be either
+   `Expression(ExpressionLocation)`, preserving the checked expression owner
+   and child path, or `FunctionParameter { function: NodeKey, slot: usize }`,
+   naming the function's zero-based parameter slot. The checked public model is
+   span-free, so the function-parameter location carries no source span.
+   `EnvironmentRefusal::ExecutableMemoryRefused` names an operating-system
+   refusal to provide executable memory required by the JIT. For
+   `EnvironmentRefused`, the entry SHALL have no expression construct or
    location. `CallFailure::category` SHALL return `Category::Unsupported` for
    the arm, and its catalog code SHALL be `unimplemented_capability` with the
    cause `backend-not-supplied` for `NotSupplied`, `untranslatable-entry` for
@@ -58,11 +63,12 @@ All payloads are `Eq` and `PartialEq`, like `CallFailure`.
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-007-AC-1 | `CallFailure::Unsupported` over each of `NotSupplied`, `Untranslatable` and `EnvironmentRefused(ExecutableMemoryRefused)` has category `Category::Unsupported` and catalog code `unimplemented_capability`, and converts from its `UnsupportedEntry`. | Test |
-| FR-007-AC-2 | An `UnsupportedEntry`'s catalog cause is `untranslatable-entry`, `backend-not-supplied` or `environment-refused`; its payload names the `backend` and, for `Untranslatable`, the `construct` kind, `construct_name` and `location` of an expression form, a value type (`Decimal`) and an operation node key, and carries none of them for `NotSupplied` or `EnvironmentRefused(ExecutableMemoryRefused)`. The latter cause names `ExecutableMemoryRefused`. | Test |
+| FR-007-AC-2 | An `UnsupportedEntry`'s catalog cause is `untranslatable-entry`, `backend-not-supplied` or `environment-refused`; its payload names the `backend` and, for `Untranslatable`, the `construct` kind and `construct_name` plus an `UntranslatableLocation`. An expression-form finding retains its `ExpressionLocation` owner and child path; a value-type finding names the actual unsupported type (the test fixture uses `Decimal`); an operation finding carries its node key; and an unsupported union parameter member carries that member's type plus its declaring function identity and zero-based parameter slot. For `NotSupplied` or `EnvironmentRefused(ExecutableMemoryRefused)`, the payload still names the `backend` but has no `construct`, `construct_name` or `location`. The latter cause names `ExecutableMemoryRefused`. | Test |
 | FR-007-AC-3 | `CallFailure::Limit` has category `Category::Incomplete` and catalog code `stage_limit_exceeded`, holds the setting, bound and actual unchanged, and `PrepareSetting::name()` is `prepare.compile_work_units` or `prepare.code_bytes`. | Test |
 | FR-007-AC-4 | `UnsupportedEntry::checked_copy` equals its source for every cause and construct; it reserves the construct name, the boxed value type and the location owner name, held together, before it grows; every storage bound below the need is a `WorkspaceLimit` that leaves zero live bytes; a cancelled handle yields `Stopped(Cancelled)` with its cause. | Test |
 
 ## Dependencies
 
 - FSL FR-401, FR-294, FR-296 and FR-279 own the interface and the arms' use.
-- `filament-semantic-value` owns `Category`, `CatalogCode` and `ExpressionLocation`.
+- `filament-semantic-value` owns `Category`, `CatalogCode` and
+  `ExpressionLocation`; `filament-exact` owns the function `NodeKey`.

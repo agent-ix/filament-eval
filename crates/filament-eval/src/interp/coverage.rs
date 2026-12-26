@@ -18,9 +18,11 @@ use alloc::vec::Vec;
 use filament_checked::node::CheckedNode;
 use filament_checked::{CheckedBody, NodeKind};
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
+use ix_trace_rs::implements;
 
 use crate::unsupported::{
     ExecutionBackendChoice, UnsupportedCause, UnsupportedEntry, UntranslatableConstruct,
+    UntranslatableLocation,
 };
 
 use super::closure::Callables;
@@ -36,12 +38,13 @@ pub(crate) struct Unhandled {
 
 impl Unhandled {
     /// The typed `Unsupported` entry that reports this construct.
+    #[implements("FR-007-AC-2")]
     pub(crate) fn entry(&self) -> UnsupportedEntry {
         UnsupportedEntry {
             backend: ExecutionBackendChoice::Interpreter,
             cause: UnsupportedCause::Untranslatable {
                 construct: UntranslatableConstruct::ExpressionForm(self.form.into()),
-                location: self.location.clone(),
+                location: UntranslatableLocation::Expression(self.location.clone()),
             },
         }
     }

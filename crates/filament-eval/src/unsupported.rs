@@ -91,6 +91,24 @@ pub enum EnvironmentRefusal {
     ExecutableMemoryRefused,
 }
 
+/// Where an untranslatable construct belongs.
+///
+/// Function parameters use their stable function identity and argument slot.
+/// The checked public model intentionally omits source regions, so this
+/// location does not carry a source span.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum UntranslatableLocation {
+    /// A checked expression location, including its expression-child path.
+    Expression(ExpressionLocation),
+    /// A declared function parameter, in argument order.
+    FunctionParameter {
+        /// Stable identity of the function declaring the parameter.
+        function: NodeKey,
+        /// Zero-based argument slot of the parameter.
+        slot: usize,
+    },
+}
+
 /// The canonical name of a value type's kind. The match has no wildcard, so a
 /// new kernel type fails to compile here until it is named.
 const fn value_type_name(value_type: &ValueType) -> &'static str {
@@ -132,7 +150,7 @@ pub enum UnsupportedCause {
         /// The construct.
         construct: UntranslatableConstruct,
         /// The construct's location.
-        location: ExpressionLocation,
+        location: UntranslatableLocation,
     },
     /// A host resource required by the backend was refused.
     EnvironmentRefused(EnvironmentRefusal),
@@ -160,8 +178,8 @@ pub struct UnsupportedPayload<'a> {
     pub construct: Option<&'static str>,
     /// The `construct_name` key; `None` when the cause does not name an expression.
     pub construct_name: Option<String>,
-    /// The `location` key; `None` when the cause does not name an expression.
-    pub location: Option<&'a ExpressionLocation>,
+    /// The typed location of an untranslatable construct, if present.
+    pub location: Option<&'a UntranslatableLocation>,
 }
 
 impl UnsupportedEntry {
@@ -180,6 +198,7 @@ impl UnsupportedEntry {
     }
 
     /// The diagnostic's payload keys.
+    #[implements("FR-007-AC-2")]
     #[must_use]
     pub fn payload(&self) -> UnsupportedPayload<'_> {
         let backend = self.backend.name();
@@ -254,7 +273,9 @@ impl UnsupportedEntry {
                         UntranslatableConstruct::Operation(key.clone())
                     }
                 };
-                hold(bounds, &mut lease, owner_bytes(&location.origin))?;
+                if let UntranslatableLocation::Expression(location) = location {
+                    hold(bounds, &mut lease, owner_bytes(&location.origin))?;
+                }
                 UnsupportedCause::Untranslatable {
                     construct,
                     location: location.clone(),

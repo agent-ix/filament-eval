@@ -75,5 +75,5 @@ pub use session::{Progress, Session, SessionLimits, DEFAULT_LIVE_OCCURRENCES};
 pub use signature::Signature;
 pub use unsupported::{
     EnvironmentRefusal, ExecutionBackendChoice, UnsupportedCause, UnsupportedEntry,
-    UnsupportedPayload, UntranslatableConstruct,
+    UnsupportedPayload, UntranslatableConstruct, UntranslatableLocation,
 };

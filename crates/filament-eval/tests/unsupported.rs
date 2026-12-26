@@ -3,7 +3,7 @@
 
 use filament_eval::{
     CallFailure, EnvironmentRefusal, ExecutionBackendChoice, PrepareLimitReached, PrepareSetting,
-    UnsupportedCause, UnsupportedEntry, UntranslatableConstruct,
+    UnsupportedCause, UnsupportedEntry, UntranslatableConstruct, UntranslatableLocation,
 };
 use filament_exact::{
     Bounds, Cancel, CancelCause, DecimalType, Integer, NodeKey, PathSegment, PhysicalStop,
@@ -72,7 +72,7 @@ fn untranslatable(construct: UntranslatableConstruct) -> UnsupportedEntry {
         backend: ExecutionBackendChoice::Jit,
         cause: UnsupportedCause::Untranslatable {
             construct,
-            location: location(),
+            location: UntranslatableLocation::Expression(location()),
         },
     }
 }
@@ -177,7 +177,36 @@ fn an_untranslatable_entry_carries_backend_construct_name_and_location() {
     assert_eq!(payload.backend, "jit");
     assert_eq!(payload.construct, Some("expression-form"));
     assert_eq!(payload.construct_name.as_deref(), Some("let"));
-    assert_eq!(payload.location, Some(&location()));
+    assert_eq!(
+        payload.location,
+        Some(&UntranslatableLocation::Expression(location()))
+    );
+}
+
+#[trace("FR-007-AC-2")]
+#[test]
+fn an_unlisted_union_parameter_member_carries_its_type_and_parameter_location() {
+    let function = node_key();
+    let slot = 1;
+    let entry = UnsupportedEntry {
+        backend: ExecutionBackendChoice::Jit,
+        cause: UnsupportedCause::Untranslatable {
+            // The backend reports the union member type it cannot represent.
+            construct: UntranslatableConstruct::ValueType(Box::new(ValueType::Integer)),
+            location: UntranslatableLocation::FunctionParameter {
+                function: function.clone(),
+                slot,
+            },
+        },
+    };
+
+    let payload = entry.payload();
+    assert_eq!(payload.construct, Some("value-type"));
+    assert_eq!(payload.construct_name.as_deref(), Some("Integer"));
+    assert_eq!(
+        payload.location,
+        Some(&UntranslatableLocation::FunctionParameter { function, slot })
+    );
 }
 
 /// Provenance: QSL-2379
@@ -291,7 +320,7 @@ fn long_names() -> UnsupportedEntry {
         backend: ExecutionBackendChoice::Aot,
         cause: UnsupportedCause::Untranslatable {
             construct: UntranslatableConstruct::ExpressionForm("f".repeat(NAME)),
-            location: long_owner(),
+            location: UntranslatableLocation::Expression(long_owner()),
         },
     }
 }
@@ -363,7 +392,7 @@ fn an_entry_copy_reserves_its_names_and_boxed_type_before_growing() {
         backend: ExecutionBackendChoice::Aot,
         cause: UnsupportedCause::Untranslatable {
             construct: UntranslatableConstruct::Operation(node_key()),
-            location: long_owner(),
+            location: UntranslatableLocation::Expression(long_owner()),
         },
     };
     assert!(admitting_bound(&owner_only) >= NAME as u64);

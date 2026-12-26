@@ -21,6 +21,7 @@ use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 
 use crate::unsupported::{
     ExecutionBackendChoice, UnsupportedCause, UnsupportedEntry, UntranslatableConstruct,
+    UntranslatableLocation,
 };
 
 use super::closure::Callables;
@@ -41,7 +42,7 @@ impl Unhandled {
             backend: ExecutionBackendChoice::Interpreter,
             cause: UnsupportedCause::Untranslatable {
                 construct: UntranslatableConstruct::ExpressionForm(self.form.into()),
-                location: self.location.clone(),
+                location: UntranslatableLocation::Expression(self.location.clone()),
             },
         }
     }

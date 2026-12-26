@@ -198,6 +198,7 @@ impl UnsupportedEntry {
     }
 
     /// The diagnostic's payload keys.
+    #[implements("FR-007-AC-2")]
     #[must_use]
     pub fn payload(&self) -> UnsupportedPayload<'_> {
         let backend = self.backend.name();

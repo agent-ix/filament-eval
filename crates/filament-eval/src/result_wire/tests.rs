@@ -85,17 +85,11 @@ impl ResultLeaf<ValueLoss> for Owners {
         value: &ValueLoss,
         writer: &mut Writer<'_, S>,
     ) -> WireResult<()> {
-        if !matches!(value, ValueLoss::IeeeExact(IeeeExactLoss::NegativeZeroSign)) {
-            return Err(ResultWireError::UnsupportedOwner);
-        }
-        Ok(writer.string("negative-zero-sign")?)
+        write_value_loss(value, writer, |_, _| Err(ResultWireError::UnsupportedOwner))
     }
 
-    fn read(&self, value: NodeRef<'_>, _: &mut ResultReadScope<'_>) -> WireResult<ValueLoss> {
-        if text(value)? != "negative-zero-sign" {
-            return Err(ResultWireError::UnsupportedOwner);
-        }
-        Ok(ValueLoss::IeeeExact(IeeeExactLoss::NegativeZeroSign))
+    fn read(&self, value: NodeRef<'_>, scope: &mut ResultReadScope<'_>) -> WireResult<ValueLoss> {
+        read_value_loss(value, scope, |_, _| Err(ResultWireError::UnsupportedOwner))
     }
 }
 
@@ -332,6 +326,54 @@ fn decode(bytes: &[u8], storage: &StorageBudget) -> WireResult<RetainedResult> {
     let document = filament_canonical::read(bytes, 4096).expect("PL-3 fixture document");
     let bounds = Bounds::new(limits(), Cancel::new());
     read_result(document.root(), &Owners, &bounds, storage)
+}
+
+#[test]
+#[trace("FSL-FR-1059-AC-3", "FSL-FR-1059-AC-4")]
+fn ieee_loss_members_preserve_variants_and_reject_noncanonical_flags() {
+    use filament_exact::IeeeFlag;
+    use filament_semantic_value::loss::LocatedLoss;
+
+    let storage = StorageBudget::new(StorageClass::Retained, 1 << 20);
+    let mut evaluation = Evaluation::completed(Value::Boolean(true));
+    evaluation.losses = [
+        ValueLoss::IeeeExact(IeeeExactLoss::NegativeZeroSign),
+        ValueLoss::IeeeFlags(
+            [IeeeFlag::Overflow, IeeeFlag::Inexact]
+                .into_iter()
+                .collect(),
+        ),
+    ]
+    .into_iter()
+    .map(|loss| LocatedLoss {
+        location: ExpressionLocation::at(ExpressionOwner::Expression, &[]),
+        loss,
+    })
+    .collect();
+    let expected = Ok(evaluation);
+    let bytes = encode(&expected);
+    let retained = decode(&bytes, &storage).unwrap();
+    assert_eq!(
+        retained.as_result().as_ref().unwrap().losses,
+        expected.as_ref().unwrap().losses,
+    );
+    drop(retained);
+    assert_eq!(storage.live(), 0);
+    let source = core::str::from_utf8(&bytes).unwrap();
+    let expected_flags = r#"["overflow","inexact"]"#;
+    assert!(source.contains(expected_flags));
+    for malformed in [
+        r#"[]"#,
+        r#"["inexact","overflow"]"#,
+        r#"["overflow","overflow"]"#,
+    ] {
+        let edited = source.replace(expected_flags, malformed);
+        assert!(matches!(
+            decode(edited.as_bytes(), &storage),
+            Err(ResultWireError::Invalid)
+        ));
+        assert_eq!(storage.live(), 0);
+    }
 }
 
 #[test]
@@ -683,7 +725,7 @@ fn individually_valid_result_metadata_cannot_contradict_the_native_outcome() {
     let cases = [
         br#"["filament.evaluation-result/v1","evaluation",[["completed",{"type":"boolean","value":true}],"fixture-expression",[],null,"0"]]"#.as_slice(),
         br#"["filament.evaluation-result/v1","evaluation",[["completed",{"type":"boolean","value":true}],null,[],[null,[],"0","0",null],"0"]]"#.as_slice(),
-        br#"["filament.evaluation-result/v1","evaluation",[["family-refused","reference-unresolved"],null,[["fixture-expression","negative-zero-sign"]],null,"0"]]"#.as_slice(),
+        br#"["filament.evaluation-result/v1","evaluation",[["family-refused","reference-unresolved"],null,[["fixture-expression",["ieee-negative-zero-sign",null]]],null,"0"]]"#.as_slice(),
         br#"["filament.evaluation-result/v1","evaluation",[["family-refused","reference-unresolved"],null,[],[null,[],"0","1",["live-frames","3","4","1",[],null]],"0"]]"#.as_slice(),
     ];
     for bytes in cases {

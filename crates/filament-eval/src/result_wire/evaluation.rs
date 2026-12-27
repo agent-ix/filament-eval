@@ -2,7 +2,7 @@
 //! The native evaluation outcome, ordered losses and evaluator stop metadata.
 
 use filament_canonical::{NodeRef, Sink, Writer};
-use filament_exact::{Outcome, StopRecord as CommonStop, Value};
+use filament_exact::{LimitKind, Outcome, Stop, StopRecord as CommonStop, Value};
 use filament_semantic_value::loss::LocatedLoss;
 
 use crate::{Evaluation, FamilyOutcome, FamilyResult, FrameRecord, StopRecord, MAX_STACK_FRAMES};
@@ -116,8 +116,8 @@ fn verify(value: &Evaluation) -> WireResult<()> {
         return Err(ResultWireError::Invalid);
     }
 
-    let expected =
-        crate::exec::kernel_stop(&value.outcome).and_then(crate::exec::common_kernel_stop);
+    let native_stop = crate::exec::kernel_stop(&value.outcome);
+    let expected = native_stop.and_then(crate::exec::common_kernel_stop);
     let common = value
         .stop
         .as_deref()
@@ -132,6 +132,18 @@ fn verify(value: &Evaluation) -> WireResult<()> {
         _ => return Err(ResultWireError::Invalid),
     }
     if let Some(stop) = &value.stop {
+        if stop.steps == 0
+            && (!matches!(
+                native_stop,
+                Some(Stop::ValueLimit {
+                    limit: LimitKind::LiveOccurrences,
+                    ..
+                })
+            ) || stop.depth != 0
+                || !stop.frames.is_empty())
+        {
+            return Err(ResultWireError::Invalid);
+        }
         verify_stop_shape(stop)?;
     }
     Ok(())
@@ -146,7 +158,8 @@ fn verify_stop_shape(stop: &StopRecord) -> WireResult<()> {
     }
     if let Some(common) = &stop.canonical {
         if common.location != stop.location
-            || common.steps.is_some_and(|steps| steps != stop.steps)
+            || common.steps != Some(stop.steps)
+            || common.position.is_some()
             || common.call_stack.len() != stop.frames.len()
         {
             return Err(ResultWireError::Invalid);

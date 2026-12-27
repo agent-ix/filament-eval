@@ -113,7 +113,7 @@ impl ResultLeaf<NodeKey> for Owners {
 impl ResultLeaf<Stop> for Owners {
     fn write<S: Sink + ?Sized>(&self, stop: &Stop, writer: &mut Writer<'_, S>) -> WireResult<()> {
         let Stop::ValueLimit {
-            limit: LimitKind::LiveOccurrences,
+            limit,
             bound,
             needed: Needed::Exact(needed),
         } = stop
@@ -121,15 +121,20 @@ impl ResultLeaf<Stop> for Owners {
             return Err(ResultWireError::UnsupportedOwner);
         };
         writer.begin_array()?;
+        writer.string(match limit {
+            LimitKind::LiveOccurrences => "live-frames",
+            LimitKind::IntegerBits => "value-limit",
+            _ => return Err(ResultWireError::UnsupportedOwner),
+        })?;
         write_count(writer, *bound)?;
         write_count(writer, *needed)?;
         Ok(writer.end_array()?)
     }
 
     fn read(&self, node: NodeRef<'_>, _: &mut ResultReadScope<'_>) -> WireResult<Stop> {
-        let [bound, needed] = fields(node)?;
+        let [kind, bound, needed] = fields(node)?;
         Ok(Stop::ValueLimit {
-            limit: LimitKind::LiveOccurrences,
+            limit: fixture_limit(kind)?,
             bound: count(bound)?,
             needed: Needed::Exact(count(needed)?),
         })
@@ -153,12 +158,19 @@ impl ResultLeaf<filament_exact::StopRecord> for Owners {
         writer.string(stop.cause.as_str())?;
         write_count(writer, stop.bound.ok_or(ResultWireError::Invalid)?)?;
         write_count(writer, needed)?;
-        write_count(writer, stop.steps.ok_or(ResultWireError::Invalid)?)?;
+        match stop.steps {
+            Some(steps) => write_count(writer, steps)?,
+            None => writer.null()?,
+        }
         writer.begin_array()?;
         for frame in &stop.call_stack {
             writer.string(&frame.callee)?;
         }
         writer.end_array()?;
+        match stop.position {
+            Some(position) => write_count(writer, position.index)?,
+            None => writer.null()?,
+        }
         Ok(writer.end_array()?)
     }
 
@@ -167,12 +179,8 @@ impl ResultLeaf<filament_exact::StopRecord> for Owners {
         node: NodeRef<'_>,
         scope: &mut ResultReadScope<'_>,
     ) -> WireResult<filament_exact::StopRecord> {
-        let [kind, bound, needed, steps, frames] = fields(node)?;
-        let limit = match text(kind)? {
-            "live-frames" => LimitKind::LiveOccurrences,
-            "value-limit" => LimitKind::IntegerBits,
-            _ => return Err(ResultWireError::Invalid),
-        };
+        let [kind, bound, needed, steps, frames, position] = fields(node)?;
+        let limit = fixture_limit(kind)?;
         let mut stop = filament_exact::StopRecord::from_kernel(
             Stop::ValueLimit {
                 limit,
@@ -182,7 +190,17 @@ impl ResultLeaf<filament_exact::StopRecord> for Owners {
             "storage.session_bytes",
         )
         .map_err(|_| ResultWireError::Invalid)?;
-        stop.steps = Some(count(steps)?);
+        stop.steps = match steps.node() {
+            Node::Null => None,
+            _ => Some(count(steps)?),
+        };
+        stop.position = match position.node() {
+            Node::Null => None,
+            _ => Some(filament_exact::RoutePosition {
+                kind: "sample",
+                index: count(position)?,
+            }),
+        };
         let frames = array(frames)?;
         stop.call_stack = scope.list(frames.len())?;
         for frame in frames {
@@ -195,13 +213,21 @@ impl ResultLeaf<filament_exact::StopRecord> for Owners {
     }
 }
 
+fn fixture_limit(node: NodeRef<'_>) -> WireResult<LimitKind> {
+    match text(node)? {
+        "live-frames" => Ok(LimitKind::LiveOccurrences),
+        "value-limit" => Ok(LimitKind::IntegerBits),
+        _ => Err(ResultWireError::Invalid),
+    }
+}
+
 impl ResultLeaf<Value> for Owners {
     fn write<S: Sink + ?Sized>(&self, value: &Value, writer: &mut Writer<'_, S>) -> WireResult<()> {
         let Value::Boolean(value) = value else {
             return Err(ResultWireError::UnsupportedOwner);
         };
         writer.begin_object()?;
-        writer.name("kind")?;
+        writer.name("type")?;
         writer.string("boolean")?;
         writer.name("value")?;
         writer.bool(*value)?;
@@ -212,7 +238,7 @@ impl ResultLeaf<Value> for Owners {
         let Node::Object(mut members) = value.node() else {
             return Err(ResultWireError::Invalid);
         };
-        let (Some(("kind", kind)), Some(("value", value)), None) =
+        let (Some(("type", kind)), Some(("value", value)), None) =
             (members.next(), members.next(), members.next())
         else {
             return Err(ResultWireError::Invalid);
@@ -301,7 +327,7 @@ fn completed_values_are_canonical_typed_nodes_and_exact_counts() {
     let mut evaluation = Evaluation::completed(Value::Boolean(true));
     evaluation.peak_live_occurrences = u64::MAX;
     let bytes = encode(&Ok(evaluation));
-    assert_eq!(bytes.as_slice(), br#"["filament.evaluation-result/v1","evaluation",[["completed",{"kind":"boolean","value":true}],null,[],null,"18446744073709551615"]]"#);
+    assert_eq!(bytes.as_slice(), br#"["filament.evaluation-result/v1","evaluation",[["completed",{"type":"boolean","value":true}],null,[],null,"18446744073709551615"]]"#);
     let storage = StorageBudget::new(StorageClass::Retained, 512);
     let retained = decode(&bytes, &storage).unwrap();
     let value = retained.as_result().as_ref().unwrap();
@@ -458,12 +484,28 @@ fn common_stop_matches_the_native_cause_and_executed_frame_order() {
     assert_eq!(record.steps, 0);
     drop(pre_body);
 
+    let pre_body = core::str::from_utf8(&bytes).unwrap();
+    for invalid in [
+        pre_body.replace("live-frames", "value-limit"),
+        pre_body.replace(
+            "\"live-frames\",\"3\",\"4\",\"0\",[],null",
+            "\"live-frames\",\"3\",\"4\",\"0\",[],\"5\"",
+        ),
+    ] {
+        assert_ne!(invalid, pre_body);
+        assert!(matches!(
+            decode(invalid.as_bytes(), &storage),
+            Err(ResultWireError::Invalid)
+        ));
+    }
+
     for ordinal in [1, 2] {
         exec.push_frame(FrameRecord {
             callee: Some(key(ordinal, &bounds, &storage).unwrap()),
             site: None,
         });
     }
+    assert_eq!(exec.begin_dispatch().unwrap(), 1);
     exec.set_carried(0, 3);
     let document = encode(&evaluate(&exec));
     let retained = decode(&document, &storage).unwrap();
@@ -475,6 +517,7 @@ fn common_stop_matches_the_native_cause_and_executed_frame_order() {
         .as_ref()
         .unwrap();
     assert_eq!(record.depth, 4);
+    assert_eq!(record.steps, 1);
     assert_eq!(record.frames.len(), 2);
     assert_eq!(record.frames[0].callee.as_ref().unwrap().ordinal(), 2);
     assert_eq!(record.frames[1].callee.as_ref().unwrap().ordinal(), 1);
@@ -484,8 +527,16 @@ fn common_stop_matches_the_native_cause_and_executed_frame_order() {
         document.replace("\"live-frames\",\"3\",\"4\"", "\"value-limit\",\"3\",\"4\""),
         document.replace("\"live-frames\",\"3\",\"4\"", "\"live-frames\",\"2\",\"4\""),
         document.replace(
-            "\"live-frames\",\"3\",\"4\",\"0\"",
             "\"live-frames\",\"3\",\"4\",\"1\"",
+            "\"live-frames\",\"3\",\"4\",\"2\"",
+        ),
+        document.replace(
+            "\"live-frames\",\"3\",\"4\",\"1\"",
+            "\"live-frames\",\"3\",\"4\",null",
+        ),
+        document.replace(
+            "\"4\",\"1\",[\"live-frames\",\"3\",\"4\",\"1\"",
+            "\"4\",\"0\",[\"live-frames\",\"3\",\"4\",\"0\"",
         ),
         document.replace("[[\"2\",null],[\"1\",null]]", "[[\"1\",null],[\"2\",null]]"),
         document.replace("[[\"2\",null],[\"1\",null]]", "[[\"2\",null]]"),
@@ -507,10 +558,10 @@ fn common_stop_matches_the_native_cause_and_executed_frame_order() {
 fn individually_valid_result_metadata_cannot_contradict_the_native_outcome() {
     let storage = StorageBudget::new(StorageClass::Retained, 4096);
     let cases = [
-        br#"["filament.evaluation-result/v1","evaluation",[["completed",{"kind":"boolean","value":true}],"fixture-expression",[],null,"0"]]"#.as_slice(),
-        br#"["filament.evaluation-result/v1","evaluation",[["completed",{"kind":"boolean","value":true}],null,[],[null,[],"0","0",null],"0"]]"#.as_slice(),
+        br#"["filament.evaluation-result/v1","evaluation",[["completed",{"type":"boolean","value":true}],"fixture-expression",[],null,"0"]]"#.as_slice(),
+        br#"["filament.evaluation-result/v1","evaluation",[["completed",{"type":"boolean","value":true}],null,[],[null,[],"0","0",null],"0"]]"#.as_slice(),
         br#"["filament.evaluation-result/v1","evaluation",[["family-refused","reference-unresolved"],null,[["fixture-expression","negative-zero-sign"]],null,"0"]]"#.as_slice(),
-        br#"["filament.evaluation-result/v1","evaluation",[["family-refused","reference-unresolved"],null,[],[null,[],"0","0",["live-frames","3","4","0",[]]],"0"]]"#.as_slice(),
+        br#"["filament.evaluation-result/v1","evaluation",[["family-refused","reference-unresolved"],null,[],[null,[],"0","1",["live-frames","3","4","1",[],null]],"0"]]"#.as_slice(),
     ];
     for bytes in cases {
         assert!(matches!(

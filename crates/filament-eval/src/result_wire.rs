@@ -170,6 +170,8 @@ impl ResultReadScope<'_> {
 /// A decoded native result held with the lease for its retained metadata.
 /// The result is dropped before the metadata lease. A borrower cannot move
 /// the result out of this guard.
+/// A backend that needs to return a bare owned evaluation must first provide
+/// a result owner that retains its metadata reservation for the same lifetime.
 pub struct RetainedResult {
     result: Result<Evaluation, CallFailure>,
     _metadata: StorageLease,

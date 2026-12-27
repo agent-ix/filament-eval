@@ -30,9 +30,14 @@ mod failure;
 mod loss;
 #[cfg(test)]
 mod tests;
+mod unsupported;
 
 pub use failure::{read_input_refusal, write_input_refusal};
 pub use loss::{read_value_loss, write_value_loss};
+pub use unsupported::{
+    read_unsupported_cause, read_unsupported_entry, read_untranslatable_location,
+    write_unsupported_cause, write_unsupported_entry, write_untranslatable_location,
+};
 
 const VERSION: &str = "filament.evaluation-result/v1";
 
@@ -297,6 +302,10 @@ pub(super) fn count(node: NodeRef<'_>) -> WireResult<u64> {
         return Err(ResultWireError::Invalid);
     }
     text.parse().map_err(|_| ResultWireError::Invalid)
+}
+
+pub(super) fn index(node: NodeRef<'_>) -> WireResult<usize> {
+    usize::try_from(count(node)?).map_err(|_| ResultWireError::Invalid)
 }
 
 pub(super) fn write_count<S: Sink + ?Sized>(

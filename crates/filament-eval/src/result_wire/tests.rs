@@ -6,14 +6,15 @@ use alloc::{boxed::Box, vec};
 use filament_canonical::Limits;
 use filament_exact::{
     CallFrame, Cancel, IeeeExactLoss, LimitKind, Outcome, PathSegment, StorageBudget, StorageClass,
-    ValueLimits,
+    ValueLimits, ValueType,
 };
 use filament_semantic_value::{catalog::InternalFault, location::ExpressionOwner};
 use ix_trace_rs::trace;
 
 use crate::{
-    origins::CheckedOriginMaps, BodyFailure, Exec, FamilyOutcome, FrameRecord, ReferenceUnresolved,
-    StopRecord, StorageLimits,
+    origins::CheckedOriginMaps, BodyFailure, EnvironmentRefusal, Exec, ExecutionBackendChoice,
+    FamilyOutcome, FrameRecord, ReferenceUnresolved, StopRecord, StorageLimits, UnsupportedCause,
+    UntranslatableConstruct, UntranslatableLocation,
 };
 
 use super::*;
@@ -41,8 +42,45 @@ unsupported_leaves!(
     EnvironmentFailure,
     SuppliedStop,
     UnsupportedHelperStop,
-    UnsupportedEntry,
 );
+
+impl ResultLeaf<UnsupportedEntry> for Owners {
+    fn write<S: Sink + ?Sized>(
+        &self,
+        value: &UnsupportedEntry,
+        writer: &mut Writer<'_, S>,
+    ) -> WireResult<()> {
+        write_unsupported_entry(value, self, writer)
+    }
+
+    fn read(
+        &self,
+        node: NodeRef<'_>,
+        scope: &mut ResultReadScope<'_>,
+    ) -> WireResult<UnsupportedEntry> {
+        read_unsupported_entry(node, self, scope)
+    }
+}
+
+impl ResultLeaf<ValueType> for Owners {
+    fn write<S: Sink + ?Sized>(
+        &self,
+        value: &ValueType,
+        writer: &mut Writer<'_, S>,
+    ) -> WireResult<()> {
+        if !matches!(value, ValueType::Timestamp) {
+            return Err(ResultWireError::UnsupportedOwner);
+        }
+        Ok(writer.string("fixture-timestamp")?)
+    }
+
+    fn read(&self, node: NodeRef<'_>, _: &mut ResultReadScope<'_>) -> WireResult<ValueType> {
+        match text(node)? {
+            "fixture-timestamp" => Ok(ValueType::Timestamp),
+            _ => Err(ResultWireError::Invalid),
+        }
+    }
+}
 
 impl ResultLeaf<InputRefusal> for Owners {
     fn write<S: Sink + ?Sized>(
@@ -326,6 +364,122 @@ fn decode(bytes: &[u8], storage: &StorageBudget) -> WireResult<RetainedResult> {
     let document = filament_canonical::read(bytes, 4096).expect("PL-3 fixture document");
     let bounds = Bounds::new(limits(), Cancel::new());
     read_result(document.root(), &Owners, &bounds, storage)
+}
+
+#[test]
+#[trace("FSL-FR-1059-AC-3", "FSL-FR-1059-AC-4")]
+fn unsupported_entries_round_trip_native_causes_constructs_and_locations() {
+    let storage = StorageBudget::new(StorageClass::Retained, 4096);
+    let keys = StorageBudget::new(StorageClass::Retained, 4096);
+    let bounds = Bounds::new(limits(), Cancel::new());
+    let expression = || {
+        UntranslatableLocation::Expression(ExpressionLocation::root(ExpressionOwner::Expression))
+    };
+    for (backend, cause) in [
+        (
+            ExecutionBackendChoice::Interpreter,
+            UnsupportedCause::NotSupplied,
+        ),
+        (
+            ExecutionBackendChoice::Jit,
+            UnsupportedCause::EnvironmentRefused(EnvironmentRefusal::ExecutableMemoryRefused),
+        ),
+        (
+            ExecutionBackendChoice::Aot,
+            UnsupportedCause::Untranslatable {
+                construct: UntranslatableConstruct::ExpressionForm("case".into()),
+                location: expression(),
+            },
+        ),
+        (
+            ExecutionBackendChoice::Jit,
+            UnsupportedCause::Untranslatable {
+                construct: UntranslatableConstruct::ValueType(Box::new(ValueType::Timestamp)),
+                location: UntranslatableLocation::FunctionParameter {
+                    function: key(7, &bounds, &keys).unwrap(),
+                    slot: usize::MAX,
+                },
+            },
+        ),
+        (
+            ExecutionBackendChoice::Aot,
+            UnsupportedCause::Untranslatable {
+                construct: UntranslatableConstruct::Operation(key(9, &bounds, &keys).unwrap()),
+                location: expression(),
+            },
+        ),
+    ] {
+        let original = Err(CallFailure::Unsupported(UnsupportedEntry {
+            backend,
+            cause,
+        }));
+        let bytes = encode(&original);
+        let retained = decode(&bytes, &storage).unwrap();
+        assert_eq!(
+            retained.as_result().as_ref().unwrap_err(),
+            original.as_ref().unwrap_err()
+        );
+        drop(retained);
+        assert_eq!(storage.live(), 0);
+    }
+}
+
+#[test]
+#[trace("FSL-FR-1059-AC-3", "FSL-FR-1059-AC-4")]
+fn unsupported_entry_denies_bad_members_and_keeps_names_and_boxes_charged() {
+    for payload in [
+        r#"["gpu",["not-supplied",null]]"#,
+        r#"["aot",["not-supplied",{}]]"#,
+        r#"["jit",["environment-refused","unknown-resource"]]"#,
+        r#"["aot",["untranslatable",[["expression-form","case"]]]]"#,
+        r#"["aot",["untranslatable",[["value-type","Timestamp"],["expression","fixture-expression"]]]]"#,
+        r#"["jit",["untranslatable",[["expression-form","case"],["function-parameter",["7","01"]]]]]"#,
+        r#"["aot",["untranslatable",[["expression-form","case"],["expression","fixture-expression","extra"]]]]"#,
+    ] {
+        let bytes = alloc::format!(
+            r#"["filament.evaluation-result/v1","call-failure",["unsupported",{payload}]]"#
+        );
+        let storage = StorageBudget::new(StorageClass::Retained, 4096);
+        assert!(matches!(
+            decode(bytes.as_bytes(), &storage),
+            Err(ResultWireError::Invalid)
+        ));
+        assert_eq!(storage.live(), 0);
+    }
+
+    for (construct, retained_bytes) in [
+        (UntranslatableConstruct::ExpressionForm("case".into()), 4),
+        (
+            UntranslatableConstruct::ValueType(Box::new(ValueType::Timestamp)),
+            core::mem::size_of::<ValueType>(),
+        ),
+    ] {
+        let original = Err(CallFailure::Unsupported(UnsupportedEntry {
+            backend: ExecutionBackendChoice::Aot,
+            cause: UnsupportedCause::Untranslatable {
+                construct,
+                location: UntranslatableLocation::Expression(ExpressionLocation::root(
+                    ExpressionOwner::Expression,
+                )),
+            },
+        }));
+        let bytes = encode(&original);
+        let retained_bytes = filament_exact::length_amount(retained_bytes);
+        let storage = StorageBudget::new(StorageClass::Retained, retained_bytes);
+        let retained = decode(&bytes, &storage).unwrap();
+        assert_eq!(storage.live(), retained_bytes);
+        drop(retained);
+        assert_eq!(storage.live(), 0);
+
+        let small = StorageBudget::new(StorageClass::Retained, retained_bytes - 1);
+        assert!(matches!(
+            decode(&bytes, &small),
+            Err(ResultWireError::Stopped(Stop::Physical(
+                PhysicalStop::WorkspaceLimit { .. }
+            )))
+        ));
+        assert_eq!(small.live(), 0);
+    }
 }
 
 #[test]

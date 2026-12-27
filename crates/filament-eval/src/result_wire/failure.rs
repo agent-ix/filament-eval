@@ -9,7 +9,7 @@ use ix_trace_rs::implements;
 use crate::{BodyFailure, CallFailure, PrepareLimitReached, PrepareSetting};
 
 use super::{
-    array, count, fields, read_optional, text, write_count, write_optional, FaultIdentity,
+    array, count, fields, index, read_optional, text, write_count, write_optional, FaultIdentity,
     ResultOwners, ResultReadScope, ResultWireError, WireResult,
 };
 
@@ -315,10 +315,6 @@ fn read_fault(
         named.push((key, scope.copy_text(text(value)?)?));
     }
     Ok(fault.with_named(named))
-}
-
-fn index(node: NodeRef<'_>) -> WireResult<usize> {
-    usize::try_from(count(node)?).map_err(|_| ResultWireError::Invalid)
 }
 
 fn cancel_tag(cause: CancelCause) -> &'static str {

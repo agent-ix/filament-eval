@@ -17,6 +17,7 @@ pub(super) fn write<S: Sink + ?Sized>(
     owners: &impl ResultOwners,
     writer: &mut Writer<'_, S>,
 ) -> WireResult<()> {
+    verify(value)?;
     writer.begin_array()?;
     writer.begin_array()?;
     match &value.outcome {
@@ -90,13 +91,92 @@ pub(super) fn read(
         let stop = read_stop(stop, owners, scope)?;
         Some(scope.boxed(stop)?)
     };
-    Ok(Evaluation {
+    let evaluation = Evaluation {
         outcome,
         location,
         losses,
         stop,
         peak_live_occurrences: count(peak)?,
-    })
+    };
+    verify(&evaluation)?;
+    if let Some(stop) = &evaluation.stop {
+        verify_frame_identities(stop, scope)?;
+    }
+    Ok(evaluation)
+}
+
+fn verify(value: &Evaluation) -> WireResult<()> {
+    let completed = matches!(
+        &value.outcome,
+        FamilyOutcome::Evaluated(Outcome::Completed(_))
+    );
+    if (completed && (value.location.is_some() || value.stop.is_some()))
+        || (!completed && !value.losses.is_empty())
+    {
+        return Err(ResultWireError::Invalid);
+    }
+
+    let expected =
+        crate::exec::kernel_stop(&value.outcome).and_then(crate::exec::common_kernel_stop);
+    let common = value
+        .stop
+        .as_deref()
+        .and_then(|stop| stop.canonical.as_ref());
+    match (expected, common) {
+        (None, None) => {}
+        (Some(expected), Some(common))
+            if expected.cause == common.cause
+                && expected.setting == common.setting
+                && expected.bound == common.bound
+                && expected.needed == common.needed => {}
+        _ => return Err(ResultWireError::Invalid),
+    }
+    if let Some(stop) = &value.stop {
+        verify_stop_shape(stop)?;
+    }
+    Ok(())
+}
+
+fn verify_stop_shape(stop: &StopRecord) -> WireResult<()> {
+    if stop.frames.len() > MAX_STACK_FRAMES
+        || filament_exact::length_amount(stop.frames.len().saturating_sub(1))
+            > u64::from(stop.depth)
+    {
+        return Err(ResultWireError::Invalid);
+    }
+    if let Some(common) = &stop.canonical {
+        if common.location != stop.location
+            || common.steps.is_some_and(|steps| steps != stop.steps)
+            || common.call_stack.len() != stop.frames.len()
+        {
+            return Err(ResultWireError::Invalid);
+        }
+        for (common, frame) in common.call_stack.iter().zip(stop.frames.iter().rev()) {
+            if common.location != frame.site
+                || (frame.callee.is_none() != (common.callee == "<expression>"))
+            {
+                return Err(ResultWireError::Invalid);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn verify_frame_identities(stop: &StopRecord, scope: &ResultReadScope<'_>) -> WireResult<()> {
+    if let Some(common) = &stop.canonical {
+        for (common, frame) in common.call_stack.iter().zip(stop.frames.iter().rev()) {
+            if let Some(node) = &frame.callee {
+                if common.callee == "<unrendered-frame>" {
+                    continue;
+                }
+                let spelling = node.to_identity_text(scope.bounds(), scope.storage())?;
+                if common.callee != spelling.as_str() {
+                    return Err(ResultWireError::Invalid);
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn family_tag(value: &FamilyResult) -> &'static str {
@@ -112,9 +192,6 @@ fn write_stop<S: Sink + ?Sized>(
     owners: &impl ResultOwners,
     writer: &mut Writer<'_, S>,
 ) -> WireResult<()> {
-    if stop.frames.len() > MAX_STACK_FRAMES {
-        return Err(ResultWireError::Invalid);
-    }
     writer.begin_array()?;
     write_optional(stop.location.as_ref(), owners, writer)?;
     writer.begin_array()?;
@@ -154,11 +231,6 @@ fn read_stop(
         });
     }
     let canonical: Option<CommonStop> = read_optional(common, owners, scope)?;
-    if let Some(common) = &canonical {
-        if common.steps.is_some_and(|recorded| recorded != steps) || common.location != location {
-            return Err(ResultWireError::Invalid);
-        }
-    }
     Ok(StopRecord {
         location,
         frames,

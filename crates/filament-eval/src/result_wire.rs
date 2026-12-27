@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The evaluation-result member of the PL-3 canonical JSON response.
 //!
-//! The caller owns framing, correlation, canonical JSON admission and the
-//! lease for retained result metadata. This module writes into the existing
+//! The caller owns framing, correlation and canonical JSON admission. The
+//! native result retains its metadata lease. This module writes into the existing
 //! canonical writer and reads one admitted node using exact array arities.
 //! Decoding yields the same execution-seam types that local bodies return.
 
@@ -11,8 +11,8 @@ use core::alloc::Layout;
 
 use filament_canonical::{Error, Items, Node, NodeRef, Sink, Writer};
 use filament_exact::{
-    Bounds, CheckedInvariantCause, Location, Needed, NodeKey, PhysicalStop, Stop, StorageLease,
-    Value,
+    Bounds, CheckedInvariantCause, Location, Needed, NodeKey, PhysicalStop, Stop, StorageBudget,
+    StorageLease, Value,
 };
 use filament_semantic_value::{
     call::InputRefusal,
@@ -106,25 +106,22 @@ pub trait ResultOwners:
     fn fault_identity(&self, stage: &str, invariant: &str) -> Option<FaultIdentity>;
 }
 
-/// The caller-held scope for retained result metadata that has no native lease.
-///
-/// Keep the lease through use of the reconstructed result. A failed result
-/// decode rolls back only reservations made during that decode. Exact values
-/// with embedded leases use their existing owner independently.
+/// The result-side authority shared by the core decoder and the leaf owners.
 pub struct ResultReadScope<'a> {
     bounds: &'a Bounds,
+    storage: &'a StorageBudget,
     metadata: &'a mut StorageLease,
 }
 
-impl<'a> ResultReadScope<'a> {
-    /// Use the caller's existing value bounds and retained-output lease.
-    pub fn new(bounds: &'a Bounds, metadata: &'a mut StorageLease) -> Self {
-        Self { bounds, metadata }
-    }
-
+impl ResultReadScope<'_> {
     /// The existing result-side bounds, including cancellation.
     pub fn bounds(&self) -> &Bounds {
         self.bounds
+    }
+
+    /// The same caller-owned budget for checked values that retain their own lease.
+    pub fn storage(&self) -> &StorageBudget {
+        self.storage
     }
 
     /// Reserve retained inline metadata before constructing its allocation.
@@ -150,8 +147,9 @@ impl<'a> ResultReadScope<'a> {
     }
 
     fn boxed<T>(&mut self, value: T) -> WireResult<Box<T>> {
-        self.retain_bytes(core::mem::size_of::<T>())?;
-        Ok(Box::new(value))
+        let bytes = core::mem::size_of::<T>();
+        self.retain_bytes(bytes)?;
+        trybox::or_drop(value).map_err(|_| allocation(bytes))
     }
 
     fn copy_text(&mut self, value: &str) -> WireResult<String> {
@@ -166,6 +164,21 @@ impl<'a> ResultReadScope<'a> {
             .map_err(|_| allocation(value.len()))?;
         retained.push_str(value);
         Ok(retained)
+    }
+}
+
+/// A decoded native result held with the lease for its retained metadata.
+/// The result is dropped before the metadata lease. A borrower cannot move
+/// the result out of this guard.
+pub struct RetainedResult {
+    result: Result<Evaluation, CallFailure>,
+    _metadata: StorageLease,
+}
+
+impl RetainedResult {
+    /// Borrow the existing semantic result without detaching its reservation.
+    pub fn as_result(&self) -> &Result<Evaluation, CallFailure> {
+        &self.result
     }
 }
 
@@ -208,27 +221,33 @@ pub fn write_result<S: Sink + ?Sized>(
 pub fn read_result(
     node: NodeRef<'_>,
     owners: &impl ResultOwners,
-    scope: &mut ResultReadScope<'_>,
-) -> WireResult<Result<Evaluation, CallFailure>> {
-    let original = scope.metadata.bytes();
-    let decoded = (|| {
-        scope.bounds.poll()?;
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> WireResult<RetainedResult> {
+    bounds.poll()?;
+    let mut metadata = storage.reserve(0)?;
+    let result = {
+        let mut scope = ResultReadScope {
+            bounds,
+            storage,
+            metadata: &mut metadata,
+        };
         let [version, kind, payload] = fields(node)?;
         if text(version)? != VERSION {
             return Err(ResultWireError::Invalid);
         }
         let result = match text(kind)? {
-            "evaluation" => Ok(evaluation::read(payload, owners, scope)?),
-            "call-failure" => Err(failure::read(payload, owners, scope)?),
+            "evaluation" => Ok(evaluation::read(payload, owners, &mut scope)?),
+            "call-failure" => Err(failure::read(payload, owners, &mut scope)?),
             _ => return Err(ResultWireError::Invalid),
         };
-        scope.bounds.poll()?;
-        Ok(result)
-    })();
-    if decoded.is_err() {
-        scope.metadata.resize(original)?;
-    }
-    decoded
+        result
+    };
+    bounds.poll()?;
+    Ok(RetainedResult {
+        result,
+        _metadata: metadata,
+    })
 }
 
 pub(super) fn array(node: NodeRef<'_>) -> WireResult<Items<'_>> {

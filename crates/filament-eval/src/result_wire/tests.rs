@@ -4,11 +4,17 @@
 use alloc::{boxed::Box, vec};
 
 use filament_canonical::Limits;
-use filament_exact::{Cancel, Outcome, StorageBudget, StorageClass, ValueLimits};
-use filament_semantic_value::catalog::InternalFault;
+use filament_exact::{
+    CallFrame, Cancel, IeeeExactLoss, LimitKind, Outcome, PathSegment, StorageBudget, StorageClass,
+    ValueLimits,
+};
+use filament_semantic_value::{catalog::InternalFault, location::ExpressionOwner};
 use ix_trace_rs::trace;
 
-use crate::{BodyFailure, FamilyOutcome, FrameRecord, ReferenceUnresolved, StopRecord};
+use crate::{
+    origins::CheckedOriginMaps, BodyFailure, Exec, FamilyOutcome, FrameRecord, ReferenceUnresolved,
+    StopRecord, StorageLimits,
+};
 
 use super::*;
 
@@ -29,12 +35,7 @@ macro_rules! unsupported_leaves {
 }
 
 unsupported_leaves!(
-    ValueLoss,
-    ExpressionLocation,
     Location,
-    NodeKey,
-    Stop,
-    filament_exact::StopRecord,
     CheckedInvariantCause,
     InputRefusal,
     CallAdmissionFailure,
@@ -44,19 +45,185 @@ unsupported_leaves!(
     UnsupportedEntry,
 );
 
+impl ResultLeaf<ExpressionLocation> for Owners {
+    fn write<S: Sink + ?Sized>(
+        &self,
+        _: &ExpressionLocation,
+        writer: &mut Writer<'_, S>,
+    ) -> WireResult<()> {
+        Ok(writer.string("fixture-expression")?)
+    }
+
+    fn read(
+        &self,
+        value: NodeRef<'_>,
+        _: &mut ResultReadScope<'_>,
+    ) -> WireResult<ExpressionLocation> {
+        if text(value)? != "fixture-expression" {
+            return Err(ResultWireError::Invalid);
+        }
+        Ok(ExpressionLocation::at(ExpressionOwner::Expression, &[]))
+    }
+}
+
+impl ResultLeaf<ValueLoss> for Owners {
+    fn write<S: Sink + ?Sized>(
+        &self,
+        value: &ValueLoss,
+        writer: &mut Writer<'_, S>,
+    ) -> WireResult<()> {
+        if !matches!(value, ValueLoss::IeeeExact(IeeeExactLoss::NegativeZeroSign)) {
+            return Err(ResultWireError::UnsupportedOwner);
+        }
+        Ok(writer.string("negative-zero-sign")?)
+    }
+
+    fn read(&self, value: NodeRef<'_>, _: &mut ResultReadScope<'_>) -> WireResult<ValueLoss> {
+        if text(value)? != "negative-zero-sign" {
+            return Err(ResultWireError::UnsupportedOwner);
+        }
+        Ok(ValueLoss::IeeeExact(IeeeExactLoss::NegativeZeroSign))
+    }
+}
+
+fn key(ordinal: u64, bounds: &Bounds, storage: &StorageBudget) -> WireResult<NodeKey> {
+    Ok(NodeKey::construct(
+        "fixture".into(),
+        vec![PathSegment::Text("call".into())],
+        ordinal,
+        bounds,
+        storage,
+    )?)
+}
+
+impl ResultLeaf<NodeKey> for Owners {
+    fn write<S: Sink + ?Sized>(
+        &self,
+        value: &NodeKey,
+        writer: &mut Writer<'_, S>,
+    ) -> WireResult<()> {
+        write_count(writer, value.ordinal())
+    }
+
+    fn read(&self, node: NodeRef<'_>, scope: &mut ResultReadScope<'_>) -> WireResult<NodeKey> {
+        key(count(node)?, scope.bounds(), scope.storage())
+    }
+}
+
+impl ResultLeaf<Stop> for Owners {
+    fn write<S: Sink + ?Sized>(&self, stop: &Stop, writer: &mut Writer<'_, S>) -> WireResult<()> {
+        let Stop::ValueLimit {
+            limit: LimitKind::LiveOccurrences,
+            bound,
+            needed: Needed::Exact(needed),
+        } = stop
+        else {
+            return Err(ResultWireError::UnsupportedOwner);
+        };
+        writer.begin_array()?;
+        write_count(writer, *bound)?;
+        write_count(writer, *needed)?;
+        Ok(writer.end_array()?)
+    }
+
+    fn read(&self, node: NodeRef<'_>, _: &mut ResultReadScope<'_>) -> WireResult<Stop> {
+        let [bound, needed] = fields(node)?;
+        Ok(Stop::ValueLimit {
+            limit: LimitKind::LiveOccurrences,
+            bound: count(bound)?,
+            needed: Needed::Exact(count(needed)?),
+        })
+    }
+}
+
+impl ResultLeaf<filament_exact::StopRecord> for Owners {
+    fn write<S: Sink + ?Sized>(
+        &self,
+        stop: &filament_exact::StopRecord,
+        writer: &mut Writer<'_, S>,
+    ) -> WireResult<()> {
+        let Some(filament_exact::StopNeeded {
+            amount: Needed::Exact(needed),
+            ..
+        }) = stop.needed
+        else {
+            return Err(ResultWireError::UnsupportedOwner);
+        };
+        writer.begin_array()?;
+        writer.string(stop.cause.as_str())?;
+        write_count(writer, stop.bound.ok_or(ResultWireError::Invalid)?)?;
+        write_count(writer, needed)?;
+        write_count(writer, stop.steps.ok_or(ResultWireError::Invalid)?)?;
+        writer.begin_array()?;
+        for frame in &stop.call_stack {
+            writer.string(&frame.callee)?;
+        }
+        writer.end_array()?;
+        Ok(writer.end_array()?)
+    }
+
+    fn read(
+        &self,
+        node: NodeRef<'_>,
+        scope: &mut ResultReadScope<'_>,
+    ) -> WireResult<filament_exact::StopRecord> {
+        let [kind, bound, needed, steps, frames] = fields(node)?;
+        let limit = match text(kind)? {
+            "live-frames" => LimitKind::LiveOccurrences,
+            "value-limit" => LimitKind::IntegerBits,
+            _ => return Err(ResultWireError::Invalid),
+        };
+        let mut stop = filament_exact::StopRecord::from_kernel(
+            Stop::ValueLimit {
+                limit,
+                bound: count(bound)?,
+                needed: Needed::Exact(count(needed)?),
+            },
+            "storage.session_bytes",
+        )
+        .map_err(|_| ResultWireError::Invalid)?;
+        stop.steps = Some(count(steps)?);
+        let frames = array(frames)?;
+        stop.call_stack = scope.list(frames.len())?;
+        for frame in frames {
+            stop.call_stack.push(CallFrame {
+                callee: scope.copy_text(text(frame)?)?,
+                location: None,
+            });
+        }
+        Ok(stop)
+    }
+}
+
 impl ResultLeaf<Value> for Owners {
     fn write<S: Sink + ?Sized>(&self, value: &Value, writer: &mut Writer<'_, S>) -> WireResult<()> {
         let Value::Boolean(value) = value else {
             return Err(ResultWireError::UnsupportedOwner);
         };
-        Ok(writer.bool(*value)?)
+        writer.begin_object()?;
+        writer.name("kind")?;
+        writer.string("boolean")?;
+        writer.name("value")?;
+        writer.bool(*value)?;
+        Ok(writer.end_object()?)
     }
 
     fn read(&self, value: NodeRef<'_>, _: &mut ResultReadScope<'_>) -> WireResult<Value> {
-        match value.node() {
-            Node::Bool(value) => Ok(Value::Boolean(value)),
-            _ => Err(ResultWireError::Invalid),
+        let Node::Object(mut members) = value.node() else {
+            return Err(ResultWireError::Invalid);
+        };
+        let (Some(("kind", kind)), Some(("value", value)), None) =
+            (members.next(), members.next(), members.next())
+        else {
+            return Err(ResultWireError::Invalid);
+        };
+        let Node::Bool(value) = value.node() else {
+            return Err(ResultWireError::Invalid);
+        };
+        if text(kind)? != "boolean" {
+            return Err(ResultWireError::Invalid);
         }
+        Ok(Value::Boolean(value))
     }
 }
 
@@ -122,17 +289,10 @@ fn encode(result: &Result<Evaluation, CallFailure>) -> Vec<u8> {
     bytes
 }
 
-fn decode(
-    bytes: &[u8],
-    metadata: &mut StorageLease,
-) -> WireResult<Result<Evaluation, CallFailure>> {
+fn decode(bytes: &[u8], storage: &StorageBudget) -> WireResult<RetainedResult> {
     let document = filament_canonical::read(bytes, 4096).expect("PL-3 fixture document");
     let bounds = Bounds::new(limits(), Cancel::new());
-    read_result(
-        document.root(),
-        &Owners,
-        &mut ResultReadScope::new(&bounds, metadata),
-    )
+    read_result(document.root(), &Owners, &bounds, storage)
 }
 
 #[test]
@@ -141,16 +301,22 @@ fn completed_values_are_canonical_typed_nodes_and_exact_counts() {
     let mut evaluation = Evaluation::completed(Value::Boolean(true));
     evaluation.peak_live_occurrences = u64::MAX;
     let bytes = encode(&Ok(evaluation));
-    assert_eq!(bytes, br#"["filament.evaluation-result/v1","evaluation",[["completed",true],null,[],null,"18446744073709551615"]]"#);
+    assert_eq!(bytes.as_slice(), br#"["filament.evaluation-result/v1","evaluation",[["completed",{"kind":"boolean","value":true}],null,[],null,"18446744073709551615"]]"#);
     let storage = StorageBudget::new(StorageClass::Retained, 512);
-    let mut metadata = storage.reserve(0).unwrap();
-    let value = decode(&bytes, &mut metadata).unwrap().unwrap();
+    let retained = decode(&bytes, &storage).unwrap();
+    let value = retained.as_result().as_ref().unwrap();
     assert!(matches!(
         value.outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
     ));
     assert_eq!(value.peak_live_occurrences, u64::MAX);
-    assert_eq!(metadata.bytes(), 0);
+    assert_eq!(storage.live(), 0);
+    let bare =
+        br#"["filament.evaluation-result/v1","evaluation",[["completed",true],null,[],null,"1"]]"#;
+    assert!(matches!(
+        decode(bare, &storage),
+        Err(ResultWireError::Invalid)
+    ));
 }
 
 #[test]
@@ -176,18 +342,18 @@ fn family_owner_and_evaluator_frame_metadata_survive_exactly() {
     };
     let bytes = encode(&Ok(value));
     let storage = StorageBudget::new(StorageClass::Retained, 4096);
-    let mut metadata = storage.reserve(0).unwrap();
-    let value = decode(&bytes, &mut metadata).unwrap().unwrap();
+    let retained = decode(&bytes, &storage).unwrap();
+    let value = retained.as_result().as_ref().unwrap();
     assert!(matches!(
         value.outcome,
         FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_))
     ));
-    let stop = value.stop.unwrap();
+    let stop = value.stop.as_ref().unwrap();
     assert_eq!(stop.frames.len(), 1);
     assert_eq!(stop.depth, 1);
     assert_eq!(stop.steps, u64::MAX);
     assert_eq!(
-        metadata.bytes(),
+        storage.live(),
         filament_exact::length_amount(
             core::mem::size_of::<StopRecord>() + core::mem::size_of::<FrameRecord>()
         )
@@ -196,12 +362,14 @@ fn family_owner_and_evaluator_frame_metadata_survive_exactly() {
     let malformed = core::str::from_utf8(&bytes)
         .unwrap()
         .replace("family-refused", "family-undefined");
-    let before = metadata.bytes();
+    let before = storage.live();
     assert!(matches!(
-        decode(malformed.as_bytes(), &mut metadata),
+        decode(malformed.as_bytes(), &storage),
         Err(ResultWireError::Invalid)
     ));
-    assert_eq!(metadata.bytes(), before);
+    assert_eq!(storage.live(), before);
+    drop(retained);
+    assert_eq!(storage.live(), 0);
 }
 
 #[test]
@@ -213,34 +381,146 @@ fn wire_preserves_owned_failure_and_rolls_back_unknown_static_payload() {
     let bytes = encode(&Err(original));
     let allocation = filament_exact::length_amount(core::mem::size_of::<BodyFailure>());
     let storage = StorageBudget::new(StorageClass::Retained, allocation + 13);
-    let mut metadata = storage.reserve(13).unwrap();
-    let failure = decode(&bytes, &mut metadata).unwrap().unwrap_err();
+    let _preexisting = storage.reserve(13).unwrap();
+    let retained = decode(&bytes, &storage).unwrap();
+    let failure = retained.as_result().as_ref().unwrap_err();
     assert!(
-        matches!(failure, CallFailure::Body(cause) if matches!(*cause, BodyFailure::Capacity { requested: Needed::Unrepresentable }))
+        matches!(failure, CallFailure::Body(cause) if matches!(**cause, BodyFailure::Capacity { requested: Needed::Unrepresentable }))
     );
-    assert_eq!(metadata.bytes(), allocation + 13);
+    assert_eq!(storage.live(), allocation + 13);
+    drop(retained);
+    assert_eq!(storage.live(), 13);
     let small = StorageBudget::new(StorageClass::Retained, allocation + 12);
-    let mut metadata = small.reserve(13).unwrap();
+    let _preexisting = small.reserve(13).unwrap();
     assert!(matches!(
-        decode(&bytes, &mut metadata),
+        decode(&bytes, &small),
         Err(ResultWireError::Stopped(Stop::Physical(
             PhysicalStop::WorkspaceLimit { .. }
         )))
     ));
-    assert_eq!(metadata.bytes(), 13);
+    assert_eq!(small.live(), 13);
 
     let storage = StorageBudget::new(StorageClass::Retained, 4096);
-    let mut metadata = storage.reserve(13).unwrap();
+    let _preexisting = storage.reserve(13).unwrap();
     let fault =
         InternalFault::new("fixture", "call-site").with_named(vec![("node", "value".into())]);
     let fault = encode(&Err(CallFailure::Fault(fault)));
-    let decoded = decode(&fault, &mut metadata).unwrap().unwrap_err();
+    let retained = decode(&fault, &storage).unwrap();
+    let decoded = retained.as_result().as_ref().unwrap_err();
     assert!(matches!(decoded, CallFailure::Fault(error) if error.named()[0].0 == "node"));
     let invalid = br#"["filament.evaluation-result/v1","call-failure",["fault",["fixture","call-site",null,[["node","value"],["foreign-key","discard"]]]]]"#;
-    let before = metadata.bytes();
+    let before = storage.live();
     assert!(matches!(
-        decode(invalid, &mut metadata),
+        decode(invalid, &storage),
         Err(ResultWireError::Invalid)
     ));
-    assert_eq!(metadata.bytes(), before);
+    assert_eq!(storage.live(), before);
+    drop(retained);
+    assert_eq!(storage.live(), 13);
+}
+
+#[test]
+#[trace("FSL-FR-1059-AC-3", "FSL-FR-1059-AC-4")]
+fn common_stop_matches_the_native_cause_and_executed_frame_order() {
+    let storage = StorageBudget::new(StorageClass::Retained, 4096);
+    let bounds = Bounds::new(limits(), Cancel::new());
+    let origins = CheckedOriginMaps {
+        units: &[],
+        expression: None,
+    };
+    let mut exec = Exec::new(&bounds, &origins, StorageLimits::default());
+    let evaluate = |exec: &Exec<'_>| {
+        let stop = Stop::ValueLimit {
+            limit: LimitKind::LiveOccurrences,
+            bound: 3,
+            needed: Needed::Exact(4),
+        };
+        let record = exec.stop_record(Some(&stop), None);
+        Ok(Evaluation {
+            outcome: FamilyOutcome::Evaluated(Outcome::Stopped(stop)),
+            location: None,
+            losses: Vec::new(),
+            stop: Some(Box::new(record)),
+            peak_live_occurrences: 0,
+        })
+    };
+    let bytes = encode(&evaluate(&exec));
+    let pre_body = decode(&bytes, &storage).unwrap();
+    let record = pre_body
+        .as_result()
+        .as_ref()
+        .unwrap()
+        .stop
+        .as_ref()
+        .unwrap();
+    assert!(record.frames.is_empty());
+    assert_eq!(record.depth, 0);
+    assert_eq!(record.steps, 0);
+    drop(pre_body);
+
+    for ordinal in [1, 2] {
+        exec.push_frame(FrameRecord {
+            callee: Some(key(ordinal, &bounds, &storage).unwrap()),
+            site: None,
+        });
+    }
+    exec.set_carried(0, 3);
+    let document = encode(&evaluate(&exec));
+    let retained = decode(&document, &storage).unwrap();
+    let record = retained
+        .as_result()
+        .as_ref()
+        .unwrap()
+        .stop
+        .as_ref()
+        .unwrap();
+    assert_eq!(record.depth, 4);
+    assert_eq!(record.frames.len(), 2);
+    assert_eq!(record.frames[0].callee.as_ref().unwrap().ordinal(), 2);
+    assert_eq!(record.frames[1].callee.as_ref().unwrap().ordinal(), 1);
+    let live = storage.live();
+    let document = core::str::from_utf8(&document).unwrap();
+    for invalid in [
+        document.replace("\"live-frames\",\"3\",\"4\"", "\"value-limit\",\"3\",\"4\""),
+        document.replace("\"live-frames\",\"3\",\"4\"", "\"live-frames\",\"2\",\"4\""),
+        document.replace(
+            "\"live-frames\",\"3\",\"4\",\"0\"",
+            "\"live-frames\",\"3\",\"4\",\"1\"",
+        ),
+        document.replace("[[\"2\",null],[\"1\",null]]", "[[\"1\",null],[\"2\",null]]"),
+        document.replace("[[\"2\",null],[\"1\",null]]", "[[\"2\",null]]"),
+    ] {
+        assert_ne!(invalid, document);
+        assert!(
+            matches!(
+                decode(invalid.as_bytes(), &storage),
+                Err(ResultWireError::Invalid)
+            ),
+            "{invalid}"
+        );
+        assert_eq!(storage.live(), live);
+    }
+}
+
+#[test]
+#[trace("FSL-FR-1059-AC-4")]
+fn individually_valid_result_metadata_cannot_contradict_the_native_outcome() {
+    let storage = StorageBudget::new(StorageClass::Retained, 4096);
+    let cases = [
+        br#"["filament.evaluation-result/v1","evaluation",[["completed",{"kind":"boolean","value":true}],"fixture-expression",[],null,"0"]]"#.as_slice(),
+        br#"["filament.evaluation-result/v1","evaluation",[["completed",{"kind":"boolean","value":true}],null,[],[null,[],"0","0",null],"0"]]"#.as_slice(),
+        br#"["filament.evaluation-result/v1","evaluation",[["family-refused","reference-unresolved"],null,[["fixture-expression","negative-zero-sign"]],null,"0"]]"#.as_slice(),
+        br#"["filament.evaluation-result/v1","evaluation",[["family-refused","reference-unresolved"],null,[],[null,[],"0","0",["live-frames","3","4","0",[]]],"0"]]"#.as_slice(),
+    ];
+    for bytes in cases {
+        assert!(matches!(
+            decode(bytes, &storage),
+            Err(ResultWireError::Invalid)
+        ));
+        assert_eq!(storage.live(), 0);
+    }
+
+    let preflight = br#"["filament.evaluation-result/v1","evaluation",[["family-refused","reference-unresolved"],null,[],null,"0"]]"#;
+    let retained = decode(preflight, &storage).unwrap();
+    assert!(retained.as_result().as_ref().unwrap().stop.is_none());
 }

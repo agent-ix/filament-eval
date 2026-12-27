@@ -8,8 +8,8 @@ use filament_semantic_value::loss::LocatedLoss;
 use crate::{Evaluation, FamilyOutcome, FamilyResult, FrameRecord, StopRecord, MAX_STACK_FRAMES};
 
 use super::{
-    array, count, fields, read_optional, text, write_count, write_optional, ResultLeaf,
-    ResultOwners, ResultReadScope, ResultWireError, WireResult,
+    array, count, fields, read_optional, text, write_count, write_optional, ResultOwners,
+    ResultReadScope, ResultWireError, WireResult,
 };
 
 pub(super) fn write<S: Sink + ?Sized>(

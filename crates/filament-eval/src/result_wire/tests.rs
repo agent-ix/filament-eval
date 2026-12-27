@@ -523,9 +523,29 @@ fn common_stop_matches_the_native_cause_and_executed_frame_order() {
     assert_eq!(record.frames[1].callee.as_ref().unwrap().ordinal(), 1);
     let live = storage.live();
     let document = core::str::from_utf8(&document).unwrap();
+    let common_prefix = r#"["live-frames","3","4","1","#;
+    let cause_mismatch = document.replacen(common_prefix, r#"["value-limit","3","4","1","#, 1);
+    let bound_mismatch = document.replacen(common_prefix, r#"["live-frames","2","4","1","#, 1);
+    for (invalid, expected_common) in [
+        (&cause_mismatch, ("value-limit", 3)),
+        (&bound_mismatch, ("live-frames", 2)),
+    ] {
+        let parsed = filament_canonical::read(invalid.as_bytes(), 4096).unwrap();
+        let [_, _, evaluation] = fields(parsed.root()).unwrap();
+        let [outcome, _, _, wrapper, _] = fields(evaluation).unwrap();
+        let [_, native] = fields(outcome).unwrap();
+        let [_, _, _, _, common] = fields(wrapper).unwrap();
+        let [native_cause, native_bound, _] = fields(native).unwrap();
+        let [common_cause, common_bound, _, _, _, _] = fields(common).unwrap();
+        let native_summary = (text(native_cause).unwrap(), count(native_bound).unwrap());
+        let common_summary = (text(common_cause).unwrap(), count(common_bound).unwrap());
+        assert_eq!(native_summary, ("live-frames", 3));
+        assert_eq!(common_summary, expected_common);
+        assert_ne!(common_summary, native_summary);
+    }
     for invalid in [
-        document.replace("\"live-frames\",\"3\",\"4\"", "\"value-limit\",\"3\",\"4\""),
-        document.replace("\"live-frames\",\"3\",\"4\"", "\"live-frames\",\"2\",\"4\""),
+        cause_mismatch,
+        bound_mismatch,
         document.replace(
             "\"live-frames\",\"3\",\"4\",\"1\"",
             "\"live-frames\",\"3\",\"4\",\"2\"",

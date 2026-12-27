@@ -9,7 +9,7 @@ use crate::{BodyFailure, CallFailure, PrepareLimitReached, PrepareSetting};
 
 use super::{
     array, count, fields, read_optional, text, write_count, write_optional, FaultIdentity,
-    ResultLeaf, ResultOwners, ResultReadScope, ResultWireError, WireResult,
+    ResultOwners, ResultReadScope, ResultWireError, WireResult,
 };
 
 pub(super) fn write<S: Sink + ?Sized>(

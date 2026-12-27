@@ -2,6 +2,8 @@
 //! The payload of `CallFailure::Limit` (FR-279, FR-294, FR-401): a prepare
 //! bound that a backend's `prepare` reached.
 
+use ix_trace_rs::implements;
+
 /// The catalog code of a reached prepare limit.
 const CODE: &str = "stage_limit_exceeded";
 
@@ -17,9 +19,10 @@ pub enum PrepareSetting {
 impl PrepareSetting {
     /// The setting's name (FR-277).
     #[must_use]
+    #[implements("FR-007-AC-3")]
     pub const fn name(self) -> &'static str {
         match self {
-            Self::CompileWorkUnits => "prepare.compile_work_units",
+            Self::CompileWorkUnits => "prepare.compile_steps",
             Self::CodeBytes => "prepare.code_bytes",
         }
     }

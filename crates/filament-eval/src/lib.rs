@@ -48,6 +48,7 @@ pub mod origins;
 mod prepare_limit;
 mod registry;
 mod result;
+pub mod result_wire;
 mod session;
 mod signature;
 mod unsupported;

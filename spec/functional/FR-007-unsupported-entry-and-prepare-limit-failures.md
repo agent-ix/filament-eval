@@ -47,7 +47,7 @@ returns either arm; only a non-interpreter backend and FSL's `execute` do.
    name, or the operation's node key) and `location`.
 3. `PrepareLimitReached { setting, bound, actual }` SHALL hold a
    `PrepareSetting` (`CompileWorkUnits` or `CodeBytes`, whose `name()` is
-   `prepare.compile_work_units` or `prepare.code_bytes`), the configured bound
+   `prepare.compile_steps` or `prepare.code_bytes`), the configured bound
    and the counter the refused charge reached, as `u64`s, and no locus.
    `CallFailure::category` SHALL return `Category::Incomplete` for the arm, and
    its catalog code SHALL be `stage_limit_exceeded`.
@@ -64,7 +64,7 @@ All payloads are `Eq` and `PartialEq`, like `CallFailure`.
 | --- | --- | --- |
 | FR-007-AC-1 | `CallFailure::Unsupported` over each of `NotSupplied`, `Untranslatable` and `EnvironmentRefused(ExecutableMemoryRefused)` has category `Category::Unsupported` and catalog code `unimplemented_capability`, and converts from its `UnsupportedEntry`. | Test |
 | FR-007-AC-2 | An `UnsupportedEntry`'s catalog cause is `untranslatable-entry`, `backend-not-supplied` or `environment-refused`; its payload names the `backend` and, for `Untranslatable`, the `construct` kind and `construct_name` plus an `UntranslatableLocation`. An expression-form finding retains its `ExpressionLocation` owner and child path; a value-type finding names the actual unsupported type (the test fixture uses `Decimal`); an operation finding carries its node key; and an unsupported union parameter member carries that member's type plus its declaring function identity and zero-based parameter slot. For `NotSupplied` or `EnvironmentRefused(ExecutableMemoryRefused)`, the payload still names the `backend` but has no `construct`, `construct_name` or `location`. The latter cause names `ExecutableMemoryRefused`. | Test |
-| FR-007-AC-3 | `CallFailure::Limit` has category `Category::Incomplete` and catalog code `stage_limit_exceeded`, holds the setting, bound and actual unchanged, and `PrepareSetting::name()` is `prepare.compile_work_units` or `prepare.code_bytes`. | Test |
+| FR-007-AC-3 | `CallFailure::Limit` has category `Category::Incomplete` and catalog code `stage_limit_exceeded`, holds the setting, bound and actual unchanged, and `PrepareSetting::name()` is `prepare.compile_steps` or `prepare.code_bytes`. | Test |
 | FR-007-AC-4 | `UnsupportedEntry::checked_copy` equals its source for every cause and construct; it reserves the construct name, the boxed value type and the location owner name, held together, before it grows; every storage bound below the need is a `WorkspaceLimit` that leaves zero live bytes; a cancelled handle yields `Stopped(Cancelled)` with its cause. | Test |
 
 ## Dependencies

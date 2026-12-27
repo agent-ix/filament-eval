@@ -114,6 +114,7 @@ dependencies = [
  "filament-semantic-value",
  "ix-trace-rs",
  "thiserror",
+ "trybox",
 ]
 
 [[package]]

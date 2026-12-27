@@ -292,7 +292,7 @@ fn a_reached_prepare_limit_is_incomplete_with_the_stage_limit_exceeded_code() {
 fn prepare_settings_have_their_published_names() {
     assert_eq!(
         PrepareSetting::CompileWorkUnits.name(),
-        "prepare.compile_work_units"
+        "prepare.compile_steps"
     );
     assert_eq!(PrepareSetting::CodeBytes.name(), "prepare.code_bytes");
 }

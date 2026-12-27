@@ -357,14 +357,7 @@ impl<'e> Exec<'e> {
     /// owner of their own, so a stop that tripped the cancellation handle or
     /// exhausted the builder still names every frame.
     fn canonical_record(&self, stop: &Stop, location: Option<Location>) -> Option<CanonicalStop> {
-        let storage_setting = match stop {
-            Stop::Physical(PhysicalStop::WorkspaceLimit {
-                class: StorageClass::Builder,
-                ..
-            }) => "storage.builder_bytes",
-            _ => "storage.session_bytes",
-        };
-        let mut canonical = CanonicalStop::from_kernel(stop.clone(), storage_setting).ok()?;
+        let mut canonical = common_kernel_stop(stop)?;
         let names = StorageBudget::new(StorageClass::Workspace, u64::MAX / 2);
         let first = self.frames.len().saturating_sub(MAX_STACK_FRAMES);
         canonical.location = location;
@@ -386,6 +379,22 @@ impl<'e> Exec<'e> {
         canonical.steps = Some(self.steps.current);
         Some(canonical)
     }
+}
+
+/// The portable part of the native stop, before an evaluator adds origin and dispatch.
+pub(crate) fn common_kernel_stop(stop: &Stop) -> Option<CanonicalStop> {
+    let storage_setting = match stop {
+        Stop::Physical(PhysicalStop::WorkspaceLimit {
+            class: StorageClass::Builder,
+            ..
+        }) => "storage.builder_bytes",
+        Stop::Semantic(_)
+        | Stop::Physical(PhysicalStop::Allocation { .. } | PhysicalStop::Capacity { .. }) => {
+            return None;
+        }
+        _ => "storage.session_bytes",
+    };
+    CanonicalStop::from_kernel(stop.clone(), storage_setting).ok()
 }
 
 /// The kernel stop an outcome ended in, when it ended in one.

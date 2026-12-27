@@ -167,17 +167,23 @@ impl ResultReadScope<'_> {
     }
 }
 
-/// A decoded native result held with the lease for its retained metadata.
-/// The result is dropped before the metadata lease. A borrower cannot move
-/// the result out of this guard.
-/// A backend that needs to return a bare owned evaluation must first provide
-/// a result owner that retains its metadata reservation for the same lifetime.
+/// The typed result of a call, with any retained wire metadata reservation.
+/// The result is dropped before the metadata lease. Callers access the
+/// semantic result by reference for the lifetime of this owner.
 pub struct RetainedResult {
     result: Result<Evaluation, CallFailure>,
-    _metadata: StorageLease,
+    _metadata: Option<StorageLease>,
 }
 
 impl RetainedResult {
+    /// Own a result produced in-process, using its existing storage ownership.
+    pub fn in_process(result: Result<Evaluation, CallFailure>) -> Self {
+        Self {
+            result,
+            _metadata: None,
+        }
+    }
+
     /// Borrow the existing semantic result without detaching its reservation.
     pub fn as_result(&self) -> &Result<Evaluation, CallFailure> {
         &self.result
@@ -248,7 +254,7 @@ pub fn read_result(
     bounds.poll()?;
     Ok(RetainedResult {
         result,
-        _metadata: metadata,
+        _metadata: Some(metadata),
     })
 }
 

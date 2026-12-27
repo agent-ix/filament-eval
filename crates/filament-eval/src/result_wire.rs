@@ -27,10 +27,12 @@ use crate::{CallAdmissionFailure, CallFailure, Evaluation, FamilyResult, Unsuppo
 
 mod evaluation;
 mod failure;
+mod loss;
 #[cfg(test)]
 mod tests;
 
 pub use failure::{read_input_refusal, write_input_refusal};
+pub use loss::{read_value_loss, write_value_loss};
 
 const VERSION: &str = "filament.evaluation-result/v1";
 

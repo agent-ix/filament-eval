@@ -323,6 +323,27 @@ fn decode(bytes: &[u8], storage: &StorageBudget) -> WireResult<RetainedResult> {
 
 #[test]
 #[trace("FSL-FR-1059-AC-3")]
+fn in_process_results_keep_their_typed_evaluation_or_failure() {
+    let result = RetainedResult::in_process(Ok(Evaluation::completed(Value::Boolean(true))));
+    let evaluation = result.as_result().as_ref().unwrap();
+    assert!(matches!(
+        evaluation.outcome,
+        FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
+    ));
+
+    let cause = BodyFailure::Capacity {
+        requested: Needed::Unrepresentable,
+    };
+    let result = RetainedResult::in_process(Err(CallFailure::Body(Box::new(cause))));
+    let failure = result.as_result().as_ref().unwrap_err();
+    assert!(matches!(
+        failure,
+        CallFailure::Body(cause) if matches!(**cause, BodyFailure::Capacity { requested: Needed::Unrepresentable })
+    ));
+}
+
+#[test]
+#[trace("FSL-FR-1059-AC-3")]
 fn completed_values_are_canonical_typed_nodes_and_exact_counts() {
     let mut evaluation = Evaluation::completed(Value::Boolean(true));
     evaluation.peak_live_occurrences = u64::MAX;

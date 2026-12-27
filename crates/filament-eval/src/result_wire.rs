@@ -30,6 +30,8 @@ mod failure;
 #[cfg(test)]
 mod tests;
 
+pub use failure::{read_input_refusal, write_input_refusal};
+
 const VERSION: &str = "filament.evaluation-result/v1";
 
 /// A refusal of the result wire, separate from a decoded call failure.

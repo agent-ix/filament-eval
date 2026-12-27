@@ -37,13 +37,26 @@ macro_rules! unsupported_leaves {
 unsupported_leaves!(
     Location,
     CheckedInvariantCause,
-    InputRefusal,
     CallAdmissionFailure,
     EnvironmentFailure,
     SuppliedStop,
     UnsupportedHelperStop,
     UnsupportedEntry,
 );
+
+impl ResultLeaf<InputRefusal> for Owners {
+    fn write<S: Sink + ?Sized>(
+        &self,
+        value: &InputRefusal,
+        writer: &mut Writer<'_, S>,
+    ) -> WireResult<()> {
+        write_input_refusal(value, writer)
+    }
+
+    fn read(&self, node: NodeRef<'_>, scope: &mut ResultReadScope<'_>) -> WireResult<InputRefusal> {
+        read_input_refusal(node, scope)
+    }
+}
 
 impl ResultLeaf<ExpressionLocation> for Owners {
     fn write<S: Sink + ?Sized>(
@@ -319,6 +332,75 @@ fn decode(bytes: &[u8], storage: &StorageBudget) -> WireResult<RetainedResult> {
     let document = filament_canonical::read(bytes, 4096).expect("PL-3 fixture document");
     let bounds = Bounds::new(limits(), Cancel::new());
     read_result(document.root(), &Owners, &bounds, storage)
+}
+
+#[test]
+#[trace("FSL-FR-1059-AC-3", "FSL-FR-1059-AC-4")]
+fn input_refusals_keep_every_native_variant_and_reject_wrong_shapes() {
+    let storage = StorageBudget::new(StorageClass::Retained, 64);
+    for refusal in [
+        InputRefusal::UnknownFunction("f".into()),
+        InputRefusal::Arity {
+            declared: 1,
+            supplied: 2,
+        },
+        InputRefusal::WrongValueKind { parameter: 0 },
+        InputRefusal::DanglingReference {
+            parameter: usize::MAX,
+        },
+        InputRefusal::UnknownClause("C".into()),
+        InputRefusal::ObservationsMismatch,
+        InputRefusal::DuplicateClause("C".into()),
+    ] {
+        let expected = Err(CallFailure::Input(refusal));
+        let bytes = encode(&expected);
+        let retained = decode(&bytes, &storage).unwrap();
+        assert_eq!(
+            retained.as_result().as_ref().unwrap_err(),
+            expected.as_ref().unwrap_err()
+        );
+    }
+
+    for payload in [
+        r#"["missing-name","f"]"#,
+        r#"["unknown-function",null]"#,
+        r#"["unknown-clause","C","extra"]"#,
+        r#"["arity",["1"]]"#,
+        r#"["wrong-value-kind","01"]"#,
+        r#"["dangling-reference",1]"#,
+        r#"["observations-mismatch",[]]"#,
+    ] {
+        let bytes = alloc::format!(
+            r#"["filament.evaluation-result/v1","call-failure",["input",{payload}]]"#
+        );
+        assert!(matches!(
+            decode(bytes.as_bytes(), &storage),
+            Err(ResultWireError::Invalid)
+        ));
+        assert_eq!(storage.live(), 0);
+    }
+}
+
+#[test]
+#[trace("FSL-FR-1059-AC-3", "FSL-FR-1059-AC-4")]
+fn input_refusal_name_stays_charged_until_drop_and_denial_retains_nothing() {
+    let bytes = encode(&Err(CallFailure::Input(InputRefusal::UnknownFunction(
+        "name".into(),
+    ))));
+    let storage = StorageBudget::new(StorageClass::Retained, 4);
+    let retained = decode(&bytes, &storage).unwrap();
+    assert_eq!(storage.live(), 4);
+    drop(retained);
+    assert_eq!(storage.live(), 0);
+
+    let small = StorageBudget::new(StorageClass::Retained, 3);
+    assert!(matches!(
+        decode(&bytes, &small),
+        Err(ResultWireError::Stopped(Stop::Physical(
+            PhysicalStop::WorkspaceLimit { .. }
+        )))
+    ));
+    assert_eq!(small.live(), 0);
 }
 
 #[test]

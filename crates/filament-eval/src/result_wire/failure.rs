@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Application failures preserve their native category and the owning payload.
 
-use filament_canonical::{NodeRef, Sink, Writer};
+use filament_canonical::{Node, NodeRef, Sink, Writer};
 use filament_exact::{CancelCause, Needed};
-use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::{call::InputRefusal, catalog::InternalFault};
+use ix_trace_rs::implements;
 
 use crate::{BodyFailure, CallFailure, PrepareLimitReached, PrepareSetting};
 
@@ -11,6 +12,81 @@ use super::{
     array, count, fields, read_optional, text, write_count, write_optional, FaultIdentity,
     ResultOwners, ResultReadScope, ResultWireError, WireResult,
 };
+
+/// Write one native call-input refusal as a variant tag and its typed payload.
+#[implements("FSL-FR-1059-AC-3")]
+pub fn write_input_refusal<S: Sink + ?Sized>(
+    refusal: &InputRefusal,
+    writer: &mut Writer<'_, S>,
+) -> WireResult<()> {
+    writer.begin_array()?;
+    match refusal {
+        InputRefusal::UnknownFunction(name) => {
+            writer.string("unknown-function")?;
+            writer.string(name)?;
+        }
+        InputRefusal::Arity { declared, supplied } => {
+            writer.string("arity")?;
+            writer.begin_array()?;
+            write_count(writer, filament_exact::length_amount(*declared))?;
+            write_count(writer, filament_exact::length_amount(*supplied))?;
+            writer.end_array()?;
+        }
+        InputRefusal::WrongValueKind { parameter } => {
+            writer.string("wrong-value-kind")?;
+            write_count(writer, filament_exact::length_amount(*parameter))?;
+        }
+        InputRefusal::DanglingReference { parameter } => {
+            writer.string("dangling-reference")?;
+            write_count(writer, filament_exact::length_amount(*parameter))?;
+        }
+        InputRefusal::UnknownClause(name) => {
+            writer.string("unknown-clause")?;
+            writer.string(name)?;
+        }
+        InputRefusal::ObservationsMismatch => {
+            writer.string("observations-mismatch")?;
+            writer.null()?;
+        }
+        InputRefusal::DuplicateClause(name) => {
+            writer.string("duplicate-clause")?;
+            writer.string(name)?;
+        }
+    }
+    Ok(writer.end_array()?)
+}
+
+/// Read one native call-input refusal, reserving any name in the result owner.
+#[implements("FSL-FR-1059-AC-3", "FSL-FR-1059-AC-4")]
+pub fn read_input_refusal(
+    value: NodeRef<'_>,
+    scope: &mut ResultReadScope<'_>,
+) -> WireResult<InputRefusal> {
+    scope.bounds().poll()?;
+    let [tag, detail] = fields(value)?;
+    Ok(match text(tag)? {
+        "unknown-function" => InputRefusal::UnknownFunction(scope.copy_text(text(detail)?)?),
+        "arity" => {
+            let [declared, supplied] = fields(detail)?;
+            InputRefusal::Arity {
+                declared: index(declared)?,
+                supplied: index(supplied)?,
+            }
+        }
+        "wrong-value-kind" => InputRefusal::WrongValueKind {
+            parameter: index(detail)?,
+        },
+        "dangling-reference" => InputRefusal::DanglingReference {
+            parameter: index(detail)?,
+        },
+        "unknown-clause" => InputRefusal::UnknownClause(scope.copy_text(text(detail)?)?),
+        "observations-mismatch" if matches!(detail.node(), Node::Null) => {
+            InputRefusal::ObservationsMismatch
+        }
+        "duplicate-clause" => InputRefusal::DuplicateClause(scope.copy_text(text(detail)?)?),
+        _ => return Err(ResultWireError::Invalid),
+    })
+}
 
 pub(super) fn write<S: Sink + ?Sized>(
     failure: &CallFailure,

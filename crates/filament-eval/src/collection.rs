@@ -186,6 +186,33 @@ pub fn remove_one_with_bounds(
         }
         .into());
     }
+    remove_one_admitted(source, probe, bounds, storage)
+}
+
+/// Remove one occurrence after the caller has checked the probe against the
+/// original source element type. Keeps the same scan, bound and typed outcomes
+/// as [`remove_one_with_bounds`] without repeating admission.
+///
+/// # Errors
+///
+/// Returns [`CollectionFailure::Bound`] if the checked result bound cannot
+/// be formed. Kernel stops and incomplete observations remain outcomes.
+#[implements(
+    "FR-003-AC-4",
+    "FR-003-AC-5",
+    "FR-003-AC-6",
+    "FR-003-AC-7",
+    "FR-003-AC-8",
+    "FR-003-AC-9",
+    "FR-003-AC-10",
+    "FR-003-AC-12"
+)]
+pub fn remove_one_admitted(
+    source: &CollectionValue,
+    probe: &Value,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<RemovalOutcome, CollectionFailure> {
     let target = match result_type(source.collection_type(), false, bounds, storage) {
         Ok(target) => target,
         Err(ResultTypeFailure::Bound(bound)) => return Err(bound.into()),

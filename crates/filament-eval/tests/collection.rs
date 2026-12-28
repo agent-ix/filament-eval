@@ -4,8 +4,8 @@
 mod support;
 
 use filament_eval::collection::{
-    drop_first, drop_first_with_bounds, remove_one, remove_one_with_bounds, CollectionFailure,
-    RemovalOutcome,
+    drop_first, drop_first_with_bounds, remove_one, remove_one_admitted, remove_one_with_bounds,
+    CollectionFailure, RemovalOutcome,
 };
 use filament_exact::{
     form_collection, form_grouped, Bounds, Cancel, CancelCause, CardinalityBound, CollectionKind,
@@ -216,7 +216,7 @@ fn a_wrong_probe_type_refuses_before_scan_or_formation() {
     );
 }
 
-#[trace("FR-003-AC-5")]
+#[trace("FR-003-AC-5", "FR-003-AC-12")]
 #[test]
 fn removal_uses_schema_conformance_instead_of_exact_leaf_membership() {
     let (b, ws) = (bounds(), workspace());
@@ -265,6 +265,21 @@ fn removal_uses_schema_conformance_instead_of_exact_leaf_membership() {
     let result = completed_removal(remove_one(collection(&input), &value, &environment, &run));
     assert!(collection(&result).elements().is_empty());
     assert_eq!(collection(&result).collection_type(), &ty);
+    assert!(remove_one(
+        collection(&input),
+        &value,
+        &TypeEnvironment::default(),
+        &run,
+    )
+    .is_err());
+    let admitted = completed_removal(remove_one_admitted(
+        collection(&input),
+        &value,
+        &b,
+        run.builder(),
+    ));
+    assert!(collection(&admitted).elements().is_empty());
+    assert_eq!(collection(&admitted).collection_type(), &ty);
 }
 
 #[trace("FR-003-AC-3", "FR-003-AC-6")]
@@ -364,7 +379,7 @@ fn integer(n: i64) -> Value {
     Value::Integer(n.into())
 }
 
-#[trace("FR-003-AC-11")]
+#[trace("FR-003-AC-11", "FR-003-AC-12")]
 #[test]
 fn borrowed_collection_removal_preserves_the_exec_outcomes() {
     use filament_semantic_value::incomplete::IncompleteCoded;
@@ -384,6 +399,7 @@ fn borrowed_collection_removal_preserves_the_exec_outcomes() {
     for outcome in [
         remove_one(input, &probe, &environment, &run),
         remove_one_with_bounds(input, &probe, &environment, &b, run.builder()),
+        remove_one_admitted(input, &probe, &b, run.builder()),
     ] {
         assert_eq!(bits(&completed_removal(outcome)), [false, true]);
     }
@@ -403,6 +419,13 @@ fn borrowed_collection_removal_preserves_the_exec_outcomes() {
     };
     assert_eq!(exec_cause.index(), borrowed_cause.index());
     assert_eq!(exec_cause.catalog_code(), borrowed_cause.catalog_code());
+    let RemovalOutcome::Incomplete(admitted_cause) =
+        remove_one_admitted(observed, &probe, &b, run.builder()).unwrap()
+    else {
+        panic!("the admitted entry retains the missing valuation");
+    };
+    assert_eq!(exec_cause.index(), admitted_cause.index());
+    assert_eq!(exec_cause.catalog_code(), admitted_cause.catalog_code());
 
     let tripped = tripped_bounds();
     let stopped = exec(&tripped);
@@ -411,6 +434,7 @@ fn borrowed_collection_removal_preserves_the_exec_outcomes() {
         drop_first_with_bounds(observed, &tripped, stopped.builder()).map(RemovalOutcome::Kernel),
         remove_one(observed, &probe, &environment, &stopped),
         remove_one_with_bounds(observed, &probe, &environment, &tripped, stopped.builder()),
+        remove_one_admitted(observed, &probe, &tripped, stopped.builder()),
     ] {
         let RemovalOutcome::Kernel(outcome) = outcome.unwrap() else {
             panic!("cancellation precedes the unavailable value");

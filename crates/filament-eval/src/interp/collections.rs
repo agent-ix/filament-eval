@@ -16,22 +16,23 @@
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
-use core::cmp::Ordering;
 
-use filament_checked::node::{CheckedNode, Visit};
 use filament_checked::NodeKind;
+use filament_checked::node::{CheckedNode, Visit};
 use filament_exact::{
-    compare_keys, form, form_grouped, member_equal, CollectionKind, CollectionType,
-    CollectionValue, Integer, IntegerInterval, LimitKind, Needed, Outcome, Refusal, SemanticStop,
-    Stop as KernelStop, Undefined, Value, ValueArc, ValueType,
+    CollectionType, CollectionValue, Integer, IntegerInterval, LimitKind, Needed,
+    Outcome, Refusal, SemanticStop, Stop as KernelStop, Undefined, Value, ValueArc, ValueType,
+    form, form_grouped,
 };
 use filament_semantic_value::catalog::InternalFault;
-use filament_semantic_value::incomplete::UnavailableObservation;
+use filament_semantic_value::incomplete::{
+    OrderedMemberScan, UnavailableObservation, first_admitted_member,
+};
 
-use crate::collection::{drop_first, remove_one, RemovalOutcome};
+use crate::collection::{RemovalOutcome, drop_first, remove_one};
 use crate::result::{FamilyOutcome, FamilyResult};
 
-use super::machine::{copied, fault, map_outcome, or_stop, stop, undefined, Flow, Machine, Stop};
+use super::machine::{Flow, Machine, Stop, copied, fault, map_outcome, or_stop, stop, undefined};
 
 /// The first phase of a fold's visit loop: phase `LOOP + k` continues after the
 /// step of occurrence `k` has completed.
@@ -244,10 +245,17 @@ pub(crate) fn step(
             let Value::Collection(collection) = collection else {
                 return Err(fault("contains-over-map-not-handled"));
             };
-            match scan(machine, node, &collection, &probe) {
-                Scan::Found => scalar(machine, Value::Boolean(true)),
-                Scan::Missing => scalar(machine, Value::Boolean(false)),
-                Scan::Stopped(flow) => Ok(flow),
+            match first_admitted_member(
+                &collection,
+                &probe,
+                machine.exec.bounds(),
+                machine.exec.builder(),
+            ) {
+                Ok(OrderedMemberScan::Complete(index)) => {
+                    scalar(machine, Value::Boolean(index.is_some()))
+                }
+                Ok(OrderedMemberScan::Incomplete(cause)) => Ok(unavailable(node, cause)),
+                Err(reason) => Ok(stop(node, Outcome::Stopped(reason))),
             }
         }
         NodeKind::DropFirst(_) => {
@@ -378,59 +386,6 @@ fn collection(
             Ok(machine.finish(node, outcome))
         }
     }
-}
-
-// --- membership scan --------------------------------------------------------
-
-/// The result of the `contains` scan over a collection.
-#[allow(clippy::large_enum_variant, reason = "bounded numbers are held inline")]
-enum Scan {
-    /// A member equal to the probe.
-    Found,
-    /// No member is equal.
-    Missing,
-    /// The comparison stopped, or an unavailable occurrence was met first.
-    Stopped(Flow),
-}
-
-/// Scan `collection` in visiting order, a bag's distinct members once each,
-/// stopping at the first member equal to `probe`. An unavailable occurrence
-/// met before a match stops the scan.
-fn scan(
-    machine: &mut Machine<'_, '_>,
-    node: CheckedNode<'_>,
-    collection: &CollectionValue,
-    probe: &Value,
-) -> Scan {
-    let bag = collection.collection_type().kind() == CollectionKind::Bag;
-    let mut previous: Option<&Value> = None;
-    for (position, member) in collection.elements().iter().enumerate() {
-        if matches!(member, Value::UnavailableSequenceOccurrence) {
-            return Scan::Stopped(unavailable(node, UnavailableObservation::new(position)));
-        }
-        let mut repeated = false;
-        if let (true, Some(previous)) = (bag, previous) {
-            match compare_keys(
-                previous,
-                member,
-                machine.exec.bounds(),
-                machine.exec.builder(),
-            ) {
-                Ok(order) => repeated = order == Some(Ordering::Equal),
-                Err(reason) => return Scan::Stopped(stop(node, Outcome::Stopped(reason))),
-            }
-        }
-        previous = Some(member);
-        if repeated {
-            continue;
-        }
-        match member_equal(probe, member, machine.exec.bounds(), machine.exec.builder()) {
-            Outcome::Completed(true) => return Scan::Found,
-            Outcome::Completed(false) => {}
-            Outcome::Stopped(reason) => return Scan::Stopped(stop(node, Outcome::Stopped(reason))),
-        }
-    }
-    Scan::Missing
 }
 
 // --- queries ----------------------------------------------------------------

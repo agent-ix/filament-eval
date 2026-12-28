@@ -654,6 +654,7 @@ fn family_owner_and_evaluator_frame_metadata_survive_exactly() {
         location: None,
         losses: Vec::new(),
         stop: Some(Box::new(StopRecord {
+            operation: None,
             location: None,
             frames: vec![FrameRecord {
                 callee: None,

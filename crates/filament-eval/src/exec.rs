@@ -66,6 +66,9 @@ pub struct FrameRecord {
 /// Where and when a non-completed evaluation stopped.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StopRecord {
+    /// Catalog identity retained at a reached checked operation when the
+    /// native diagnostic requires it.
+    pub operation: Option<&'static str>,
     /// The checked location of the node of the stopped dispatch, or `None`
     /// when the origin tables do not resolve it.
     pub location: Option<Location>,
@@ -339,6 +342,7 @@ impl<'e> Exec<'e> {
         let depth = open.saturating_add(self.frames.len().saturating_sub(1) as u64);
         let canonical = stop.and_then(|stop| self.canonical_record(stop, location.clone()));
         StopRecord {
+            operation: None,
             location,
             frames: self
                 .frames

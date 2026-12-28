@@ -3,7 +3,10 @@
 
 mod support;
 
-use filament_eval::collection::{drop_first, remove_one, CollectionFailure, RemovalOutcome};
+use filament_eval::collection::{
+    drop_first, drop_first_with_bounds, remove_one, remove_one_with_bounds, CollectionFailure,
+    RemovalOutcome,
+};
 use filament_exact::{
     form_collection, form_grouped, Bounds, Cancel, CancelCause, CardinalityBound, CollectionKind,
     CollectionType, CollectionValue, FloatType, IeeeValue, IeeeWidth, IllTyped, IllTypedCause,
@@ -359,6 +362,61 @@ fn observed_sequence(values: Vec<Value>) -> Value {
 
 fn integer(n: i64) -> Value {
     Value::Integer(n.into())
+}
+
+#[trace("FR-003-AC-11")]
+#[test]
+fn borrowed_collection_removal_preserves_the_exec_outcomes() {
+    use filament_semantic_value::incomplete::IncompleteCoded;
+
+    let b = bounds();
+    let run = exec(&b);
+    let input = source(CollectionKind::Sequence, None, &[true, false, true]);
+    let input = collection(&input);
+    let environment = TypeEnvironment::default();
+    let probe = Value::Boolean(true);
+    for outcome in [
+        drop_first(input, &run),
+        drop_first_with_bounds(input, &b, run.builder()),
+    ] {
+        assert_eq!(bits(&completed(outcome)), [false, true]);
+    }
+    for outcome in [
+        remove_one(input, &probe, &environment, &run),
+        remove_one_with_bounds(input, &probe, &environment, &b, run.builder()),
+    ] {
+        assert_eq!(bits(&completed_removal(outcome)), [false, true]);
+    }
+
+    let observed = observed_sequence(vec![integer(1), Value::unavailable_sequence_occurrence()]);
+    let observed = collection(&observed);
+    let probe = integer(2);
+    let RemovalOutcome::Incomplete(exec_cause) =
+        remove_one(observed, &probe, &environment, &run).unwrap()
+    else {
+        panic!("the missing valuation remains incomplete");
+    };
+    let RemovalOutcome::Incomplete(borrowed_cause) =
+        remove_one_with_bounds(observed, &probe, &environment, &b, run.builder()).unwrap()
+    else {
+        panic!("the borrowed entry retains the missing valuation");
+    };
+    assert_eq!(exec_cause.index(), borrowed_cause.index());
+    assert_eq!(exec_cause.catalog_code(), borrowed_cause.catalog_code());
+
+    let tripped = tripped_bounds();
+    let stopped = exec(&tripped);
+    for outcome in [
+        drop_first(observed, &stopped).map(RemovalOutcome::Kernel),
+        drop_first_with_bounds(observed, &tripped, stopped.builder()).map(RemovalOutcome::Kernel),
+        remove_one(observed, &probe, &environment, &stopped),
+        remove_one_with_bounds(observed, &probe, &environment, &tripped, stopped.builder()),
+    ] {
+        let RemovalOutcome::Kernel(outcome) = outcome.unwrap() else {
+            panic!("cancellation precedes the unavailable value");
+        };
+        assert!(is_cancelled(&outcome), "{outcome:?}");
+    }
 }
 
 #[trace("FR-003-AC-8", "FR-003-AC-10")]

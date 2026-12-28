@@ -85,6 +85,7 @@ requirement does not claim that qualification from descriptor tests.
 | FR-003-AC-9 | Removing `1` from `[1, u]` succeeds with `[u]`; dropping the first occurrence of `[u, 1]` returns `[1]`, and dropping it from `[1, u]` returns `[u]`. Removal charges the matching member then survivor formation; drop charges survivor formation only. | Test |
 | FR-003-AC-10 | Denying any actual membership or survivor-formation charge on these sequences returns the original kernel incomplete record in `RemovalOutcome::Kernel` (or drop's kernel result), preserving the exact admitted prefix and exposing no partial result. | Test |
 | FR-003-AC-11 | The borrowed-owner entry points and their `Exec` adapters produce the same completed survivor values, unavailable observation payload, and cancellation stop under the same bounds, builder storage, and type environment. | Test |
+| FR-003-AC-12 | Native removal and a checked caller that has already admitted the probe against the source element type use the same first-match scan and result formation. The latter takes that probe and the original bounds and builder storage; it neither substitutes a type environment nor performs a second admission. Both calls preserve the original unavailable observation and kernel stop. | Test |
 
 ## Dependencies
 

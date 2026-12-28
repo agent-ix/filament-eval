@@ -28,8 +28,10 @@ use crate::model::protocol::ProtocolNodeId;
 mod children;
 mod collection_loss;
 mod copy;
+mod text_conversion;
 pub use children::{CheckedChildren, NodeChildIds};
 pub use collection_loss::{CollectionLoss, CollectionProperty};
+pub use text_conversion::{admitted_text_conversion_operation, text_conversion_operation};
 
 /// Which identity of a protocol step a [`NodeKind::StepRead`] reads (FR-828).
 ///

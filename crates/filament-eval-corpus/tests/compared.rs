@@ -12,7 +12,7 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use filament_semantic_value::loss::{LocatedLoss, ValueLoss};
 use ix_trace_rs::trace;
-use serde_json::{json, Value as Json};
+use serde_json::{Value as Json, json};
 
 fn evaluation(outcome: Outcome<Value>) -> Evaluation {
     Evaluation {
@@ -104,6 +104,18 @@ fn compared_record_forms_for_each_outcome_arm() {
         ))),
         json!({"arm": "undefined", "reason": "division_by_zero"})
     );
+    let mut malformed = build(Ok(evaluation(Outcome::Stopped(Stop::Semantic(
+        SemanticStop::Undefined(Undefined::MalformedNumber { scalar_index: 3 }),
+    )))));
+    assert_eq!(
+        malformed["result"]["outcome"],
+        json!({"arm": "undefined", "reason": "malformed_number", "scalar_index": "3"})
+    );
+    malformed["result"]["outcome"]
+        .as_object_mut()
+        .unwrap()
+        .remove("scalar_index");
+    assert!(ComparedRecord::from_value(malformed).is_none());
 
     // A located outcome with a loss: the location's path steps are decimal strings.
     let at = ExpressionLocation::at(

@@ -245,6 +245,7 @@ fn read_stop(
     }
     let canonical: Option<CommonStop> = read_optional(common, owners, scope)?;
     Ok(StopRecord {
+        operation: None,
         location,
         frames,
         depth,

@@ -199,7 +199,6 @@ pub fn remove_one_with_bounds(
 /// be formed. Kernel stops and incomplete observations remain outcomes.
 #[implements(
     "FR-003-AC-4",
-    "FR-003-AC-5",
     "FR-003-AC-6",
     "FR-003-AC-7",
     "FR-003-AC-8",

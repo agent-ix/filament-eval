@@ -17,9 +17,17 @@ its operands in source order. These descriptors grant no checking authority.
 ## Behavior
 
 The `filament-eval` collection operations consume canonical collection values,
-the canonical meter, and, for a removal probe, the caller's canonical type
-environment. They SHALL delegate membership comparison and result formation
-to `filament-exact`, preserving all non-completed outcomes and their causes.
+the caller's `Bounds` and builder `StorageBudget`, and, for a removal probe,
+the caller's canonical type environment. They SHALL delegate membership
+comparison and result formation to `filament-exact`, preserving all
+non-completed outcomes and their causes.
+
+`drop_first_with_bounds(source, bounds, storage)` and
+`remove_one_with_bounds(source, probe, environment, bounds, storage)` SHALL
+borrow those owners directly. The `Exec` entry points SHALL delegate to the
+same operations using the original execution's bounds and builder storage.
+Each entry point SHALL preserve the same admission, visiting order, charges,
+and outcomes.
 
 `drop_first` SHALL accept sequences and ordered sets, remove the leading
 occurrence when present, and form the remaining occurrences in their original
@@ -76,6 +84,7 @@ requirement does not claim that qualification from descriptor tests.
 | FR-003-AC-8 | On a sequence `[u, 1]`, where `u` is an unavailable occurrence, removing `1` returns `RemovalOutcome::Incomplete` with index 0 and the provider's missing-required-valuation cause, without membership or formation charges. On `[1, u]`, removing `2` retains the admitted comparison prefix and reports index 1, without charging membership for `u` or forming a partial result. | Test |
 | FR-003-AC-9 | Removing `1` from `[1, u]` succeeds with `[u]`; dropping the first occurrence of `[u, 1]` returns `[1]`, and dropping it from `[1, u]` returns `[u]`. Removal charges the matching member then survivor formation; drop charges survivor formation only. | Test |
 | FR-003-AC-10 | Denying any actual membership or survivor-formation charge on these sequences returns the original kernel incomplete record in `RemovalOutcome::Kernel` (or drop's kernel result), preserving the exact admitted prefix and exposing no partial result. | Test |
+| FR-003-AC-11 | The borrowed-owner entry points and their `Exec` adapters produce the same completed survivor values, unavailable observation payload, and cancellation stop under the same bounds, builder storage, and type environment. | Test |
 
 ## Dependencies
 

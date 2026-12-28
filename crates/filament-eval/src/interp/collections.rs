@@ -20,7 +20,7 @@ use alloc::vec::Vec;
 use filament_checked::NodeKind;
 use filament_checked::node::{CheckedNode, Visit};
 use filament_exact::{
-    CollectionKind, CollectionType, CollectionValue, Integer, IntegerInterval, LimitKind, Needed,
+    CollectionType, CollectionValue, Integer, IntegerInterval, LimitKind, Needed,
     Outcome, Refusal, SemanticStop, Stop as KernelStop, Undefined, Value, ValueArc, ValueType,
     form, form_grouped,
 };

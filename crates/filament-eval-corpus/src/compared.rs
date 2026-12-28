@@ -105,7 +105,7 @@ const fn undefined_reason(reason: &Undefined) -> &'static str {
         Undefined::NoneValue => "none_value",
         Undefined::NoElement => "no_element",
         Undefined::SumOutOfDomain => "sum_out_of_domain",
-        Undefined::MalformedNumber => "malformed_number",
+        Undefined::MalformedNumber { .. } => "malformed_number",
     }
 }
 
@@ -255,6 +255,13 @@ fn stop(stop: &Stop) -> Value {
             ("arm", text("cancelled")),
             ("cause", text(&format!("{cause:?}"))),
         ]),
+        Stop::Semantic(SemanticStop::Undefined(Undefined::MalformedNumber { scalar_index })) => {
+            object([
+                ("arm", text("undefined")),
+                ("reason", text("malformed_number")),
+                ("scalar_index", dec(scalar_index)),
+            ])
+        }
         Stop::Semantic(SemanticStop::Undefined(reason)) => object([
             ("arm", text("undefined")),
             ("reason", text(undefined_reason(reason))),
@@ -286,7 +293,7 @@ fn outcome(outcome: &FamilyOutcome<Kernel>) -> Result<Value, Unencodable> {
                 other => {
                     return Err(Unencodable {
                         kind: value_kind(other),
-                    })
+                    });
                 }
             };
             Ok(object([("arm", text("completed")), ("value", member)]))
@@ -479,6 +486,10 @@ fn outcome_ok(value: Option<&Value>) -> bool {
             keys_are(map, &["arm", "code", "cause"])
                 && is_text_or_null(map.get("code"))
                 && is_text_or_null(map.get("cause"))
+        }
+        "undefined" if map.get("reason").and_then(Value::as_str) == Some("malformed_number") => {
+            keys_are(map, &["arm", "reason", "scalar_index"])
+                && is_unsigned(map.get("scalar_index"))
         }
         "undefined" => keys_are(map, &["arm", "reason"]) && texts(map, &["reason"]),
         "family_refused" | "family_incomplete" => {

@@ -2,14 +2,15 @@
 //! One-occurrence removal over canonical checked collections (FR-003).
 
 use alloc::vec::Vec;
-use core::cmp::Ordering;
-use filament_semantic_value::incomplete::UnavailableObservation;
+use filament_semantic_value::incomplete::{
+    OrderedMemberScan, UnavailableObservation, first_admitted_member,
+};
 use ix_trace_rs::implements;
 
 use filament_exact::{
-    compare_keys, form_grouped, member_equal, Bounds, CardinalityBound, CollectionKind,
-    CollectionType, CollectionValue, EmptyCardinalityBound, IllTyped, IllTypedCause, Outcome, Stop,
-    StorageBudget, Value,
+    Bounds, CardinalityBound, CollectionKind, CollectionType, CollectionValue,
+    EmptyCardinalityBound, IllTyped, IllTypedCause, Outcome, Stop, StorageBudget, Value,
+    form_grouped,
 };
 use filament_semantic_value::declaration::{EnvironmentError, EnvironmentFailure, TypeEnvironment};
 
@@ -219,34 +220,13 @@ pub fn remove_one_admitted(
             return Ok(RemovalOutcome::Kernel(Outcome::Stopped(stop)));
         }
     };
-    let mut removed = None;
-    let mut previous = None;
-    for (index, member) in source.elements().iter().enumerate() {
-        if matches!(member, Value::UnavailableSequenceOccurrence) {
-            return Ok(RemovalOutcome::Incomplete(UnavailableObservation::new(
-                index,
-            )));
+    let removed = match first_admitted_member(source, probe, bounds, storage) {
+        Ok(OrderedMemberScan::Complete(index)) => index,
+        Ok(OrderedMemberScan::Incomplete(cause)) => {
+            return Ok(RemovalOutcome::Incomplete(cause));
         }
-        let mut repeated = false;
-        if let (CollectionKind::Bag, Some(previous)) = (source.collection_type().kind(), previous) {
-            match compare_keys(previous, member, bounds, storage) {
-                Ok(order) => repeated = order == Some(Ordering::Equal),
-                Err(stop) => return Ok(RemovalOutcome::Kernel(Outcome::Stopped(stop))),
-            }
-        }
-        previous = Some(member);
-        if repeated {
-            continue;
-        }
-        match member_equal(probe, member, bounds, storage) {
-            Outcome::Completed(true) => {
-                removed = Some(index);
-                break;
-            }
-            Outcome::Completed(false) => {}
-            Outcome::Stopped(stop) => return Ok(RemovalOutcome::Kernel(Outcome::Stopped(stop))),
-        }
-    }
+        Err(stop) => return Ok(RemovalOutcome::Kernel(Outcome::Stopped(stop))),
+    };
     let survivors = match copy_all(
         source
             .elements()

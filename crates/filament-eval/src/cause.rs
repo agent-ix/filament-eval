@@ -64,7 +64,7 @@ impl CatalogCoded for ProtocolReferenceUnsupported {
         Some(BTreeMap::from([("construct", "protocol".to_string())]))
     }
 
-    #[implements("FR-138-AC-3")]
+    #[implements("FSL-FR-1059-AC-3")]
     fn project_catalog_fields(
         &self,
         output: &mut projection::FieldFormatter<'_>,
@@ -91,7 +91,7 @@ impl CatalogCoded for ReferenceUnresolved {
         Some(BTreeMap::from([("construct", "dereference".to_string())]))
     }
 
-    #[implements("FR-138-AC-3")]
+    #[implements("FSL-FR-1059-AC-3")]
     fn project_catalog_fields(
         &self,
         output: &mut projection::FieldFormatter<'_>,
@@ -191,7 +191,7 @@ impl UndefinedCoded for StateModelUndefined {
         }
     }
 
-    #[implements("FR-138-AC-3")]
+    #[implements("FSL-FR-1059-AC-3")]
     fn project_undefined_record(
         &self,
         output: &mut projection::FieldFormatter<'_>,

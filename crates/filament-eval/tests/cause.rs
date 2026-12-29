@@ -3,12 +3,86 @@
 //! rendering each (FR-403-AC-11).
 
 use filament_eval::{
-    ProtocolReferenceUnsupported, ReferenceUnresolved, StateModelUndefined,
+    PreconditionFailure, ProtocolReferenceUnsupported, ReferenceUnresolved, StateModelUndefined,
     StepReadNoProtocolPosition,
 };
-use filament_semantic_value::catalog::{
-    CatalogCode, CatalogCoded, UndefinedCoded, UndefinedReason, STATE_MODEL_CATALOG_PREFIX,
+use filament_exact::{
+    Bounds, Cancel, EffectiveId, ObjectId, ObjectReference, OriginalDeclarationKey, PathSegment,
+    StorageBudget, StorageClass, UniverseId, ValueLimits,
 };
+use filament_semantic_value::catalog::{
+    projection, CatalogCode, CatalogCoded, UndefinedCoded, UndefinedReason,
+    STATE_MODEL_CATALOG_PREFIX,
+};
+
+fn projection_context() -> (Bounds, StorageBudget) {
+    let limit = 4096;
+    let bounds = Bounds::new(
+        ValueLimits {
+            integer_bits: limit,
+            decimal_digits: limit,
+            scale_expansion: limit,
+            text_input_bytes: limit,
+            text_scalars: limit,
+            normalized_scalars: limit,
+            unit_edges: limit,
+            value_occurrences: limit,
+        },
+        Cancel::new(),
+    );
+    let storage = StorageBudget::new(StorageClass::Workspace, 1 << 20);
+    (bounds, storage)
+}
+
+fn object_reference(bounds: &Bounds, storage: &StorageBudget) -> ObjectReference {
+    let key = filament_exact::NodeKey::construct(
+        "cause-test".into(),
+        vec![PathSegment::Text("receiver".into())],
+        0,
+        bounds,
+        storage,
+    )
+    .unwrap();
+    let universe = UniverseId::construct(key, bounds, storage).unwrap();
+    let declaration = OriginalDeclarationKey::construct(
+        "cause-test".into(),
+        "Receiver".into(),
+        bounds,
+        storage,
+    )
+    .unwrap();
+    let effective = EffectiveId::construct(None, declaration, bounds, storage).unwrap();
+    let object = ObjectId::construct("receiver-1".into(), bounds, storage).unwrap();
+    ObjectReference::construct(universe, effective, object, bounds, storage).unwrap()
+}
+
+fn assert_catalog_projection(cause: &dyn CatalogCoded, bounds: &Bounds, storage: &StorageBudget) {
+    let projected = projection::catalog_fields(cause, bounds, storage, &mut |_| {
+        Ok::<_, filament_exact::Stop>(())
+    })
+    .unwrap()
+    .unwrap()
+    .unwrap();
+    let projected = projected
+        .iter()
+        .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    assert_eq!(cause.catalog_fields(), Some(projected));
+}
+
+fn assert_undefined_projection(
+    cause: &dyn UndefinedCoded,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) {
+    let projected = projection::undefined_record(cause, bounds, storage, &mut |_| {
+        Ok::<_, filament_exact::Stop>(())
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(projected.reason, cause.undefined_record().reason);
+    assert_eq!(projected.fields, cause.undefined_record().fields);
+}
 
 #[test]
 fn state_model_undefined_carries_the_state_model_prefix_and_rendered_fields() {
@@ -68,4 +142,35 @@ fn a_step_read_without_a_protocol_position_is_a_typed_refusal() {
         StepReadNoProtocolPosition.catalog_fields().unwrap()["construct"],
         "step-read"
     );
+}
+
+#[test]
+fn controlled_family_projections_match_every_legacy_producer_view() {
+    let (bounds, storage) = projection_context();
+    assert_catalog_projection(&ProtocolReferenceUnsupported, &bounds, &storage);
+    assert_catalog_projection(&ReferenceUnresolved, &bounds, &storage);
+
+    let receiver = object_reference(&bounds, &storage);
+    let causes = [
+        StateModelUndefined::PreconditionFalse(PreconditionFailure::new(
+            "submit",
+            "submit@base",
+            receiver,
+        )),
+        StateModelUndefined::AbsentKey {
+            binding: "customers".into(),
+            key: "customer-7".into(),
+        },
+        StateModelUndefined::IncompleteClosure {
+            queried_type: "Customer".into(),
+            uncovered_subtypes: vec!["PreferredCustomer".into(), "Guest".into()],
+        },
+        StateModelUndefined::OnlyNotOne {
+            population: "customers".into(),
+            found: 2,
+        },
+    ];
+    for cause in &causes {
+        assert_undefined_projection(cause, &bounds, &storage);
+    }
 }

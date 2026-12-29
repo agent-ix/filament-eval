@@ -28,7 +28,6 @@ fn interval(low: i64, high: i64) -> IntegerInterval {
         Integer::from(low),
         Integer::from(high),
         &common::bounds(),
-        &common::storage(),
     )
     .expect("a non-empty interval")
 }
@@ -38,7 +37,6 @@ fn rational() -> RationalDomain {
         interval(-2, 3),
         interval(1, 3),
         &common::bounds(),
-        &common::storage(),
     )
     .expect("a rational domain")
 }
@@ -51,7 +49,6 @@ fn decimal() -> DecimalType {
         2,
         RoundingMode::Exact,
         &common::bounds(),
-        &common::storage(),
     )
     .expect("a decimal type within bounds")
     .expect("a well-formed decimal type")

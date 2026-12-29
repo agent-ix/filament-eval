@@ -86,7 +86,6 @@ pub fn interval(low: i64, high: i64) -> IntegerInterval {
         Integer::from(low),
         Integer::from(high),
         &bounds(),
-        &storage(),
     )
     .expect("a non-empty interval")
 }
@@ -380,7 +379,7 @@ pub fn completed_int(evaluation: &Evaluation) -> Option<Integer> {
     match &evaluation.outcome {
         filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
             Value::Integer(value),
-        )) => value.checked_copy(&bounds(), &storage()).ok(),
+        )) => value.checked_copy(&bounds()).ok(),
         _ => None,
     }
 }

@@ -76,7 +76,6 @@ fn period() -> Rational {
         &Integer::from(3_i64),
         &Integer::from(1_i64),
         &common::bounds(),
-        &common::storage(),
     )
     .expect("an exact period")
 }

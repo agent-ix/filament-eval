@@ -734,7 +734,6 @@ fn sixty() -> Rational {
         &Integer::from(60_i64),
         &Integer::from(1_i64),
         &common::bounds(),
-        &common::storage(),
     )
     .expect("a rational")
 }

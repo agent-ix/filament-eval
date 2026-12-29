@@ -344,7 +344,6 @@ fn ieee_arithmetic(
         operation,
         rounding,
         machine.exec.bounds(),
-        machine.exec.builder(),
     )
     .map_err(|_| fault("ieee-operands-ill-typed"))?;
     Ok(finish_ieee(machine, node, outcome))
@@ -363,7 +362,6 @@ fn ieee_comparison(
         left,
         right,
         machine.exec.bounds(),
-        machine.exec.builder(),
     )
     .map_err(|_| fault("ieee-operands-ill-typed"))?;
     Ok(machine.finish(node, map_outcome(outcome, Value::Boolean)))
@@ -758,7 +756,6 @@ pub(crate) fn step(
                 float(&operands[0])?,
                 domain,
                 machine.exec.bounds(),
-                machine.exec.builder(),
             );
             let outcome = match outcome {
                 Outcome::Completed(exact) => {

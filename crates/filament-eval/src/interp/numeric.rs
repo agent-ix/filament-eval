@@ -381,7 +381,7 @@ impl ScaleFactor {
     ) -> Result<Result<Self, Stop>, InternalFault> {
         Ok(match value {
             Value::Integer(integer) => integer.checked_copy(bounds).map(Self::Integer),
-            Value::Rational(rational) => rational.checked_copy(bounds).map(Self::Rational),
+            Value::Rational(rational) => rational.checked_copy(bounds, storage).map(Self::Rational),
             Value::Decimal(decimal) => decimal
                 .representation()
                 .to_rational(bounds)
@@ -562,7 +562,7 @@ fn convert_scalar(
                 let outcome = match outcome {
                     Outcome::Completed(conversion) => match conversion.value() {
                         ConvertedValue::Exact(exact) => {
-                            match exact.checked_copy(machine.exec.bounds())
+                            match exact.checked_copy(machine.exec.bounds(), machine.exec.builder())
                             {
                                 Ok(magnitude) => Outcome::Completed(Value::Quantity(
                                     Quantity::new(magnitude, id.clone()),
@@ -767,7 +767,7 @@ pub(crate) fn step(
                     }
                     match exact
                         .value()
-                        .checked_copy(machine.exec.bounds())
+                        .checked_copy(machine.exec.bounds(), machine.exec.builder())
                     {
                         Ok(value) => Outcome::Completed(Value::Rational(value)),
                         Err(stop) => Outcome::Stopped(stop),

@@ -19,7 +19,7 @@ path = "src/lib.rs"
 filament-checked = { path = "../filament-checked", default-features = false }
 filament-canonical = { git = "https://github.com/agent-ix/filament-canonical", tag = "filament-canonical-v0.3.3", default-features = false }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3", default-features = false }
-filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "109a9336abfd2e25f2e472af8199ce02a6c6bc31", default-features = false }
+filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "0c851ecd2fd66d4f56cf26eda6d61531e45319fd", default-features = false }
 filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "602bf4748a66fd1cdb83fbea8d90ef5217823e72", default-features = false }
 thiserror = { version = "2.0.20", default-features = false }
 trybox = { version = "=0.1.2", default-features = false }

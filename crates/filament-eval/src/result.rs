@@ -322,7 +322,8 @@ mod tests {
             fields: BTreeMap::from([
                 ("population", String::from("customers")),
                 ("field", String::from("address")),
-            ]),
+            ])
+            .into(),
             path: vec![
                 PathStep::Field(String::from("0")),
                 PathStep::OptionValue,
@@ -452,7 +453,7 @@ mod tests {
                         "unavailable_observation",
                         "missing-required-artifact",
                     ),
-                    fields: BTreeMap::new(),
+                    fields: BTreeMap::new().into(),
                     path: Vec::new(),
                     kernel: None,
                 },

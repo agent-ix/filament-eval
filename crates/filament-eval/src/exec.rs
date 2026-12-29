@@ -214,7 +214,6 @@ impl<'e> Exec<'e> {
             IntegerArithmetic::Add(left, right),
             domain,
             self.bounds,
-            &self.builder,
         )
     }
 

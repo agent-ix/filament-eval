@@ -84,7 +84,6 @@ pub fn interval(low: i64, high: i64) -> filament_exact::IntegerInterval {
         filament_exact::Integer::from(low),
         filament_exact::Integer::from(high),
         &bounds(),
-        &storage(),
     )
     .expect("a non-empty interval")
 }
@@ -95,7 +94,6 @@ pub fn rational(value: i64) -> filament_exact::Rational {
         &filament_exact::Integer::from(value),
         &filament_exact::Integer::from(1_i64),
         &bounds(),
-        &storage(),
     )
     .expect("a rational")
 }

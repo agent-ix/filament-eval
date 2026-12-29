@@ -540,7 +540,6 @@ fn frame_occurrences(exec: &Exec<'_>, values: &[Value]) -> Result<Integer, Stop>
             IntegerArithmetic::Add(&sum, &occurrences),
             None,
             exec.entry_bounds(),
-            exec.builder(),
         );
         match total {
             Outcome::Completed(total) => Ok(total),

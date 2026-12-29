@@ -255,8 +255,8 @@ fn finish_decimal(
 
 /// The decimal `(n, 0)` of an integer, copied under the execution's bounds.
 fn decimal_of(n: &Integer, exec: &Exec<'_>) -> Result<Decimal, Stop> {
-    let coefficient = n.checked_copy(exec.bounds(), exec.builder())?;
-    Decimal::from_coefficient(coefficient, 0, exec.bounds(), exec.builder())
+    let coefficient = n.checked_copy(exec.bounds())?;
+    Decimal::from_coefficient(coefficient, 0, exec.bounds())
 }
 
 /// An integer `n` converted into `target` at its minimum scale, with no
@@ -271,7 +271,7 @@ fn integer_to_decimal(
     let coefficient = or_stop!(
         machine,
         node,
-        n.checked_copy(machine.exec.bounds(), machine.exec.builder())
+        n.checked_copy(machine.exec.bounds())
     );
     let source = or_stop!(
         machine,
@@ -280,14 +280,12 @@ fn integer_to_decimal(
             coefficient,
             0,
             machine.exec.bounds(),
-            machine.exec.builder()
         )
     );
     let outcome = evaluate_decimal(
         DecimalOperation::Round(&source),
         target,
         machine.exec.bounds(),
-        machine.exec.builder(),
     );
     finish_decimal(machine, node, outcome)
 }
@@ -384,11 +382,11 @@ impl ScaleFactor {
         storage: &StorageBudget,
     ) -> Result<Result<Self, Stop>, InternalFault> {
         Ok(match value {
-            Value::Integer(integer) => integer.checked_copy(bounds, storage).map(Self::Integer),
-            Value::Rational(rational) => rational.checked_copy(bounds, storage).map(Self::Rational),
+            Value::Integer(integer) => integer.checked_copy(bounds).map(Self::Integer),
+            Value::Rational(rational) => rational.checked_copy(bounds).map(Self::Rational),
             Value::Decimal(decimal) => decimal
                 .representation()
-                .to_rational(bounds, storage)
+                .to_rational(bounds)
                 .map(Self::Rational),
             _ => return Err(fault("scale-factor-not-exact")),
         })
@@ -463,7 +461,7 @@ fn decimal_to_rational(
 ) -> Flow {
     let rational = source
         .representation()
-        .to_rational(machine.exec.bounds(), machine.exec.builder());
+        .to_rational(machine.exec.bounds());
     let outcome = match rational {
         Ok(rational) => Outcome::Completed(Value::Rational(rational)),
         Err(stop) => Outcome::Stopped(stop),
@@ -500,7 +498,6 @@ fn convert_scalar(
                     &integer,
                     &Integer::one(),
                     machine.exec.bounds(),
-                    machine.exec.builder()
                 )
             )),
             (ValueType::Integer | ValueType::Int(_), Value::Rational(rational))
@@ -511,7 +508,7 @@ fn convert_scalar(
                     node,
                     rational
                         .numerator()
-                        .checked_copy(machine.exec.bounds(), machine.exec.builder())
+                        .checked_copy(machine.exec.bounds())
                 ))
             }
             (ValueType::Decimal(target), Value::Integer(integer)) => {
@@ -528,7 +525,6 @@ fn convert_scalar(
                     DecimalOperation::Round(&decimal),
                     target,
                     machine.exec.bounds(),
-                    machine.exec.builder(),
                 );
                 return finish_decimal(machine, node, outcome);
             }
@@ -538,7 +534,7 @@ fn convert_scalar(
                     node,
                     decimal
                         .representation()
-                        .to_rational(machine.exec.bounds(), machine.exec.builder())
+                        .to_rational(machine.exec.bounds())
                 );
                 if !exact.is_integer() {
                     return Err(fault("convert-non-integral-decimal"));
@@ -548,7 +544,7 @@ fn convert_scalar(
                     node,
                     exact
                         .numerator()
-                        .checked_copy(machine.exec.bounds(), machine.exec.builder())
+                        .checked_copy(machine.exec.bounds())
                 ))
             }
             (ValueType::Quantity(id), Value::Quantity(quantity)) => {
@@ -568,7 +564,7 @@ fn convert_scalar(
                 let outcome = match outcome {
                     Outcome::Completed(conversion) => match conversion.value() {
                         ConvertedValue::Exact(exact) => {
-                            match exact.checked_copy(machine.exec.bounds(), machine.exec.builder())
+                            match exact.checked_copy(machine.exec.bounds())
                             {
                                 Ok(magnitude) => Outcome::Completed(Value::Quantity(
                                     Quantity::new(magnitude, id.clone()),
@@ -628,7 +624,6 @@ pub(crate) fn step(
                     left,
                     &Integer::one(),
                     machine.exec.bounds(),
-                    machine.exec.builder()
                 )
             );
             let right = or_stop!(
@@ -638,14 +633,12 @@ pub(crate) fn step(
                     right,
                     &Integer::one(),
                     machine.exec.bounds(),
-                    machine.exec.builder()
                 )
             );
             let outcome = evaluate_rational_arithmetic(
                 RationalArithmetic::Divide(&left, &right),
                 Some(domain),
                 machine.exec.bounds(),
-                machine.exec.builder(),
             );
             Ok(machine.finish(node, map_outcome(outcome, Value::Rational)))
         }
@@ -658,7 +651,6 @@ pub(crate) fn step(
                 rational_operation(*operator, left, right),
                 Some(domain),
                 machine.exec.bounds(),
-                machine.exec.builder(),
             );
             Ok(machine.finish(node, map_outcome(outcome, Value::Rational)))
         }
@@ -668,7 +660,6 @@ pub(crate) fn step(
                 RationalArithmetic::Negate(rational(&operands[0])?),
                 Some(domain),
                 machine.exec.bounds(),
-                machine.exec.builder(),
             );
             Ok(machine.finish(node, map_outcome(outcome, Value::Rational)))
         }
@@ -681,7 +672,6 @@ pub(crate) fn step(
                 decimal_operation(*operator, left, right),
                 target,
                 machine.exec.bounds(),
-                machine.exec.builder(),
             );
             finish_decimal(machine, node, outcome)
         }
@@ -691,7 +681,6 @@ pub(crate) fn step(
                 DecimalOperation::Negate(decimal(&operands[0])?),
                 target,
                 machine.exec.bounds(),
-                machine.exec.builder(),
             );
             finish_decimal(machine, node, outcome)
         }
@@ -703,7 +692,6 @@ pub(crate) fn step(
                         DecimalOperation::Round(source),
                         target,
                         machine.exec.bounds(),
-                        machine.exec.builder(),
                     );
                     finish_decimal(machine, node, outcome)
                 }
@@ -731,7 +719,6 @@ pub(crate) fn step(
                             DecimalOperation::Divide(&numerator, &denominator),
                             target,
                             machine.exec.bounds(),
-                            machine.exec.builder(),
                         );
                         finish_decimal(machine, node, outcome)
                     }
@@ -783,7 +770,7 @@ pub(crate) fn step(
                     }
                     match exact
                         .value()
-                        .checked_copy(machine.exec.bounds(), machine.exec.builder())
+                        .checked_copy(machine.exec.bounds())
                     {
                         Ok(value) => Outcome::Completed(Value::Rational(value)),
                         Err(stop) => Outcome::Stopped(stop),

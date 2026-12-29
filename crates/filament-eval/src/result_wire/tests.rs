@@ -337,6 +337,10 @@ impl ResultOwners for Owners {
             kernel_cause: false,
         })
     }
+
+    fn operation_identity(&self, operation: &str) -> Option<&'static str> {
+        (operation == "fixture.operation").then_some("fixture.operation")
+    }
 }
 
 const fn limits() -> ValueLimits {
@@ -437,7 +441,7 @@ fn unsupported_entry_denies_bad_members_and_keeps_names_and_boxes_charged() {
         r#"["aot",["untranslatable",[["expression-form","case"],["expression","fixture-expression","extra"]]]]"#,
     ] {
         let bytes = alloc::format!(
-            r#"["filament.evaluation-result/v1","call-failure",["unsupported",{payload}]]"#
+            r#"["filament.evaluation-result/v2","call-failure",["unsupported",{payload}]]"#
         );
         let storage = StorageBudget::new(StorageClass::Retained, 4096);
         assert!(matches!(
@@ -567,7 +571,7 @@ fn input_refusals_keep_every_native_variant_and_reject_wrong_shapes() {
         r#"["observations-mismatch",[]]"#,
     ] {
         let bytes = alloc::format!(
-            r#"["filament.evaluation-result/v1","call-failure",["input",{payload}]]"#
+            r#"["filament.evaluation-result/v2","call-failure",["input",{payload}]]"#
         );
         assert!(matches!(
             decode(bytes.as_bytes(), &storage),
@@ -626,7 +630,7 @@ fn completed_values_are_canonical_typed_nodes_and_exact_counts() {
     let mut evaluation = Evaluation::completed(Value::Boolean(true));
     evaluation.peak_live_occurrences = u64::MAX;
     let bytes = encode(&Ok(evaluation));
-    assert_eq!(bytes.as_slice(), br#"["filament.evaluation-result/v1","evaluation",[["completed",{"type":"boolean","value":true}],null,[],null,"18446744073709551615"]]"#);
+    assert_eq!(bytes.as_slice(), br#"["filament.evaluation-result/v2","evaluation",[["completed",{"type":"boolean","value":true}],null,[],null,"18446744073709551615"]]"#);
     let storage = StorageBudget::new(StorageClass::Retained, 512);
     let retained = decode(&bytes, &storage).unwrap();
     let value = retained.as_result().as_ref().unwrap();
@@ -637,7 +641,7 @@ fn completed_values_are_canonical_typed_nodes_and_exact_counts() {
     assert_eq!(value.peak_live_occurrences, u64::MAX);
     assert_eq!(storage.live(), 0);
     let bare =
-        br#"["filament.evaluation-result/v1","evaluation",[["completed",true],null,[],null,"1"]]"#;
+        br#"["filament.evaluation-result/v2","evaluation",[["completed",true],null,[],null,"1"]]"#;
     assert!(matches!(
         decode(bare, &storage),
         Err(ResultWireError::Invalid)
@@ -700,6 +704,52 @@ fn family_owner_and_evaluator_frame_metadata_survive_exactly() {
 
 #[test]
 #[trace("FSL-FR-1059-AC-3", "FSL-FR-1059-AC-4")]
+fn stop_operation_round_trips_only_through_static_owner_identity() {
+    let value = Evaluation {
+        outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(Box::new(
+            ReferenceUnresolved,
+        ))),
+        location: None,
+        losses: Vec::new(),
+        stop: Some(Box::new(StopRecord {
+            operation: Some("fixture.operation"),
+            location: None,
+            frames: Vec::new(),
+            depth: 0,
+            steps: 1,
+            canonical: None,
+        })),
+        peak_live_occurrences: 0,
+    };
+    let bytes = encode(&Ok(value));
+    let storage = StorageBudget::new(StorageClass::Retained, 4096);
+    let retained = decode(&bytes, &storage).unwrap();
+    assert_eq!(
+        retained
+            .as_result()
+            .as_ref()
+            .unwrap()
+            .stop
+            .as_ref()
+            .unwrap()
+            .operation,
+        Some("fixture.operation")
+    );
+    drop(retained);
+    assert_eq!(storage.live(), 0);
+
+    let invalid = core::str::from_utf8(&bytes)
+        .unwrap()
+        .replace("fixture.operation", "unknown.operation");
+    assert!(matches!(
+        decode(invalid.as_bytes(), &storage),
+        Err(ResultWireError::UnsupportedOwner)
+    ));
+    assert_eq!(storage.live(), 0);
+}
+
+#[test]
+#[trace("FSL-FR-1059-AC-3", "FSL-FR-1059-AC-4")]
 fn wire_preserves_owned_failure_and_rolls_back_unknown_static_payload() {
     let original = CallFailure::Body(Box::new(BodyFailure::Capacity {
         requested: Needed::Unrepresentable,
@@ -734,7 +784,7 @@ fn wire_preserves_owned_failure_and_rolls_back_unknown_static_payload() {
     let retained = decode(&fault, &storage).unwrap();
     let decoded = retained.as_result().as_ref().unwrap_err();
     assert!(matches!(decoded, CallFailure::Fault(error) if error.named()[0].0 == "node"));
-    let invalid = br#"["filament.evaluation-result/v1","call-failure",["fault",["fixture","call-site",null,[["node","value"],["foreign-key","discard"]]]]]"#;
+    let invalid = br#"["filament.evaluation-result/v2","call-failure",["fault",["fixture","call-site",null,[["node","value"],["foreign-key","discard"]]]]]"#;
     let before = storage.live();
     assert!(matches!(
         decode(invalid, &storage),
@@ -834,7 +884,7 @@ fn common_stop_matches_the_native_cause_and_executed_frame_order() {
         let [_, _, evaluation] = fields(parsed.root()).unwrap();
         let [outcome, _, _, wrapper, _] = fields(evaluation).unwrap();
         let [_, native] = fields(outcome).unwrap();
-        let [_, _, _, _, common] = fields(wrapper).unwrap();
+        let [_, _, _, _, _, common] = fields(wrapper).unwrap();
         let [native_cause, native_bound, _] = fields(native).unwrap();
         let [common_cause, common_bound, _, _, _, _] = fields(common).unwrap();
         let native_summary = (text(native_cause).unwrap(), count(native_bound).unwrap());
@@ -878,10 +928,10 @@ fn common_stop_matches_the_native_cause_and_executed_frame_order() {
 fn individually_valid_result_metadata_cannot_contradict_the_native_outcome() {
     let storage = StorageBudget::new(StorageClass::Retained, 4096);
     let cases = [
-        br#"["filament.evaluation-result/v1","evaluation",[["completed",{"type":"boolean","value":true}],"fixture-expression",[],null,"0"]]"#.as_slice(),
-        br#"["filament.evaluation-result/v1","evaluation",[["completed",{"type":"boolean","value":true}],null,[],[null,[],"0","0",null],"0"]]"#.as_slice(),
-        br#"["filament.evaluation-result/v1","evaluation",[["family-refused","reference-unresolved"],null,[["fixture-expression",["ieee-negative-zero-sign",null]]],null,"0"]]"#.as_slice(),
-        br#"["filament.evaluation-result/v1","evaluation",[["family-refused","reference-unresolved"],null,[],[null,[],"0","1",["live-frames","3","4","1",[],null]],"0"]]"#.as_slice(),
+        br#"["filament.evaluation-result/v2","evaluation",[["completed",{"type":"boolean","value":true}],"fixture-expression",[],null,"0"]]"#.as_slice(),
+            br#"["filament.evaluation-result/v2","evaluation",[["completed",{"type":"boolean","value":true}],null,[],[null,null,[],"0","0",null],"0"]]"#.as_slice(),
+        br#"["filament.evaluation-result/v2","evaluation",[["family-refused","reference-unresolved"],null,[["fixture-expression",["ieee-negative-zero-sign",null]]],null,"0"]]"#.as_slice(),
+        br#"["filament.evaluation-result/v2","evaluation",[["family-refused","reference-unresolved"],null,[],[null,null,[],"0","1",["live-frames","3","4","1",[],null]],"0"]]"#.as_slice(),
     ];
     for bytes in cases {
         assert!(matches!(
@@ -891,7 +941,7 @@ fn individually_valid_result_metadata_cannot_contradict_the_native_outcome() {
         assert_eq!(storage.live(), 0);
     }
 
-    let preflight = br#"["filament.evaluation-result/v1","evaluation",[["family-refused","reference-unresolved"],null,[],null,"0"]]"#;
+    let preflight = br#"["filament.evaluation-result/v2","evaluation",[["family-refused","reference-unresolved"],null,[],null,"0"]]"#;
     let retained = decode(preflight, &storage).unwrap();
     assert!(retained.as_result().as_ref().unwrap().stop.is_none());
 }

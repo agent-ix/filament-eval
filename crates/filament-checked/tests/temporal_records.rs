@@ -35,7 +35,6 @@ fn rational(value: i64) -> Rational {
         &Integer::from(value),
         &Integer::from(1_i64),
         &common::bounds(),
-        &common::storage(),
     )
     .expect("a rational")
 }

@@ -746,6 +746,38 @@ fn stop_operation_round_trips_only_through_static_owner_identity() {
         Err(ResultWireError::UnsupportedOwner)
     ));
     assert_eq!(storage.live(), 0);
+
+    let malformed = core::str::from_utf8(&bytes)
+        .unwrap()
+        .replace("\"fixture.operation\"", "9");
+    assert!(matches!(
+        decode(malformed.as_bytes(), &storage),
+        Err(ResultWireError::Invalid)
+    ));
+    assert_eq!(storage.live(), 0);
+
+    let unauthorized = Evaluation {
+        outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(Box::new(
+            ReferenceUnresolved,
+        ))),
+        location: None,
+        losses: Vec::new(),
+        stop: Some(Box::new(StopRecord {
+            operation: Some("unknown.operation"),
+            location: None,
+            frames: Vec::new(),
+            depth: 0,
+            steps: 1,
+            canonical: None,
+        })),
+        peak_live_occurrences: 0,
+    };
+    let mut rejected = Vec::new();
+    let mut writer = Writer::new(&mut rejected, Limits::new(4096));
+    assert!(matches!(
+        write_result(&Ok(unauthorized), &Owners, &mut writer),
+        Err(ResultWireError::UnsupportedOwner)
+    ));
 }
 
 #[test]

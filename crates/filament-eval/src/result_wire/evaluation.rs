@@ -207,7 +207,13 @@ fn write_stop<S: Sink + ?Sized>(
 ) -> WireResult<()> {
     writer.begin_array()?;
     match stop.operation {
-        Some(operation) => writer.string(operation)?,
+        Some(operation) => {
+            let identity = owners
+                .operation_identity(operation)
+                .filter(|identity| *identity == operation)
+                .ok_or(ResultWireError::UnsupportedOwner)?;
+            writer.string(identity)?;
+        }
         None => writer.null()?,
     }
     write_optional(stop.location.as_ref(), owners, writer)?;

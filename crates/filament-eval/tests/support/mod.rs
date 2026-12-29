@@ -224,7 +224,7 @@ pub fn workspace() -> StorageBudget {
 pub fn dup(value: &Value) -> Value {
     match value {
         Value::Integer(n) => Value::Integer(
-            n.checked_copy(&bounds(), &workspace())
+            n.checked_copy(&bounds())
                 .expect("a toy integer copies"),
         ),
         _ => panic!("the toy language holds only integers"),

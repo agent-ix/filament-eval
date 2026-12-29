@@ -956,7 +956,6 @@ impl ChargingBody {
             filament_exact::IntegerArithmetic::Add(&zero, &zero),
             None,
             exec.bounds(),
-            exec.builder(),
         ) else {
             return None;
         };

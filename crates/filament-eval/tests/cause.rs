@@ -14,6 +14,7 @@ use filament_semantic_value::catalog::{
     projection, CatalogCode, CatalogCoded, UndefinedCoded, UndefinedReason,
     STATE_MODEL_CATALOG_PREFIX,
 };
+use ix_trace_rs::trace;
 
 fn projection_context() -> (Bounds, StorageBudget) {
     let limit = 4096;
@@ -65,7 +66,7 @@ fn assert_catalog_projection(cause: &dyn CatalogCoded, bounds: &Bounds, storage:
     .unwrap();
     let projected = projected
         .iter()
-        .map(|(name, value)| (*name, (*value).to_owned()))
+        .map(|(name, value)| (name, value.to_owned()))
         .collect::<std::collections::BTreeMap<&'static str, String>>();
     assert_eq!(cause.catalog_fields(), Some(projected));
 }
@@ -84,7 +85,7 @@ fn assert_undefined_projection(
     let fields = projected
         .fields
         .iter()
-        .map(|(name, value)| (*name, (*value).to_owned()))
+        .map(|(name, value)| (name, value.to_owned()))
         .collect::<std::collections::BTreeMap<&'static str, String>>();
     assert_eq!(fields, cause.undefined_record().fields);
 }
@@ -150,6 +151,7 @@ fn a_step_read_without_a_protocol_position_is_a_typed_refusal() {
 }
 
 #[test]
+#[trace("FSL-FR-1059-AC-3")]
 fn controlled_family_projections_match_every_legacy_producer_view() {
     let (bounds, storage) = projection_context();
     assert_catalog_projection(&ProtocolReferenceUnsupported, &bounds, &storage);

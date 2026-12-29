@@ -206,6 +206,16 @@ fn write_stop<S: Sink + ?Sized>(
     writer: &mut Writer<'_, S>,
 ) -> WireResult<()> {
     writer.begin_array()?;
+    match stop.operation {
+        Some(operation) => {
+            let identity = owners
+                .operation_identity(operation)
+                .filter(|identity| *identity == operation)
+                .ok_or(ResultWireError::UnsupportedOwner)?;
+            writer.string(identity)?;
+        }
+        None => writer.null()?,
+    }
     write_optional(stop.location.as_ref(), owners, writer)?;
     writer.begin_array()?;
     for frame in &stop.frames {
@@ -226,7 +236,18 @@ fn read_stop(
     owners: &impl ResultOwners,
     scope: &mut ResultReadScope<'_>,
 ) -> WireResult<StopRecord> {
-    let [location, frames, depth, steps, common] = fields(node)?;
+    let [operation, location, frames, depth, steps, common] = fields(node)?;
+    let operation = if matches!(operation.node(), filament_canonical::Node::Null) {
+        None
+    } else {
+        let spelling = text(operation)?;
+        Some(
+            owners
+                .operation_identity(spelling)
+                .filter(|identity| *identity == spelling)
+                .ok_or(ResultWireError::UnsupportedOwner)?,
+        )
+    };
     let location = read_optional(location, owners, scope)?;
     let depth = u32::try_from(count(depth)?).map_err(|_| ResultWireError::Invalid)?;
     let steps = count(steps)?;
@@ -245,7 +266,7 @@ fn read_stop(
     }
     let canonical: Option<CommonStop> = read_optional(common, owners, scope)?;
     Ok(StopRecord {
-        operation: None,
+        operation,
         location,
         frames,
         depth,

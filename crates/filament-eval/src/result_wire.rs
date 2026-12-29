@@ -39,7 +39,7 @@ pub use unsupported::{
     write_unsupported_cause, write_unsupported_entry, write_untranslatable_location,
 };
 
-const VERSION: &str = "filament.evaluation-result/v1";
+const VERSION: &str = "filament.evaluation-result/v2";
 
 /// A refusal of the result wire, separate from a decoded call failure.
 #[derive(Debug, thiserror::Error)]
@@ -113,6 +113,14 @@ pub trait ResultOwners:
     /// Resolve an exact pair to existing static identifiers and field keys.
     /// The registry is supplied by the receiver's admitted owners.
     fn fault_identity(&self, stage: &str, invariant: &str) -> Option<FaultIdentity>;
+
+    /// Resolve an operation spelling to an admitted static operation identity.
+    /// Unknown operation names must fail closed; decoded results never retain
+    /// an allocation-backed operation string.
+    fn operation_identity(&self, operation: &str) -> Option<&'static str> {
+        let _ = operation;
+        None
+    }
 }
 
 /// The result-side authority shared by the core decoder and the leaf owners.

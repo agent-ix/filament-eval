@@ -8,9 +8,10 @@ use alloc::vec::Vec;
 
 use filament_exact::ObjectReference;
 use filament_semantic_value::catalog::{
-    render_identity, CatalogCode, CatalogCoded, UndefinedCoded, UndefinedReason, UndefinedRecord,
-    STATE_MODEL_CATALOG_PREFIX,
+    projection, render_identity, CatalogCode, CatalogCoded, UndefinedCoded, UndefinedReason,
+    UndefinedRecord, STATE_MODEL_CATALOG_PREFIX,
 };
+use ix_trace_rs::implements;
 
 /// The `precondition-false` payload (`native-diagnostics.md`): the called
 /// effective operation, the selected method's effective identity, the
@@ -62,6 +63,15 @@ impl CatalogCoded for ProtocolReferenceUnsupported {
     fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
         Some(BTreeMap::from([("construct", "protocol".to_string())]))
     }
+
+    #[implements("FR-138-AC-3")]
+    fn project_catalog_fields(
+        &self,
+        output: &mut projection::FieldFormatter<'_>,
+    ) -> Result<Option<()>, projection::ProjectionFailure> {
+        output.text("construct", "protocol")?;
+        Ok(Some(()))
+    }
 }
 
 /// A read through a `Reference<T>` over an object environment that holds no
@@ -79,6 +89,15 @@ impl CatalogCoded for ReferenceUnresolved {
 
     fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
         Some(BTreeMap::from([("construct", "dereference".to_string())]))
+    }
+
+    #[implements("FR-138-AC-3")]
+    fn project_catalog_fields(
+        &self,
+        output: &mut projection::FieldFormatter<'_>,
+    ) -> Result<Option<()>, projection::ProjectionFailure> {
+        output.text("construct", "dereference")?;
+        Ok(Some(()))
     }
 }
 
@@ -170,6 +189,51 @@ impl UndefinedCoded for StateModelUndefined {
                 ]),
             },
         }
+    }
+
+    #[implements("FR-138-AC-3")]
+    fn project_undefined_record(
+        &self,
+        output: &mut projection::FieldFormatter<'_>,
+    ) -> Result<UndefinedReason, projection::ProjectionFailure> {
+        let reason = match self {
+            Self::PreconditionFalse(failure) => {
+                output.text("operation", &failure.operation)?;
+                output.text("selected", &failure.selected)?;
+                output.field("receiver", &mut |field| {
+                    field.identity(failure.receiver.object().as_str().as_bytes())
+                })?;
+                UndefinedReason::PreconditionFalse
+            }
+            Self::AbsentKey { binding, key } => {
+                output.text("binding", binding)?;
+                output.text("key", key)?;
+                UndefinedReason::AbsentKey
+            }
+            Self::IncompleteClosure {
+                queried_type,
+                uncovered_subtypes,
+            } => {
+                output.text("closure", "subtype")?;
+                output.text("queried_type", queried_type)?;
+                output.field("uncovered_subtypes", &mut |field| {
+                    for (index, subtype) in uncovered_subtypes.iter().enumerate() {
+                        if index != 0 {
+                            field.text(", ")?;
+                        }
+                        field.text(subtype)?;
+                    }
+                    Ok(())
+                })?;
+                UndefinedReason::IncompleteClosure
+            }
+            Self::OnlyNotOne { population, found } => {
+                output.text("population", population)?;
+                output.field("found", &mut |field| field.unsigned(u128::from(*found)))?;
+                UndefinedReason::OnlyNotOne
+            }
+        };
+        Ok(reason)
     }
 }
 

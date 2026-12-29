@@ -65,8 +65,8 @@ fn assert_catalog_projection(cause: &dyn CatalogCoded, bounds: &Bounds, storage:
     .unwrap();
     let projected = projected
         .iter()
-        .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
-        .collect::<std::collections::BTreeMap<_, _>>();
+        .map(|(name, value)| (*name, (*value).to_owned()))
+        .collect::<std::collections::BTreeMap<&'static str, String>>();
     assert_eq!(cause.catalog_fields(), Some(projected));
 }
 
@@ -81,7 +81,12 @@ fn assert_undefined_projection(
     .unwrap()
     .unwrap();
     assert_eq!(projected.reason, cause.undefined_record().reason);
-    assert_eq!(projected.fields, cause.undefined_record().fields);
+    let fields = projected
+        .fields
+        .iter()
+        .map(|(name, value)| (*name, (*value).to_owned()))
+        .collect::<std::collections::BTreeMap<&'static str, String>>();
+    assert_eq!(fields, cause.undefined_record().fields);
 }
 
 #[test]

@@ -40,9 +40,12 @@ states only what the interpreter, as a provider, is verified to do on its own.
 3. **No depth cap.** The bounds of an evaluation are the live-occurrence limit,
    the pending-storage limit (FR-020), cancellation and the caller's deadline. The interpreter has no depth
    constant, recursion fuel or yield count.
-4. **Bounds.** Every value operation is made through
-   `filament-exact` operations that take the execution's `Bounds` and storage. The interpreter keeps no
-   charge or step ledger of its own (FR-020).
+4. **Bounds.** Every value operation is made through `filament-exact`
+   operations that take the execution's `Bounds`. Operations that retain an
+   owner or perform size-dependent work also receive the execution's storage
+   budget; operations on borrowed or inline values do not acquire storage
+   solely to perform the operation. The interpreter keeps no charge or step
+   ledger of its own (FR-020).
 5. **Outside the value family.** A `Begin` over an expression holding a
    `Pre`, `NamedPopulation`, `PopulationObjects` or `History` node returns
    `CallFailure::Fault` with stage `filament-eval` and invariant

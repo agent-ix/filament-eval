@@ -2,9 +2,10 @@
 //! Bounded copies of a checked body (FR-020-AC-9).
 //!
 //! The arena, node names, argument lists and location owners are reserved on
-//! one lease before they are made. Literal values and type descriptors are
-//! copied by the kernel, which keeps their bytes in the copies' own leases. Shared handles (node keys, effective
-//! identities, equality schedules) are retained, not duplicated.
+//! one lease before they are made. Literal values are copied by the kernel
+//! under the caller's value bounds without a per-value storage lease; type
+//! descriptors use the kernel's bounded copy operations. Shared handles (node
+//! keys, effective identities, equality schedules) are retained, not duplicated.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -23,7 +24,8 @@ use crate::key::DeclarationKey;
 
 impl CheckedBody {
     /// Copy this body, its nodes, names and locations, under the caller's
-    /// bounds and storage budget, holding every copied byte under one lease.
+    /// bounds and storage budget. Literal values use the caller's value bounds
+    /// without acquiring a per-value storage lease.
     ///
     /// The copy has this body's identity, as a clone does.
     ///

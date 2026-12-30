@@ -537,7 +537,7 @@ fn located(
 #[implements("FR-011-AC-4")]
 fn frame_occurrences(exec: &Exec<'_>, values: &[Value]) -> Result<Integer, Stop> {
     values.iter().try_fold(Integer::one(), |sum, value| {
-        let occurrences = value.occ(exec.entry_bounds(), exec.builder())?;
+        let occurrences = value.occ(exec.entry_bounds())?;
         let total = evaluate_integer_arithmetic(
             IntegerArithmetic::Add(&sum, &occurrences),
             None,

@@ -2,9 +2,9 @@
 //! The bytes one bounded copy holds at once.
 //!
 //! The [`Held`] lease covers the containers, strings and arenas a copy builds
-//! itself. A nested kernel copy (a value, a type, an interval) keeps its own
-//! lease on the same budget for as long as it lives, so the live total is the
-//! sum of both and nothing is charged twice.
+//! itself. Nested kernel copies that accept a storage owner keep their own
+//! lease for as long as they live. Exact value copies use caller bounds and
+//! fallible allocation without a storage reservation.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -114,10 +114,9 @@ impl<'a> Held<'a> {
         Ok(copy)
     }
 
-    /// A copy of `value`. Its bytes live in the copy's own lease, taken from
-    /// the same storage budget, for as long as the copy lives.
+    /// A checked copy of `value` under the caller's value bounds.
     pub(crate) fn value(&self, value: &Value) -> Result<Value, Stop> {
-        value.checked_copy(self.bounds, self.storage)
+        value.checked_copy(self.bounds)
     }
 
     pub(crate) fn bounds(&self) -> &'a Bounds {

@@ -191,7 +191,7 @@ fn returned_frames_leave_the_count() {
 fn argument_occurrences_and_expression_roots_count() {
     let argument = occ_five();
     assert_eq!(
-        argument.occ(&bounds(), &workspace()),
+        argument.occ(&bounds()),
         Ok(Integer::from(5_u64))
     );
 

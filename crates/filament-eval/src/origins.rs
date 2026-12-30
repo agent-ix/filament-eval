@@ -5,7 +5,7 @@ use filament_checked::model::node_keys::NodeKeyTable;
 use filament_checked::model::occurrence::OccurrenceMap;
 use filament_checked::node::CheckedNode;
 use filament_checked::CheckedGraph;
-use filament_exact::{Bounds, Location, NodeKey, Origin, StorageBudget};
+use filament_exact::{Location, NodeKey, Origin};
 use filament_semantic_value::location::ExpressionLocation;
 
 const EXPRESSION_ROLE: &str = "expression";
@@ -40,11 +40,9 @@ impl CheckedOrigin {
         scope: OriginScope,
         node: CheckedNode<'_>,
         origins: &dyn CheckedOrigins,
-        bounds: &Bounds,
-        storage: &StorageBudget,
     ) -> Option<Self> {
         Some(Self {
-            root: checked_location(origins, scope, node, bounds, storage)?,
+            root: checked_location(origins, scope, node)?,
             scope,
             root_path: node.location().clone(),
         })
@@ -67,10 +65,8 @@ impl CheckedOrigin {
         &self,
         origins: &dyn CheckedOrigins,
         node: CheckedNode<'_>,
-        bounds: &Bounds,
-        storage: &StorageBudget,
     ) -> Option<Location> {
-        checked_location(origins, self.scope, node, bounds, storage)
+        checked_location(origins, self.scope, node)
     }
 }
 
@@ -114,8 +110,6 @@ pub(crate) fn checked_location(
     origins: &dyn CheckedOrigins,
     scope: OriginScope,
     node: CheckedNode<'_>,
-    bounds: &Bounds,
-    storage: &StorageBudget,
 ) -> Option<Location> {
     let key = origins.node_key(scope, node)?;
     let selected = origins.selected_origin(scope, node)?;
@@ -126,8 +120,7 @@ pub(crate) fn checked_location(
         .at(scope, node.location())
         .iter()
         .any(|(candidate, origin)| candidate == key && origin == selected)
-        .then(|| Location::construct(key.clone(), selected.clone(), bounds, storage).ok())
-        .flatten()
+        .then(|| Location::construct(key.clone(), selected.clone()))
 }
 
 /// The checker-owned tables for a separately checked standalone expression.

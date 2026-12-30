@@ -6,19 +6,19 @@
 //! definitions; none is read from a product run.
 #![allow(dead_code)] // Each test uses a different part of this module.
 
-use filament_checked::node::NodeId;
 use filament_checked::NodeKind;
+use filament_checked::node::NodeId;
 use filament_eval::{Evaluation, FamilyOutcome};
 use filament_exact::{
     ArithmeticOperator, Decimal, DecimalType, Integer, IntegerInterval, Outcome, Rational,
     RationalDomain, RoundingMode, SemanticStop, Stop, Undefined, Value, ValueType,
 };
 
-use super::term::{bounds, completed_int, copy_type, interval, key, storage, Body};
+use super::term::{Body, bounds, completed_int, copy_type, interval, key, storage};
 
 /// The rational `n/d` in lowest terms.
 pub fn rat(n: i64, d: i64) -> Rational {
-    Rational::from_parts(&Integer::from(n), &Integer::from(d), &bounds(), &storage())
+    Rational::from_parts(&Integer::from(n), &Integer::from(d), &bounds())
         .expect("a nonzero denominator")
 }
 
@@ -43,14 +43,13 @@ pub fn wide_domain() -> RationalDomain {
 
 /// `Rational[n1, n2; d1, d2]`.
 pub fn domain(n1: i64, n2: i64, d1: i64, d2: i64) -> RationalDomain {
-    RationalDomain::construct(interval(n1, n2), interval(d1, d2), &bounds(), &storage())
+    RationalDomain::construct(interval(n1, n2), interval(d1, d2), &bounds())
         .expect("a positive denominator bound")
 }
 
 /// The decimal `coefficient x 10^-scale`.
 pub fn dec(coefficient: i64, scale: u32) -> Decimal {
-    Decimal::from_coefficient(Integer::from(coefficient), scale, &bounds(), &storage())
-        .expect("a decimal")
+    Decimal::from_coefficient(Integer::from(coefficient), scale, &bounds()).expect("a decimal")
 }
 
 /// `Decimal[lo, hi; smin, smax; mode]`.
@@ -62,7 +61,6 @@ pub fn decimal_type(lo: i64, hi: i64, smin: u64, smax: u64, mode: RoundingMode) 
         smax,
         mode,
         &bounds(),
-        &storage(),
     )
     .expect("the bounds are within limits")
     .expect("a well-formed decimal type")
@@ -198,10 +196,7 @@ pub fn decimal_result(evaluation: &Evaluation) -> Option<(Integer, u32)> {
     match &evaluation.outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Decimal(value))) => {
             let representation = value.representation();
-            let coefficient = representation
-                .coefficient()
-                .checked_copy(&bounds(), &storage())
-                .ok()?;
+            let coefficient = representation.coefficient().checked_copy(&bounds()).ok()?;
             Some((coefficient, representation.scale()))
         }
         _ => None,

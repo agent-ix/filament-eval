@@ -13,6 +13,7 @@ use filament_exact::{
     IntegerDomain, IntegerInterval, OrderedOperands, Outcome, Stop, Value, ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
+use ix_trace_rs::implements;
 
 use super::dispatch::{control_kinds, integer_kinds, later_family_kinds, record_kinds};
 use super::machine::{fault, map_outcome, Flow, Machine};
@@ -71,6 +72,7 @@ fn integer(value: &Value) -> Result<&Integer, InternalFault> {
 /// # Errors
 ///
 /// A broken invariant.
+#[implements("FR-015-AC-1")]
 pub(crate) fn step(
     machine: &mut Machine<'_, '_>,
     node: CheckedNode<'_>,

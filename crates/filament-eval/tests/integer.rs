@@ -14,8 +14,7 @@ fn modulo_returns_the_kernel_value() {
     let bounds = support::bounds();
     let exec = support::exec(&bounds);
     let through_eval = filament_eval::modulo(&dividend, &divisor, &domain, &exec);
-    let through_kernel =
-        filament_exact::modulo(&dividend, &divisor, &domain, &bounds, &support::workspace());
+    let through_kernel = filament_exact::modulo(&dividend, &divisor, &domain, &bounds);
 
     assert_eq!(through_eval, through_kernel);
     assert_eq!(through_eval, Outcome::Completed(Integer::from(1_i64)));

@@ -23,6 +23,7 @@ use filament_semantic_value::quantity::{
     convert_quantity, evaluate_quantity, ConvertedValue, QuantityFactor, QuantityOperation,
     QuantityTarget, UnitQuantity, UnitTable,
 };
+use ix_trace_rs::implements;
 
 use super::machine::{fault, map_outcome, or_stop, Flow, Machine};
 use crate::exec::Exec;
@@ -570,6 +571,7 @@ fn convert_scalar(
 /// # Errors
 ///
 /// A broken invariant.
+#[implements("FR-015-AC-9")]
 pub(crate) fn step(
     machine: &mut Machine<'_, '_>,
     node: CheckedNode<'_>,

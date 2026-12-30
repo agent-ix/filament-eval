@@ -167,10 +167,7 @@ impl ClauseEnvironment for StubEnvironment {
             Side::Pre => &self.pre_history,
         };
         match map.get(&(copy_reference(object), field.to_owned()))? {
-            Value::Integer(n) => n
-                .checked_copy(&bounds(), &storage())
-                .ok()
-                .map(Value::Integer),
+            Value::Integer(n) => n.checked_copy(&bounds()).ok().map(Value::Integer),
             other => panic!("the stub holds integer history only, not {other:?}"),
         }
     }

@@ -24,23 +24,13 @@ use filament_semantic_value::enumeration::EnumMemberIndex;
 use ix_trace_rs::trace;
 
 fn interval(low: i64, high: i64) -> IntegerInterval {
-    IntegerInterval::construct(
-        Integer::from(low),
-        Integer::from(high),
-        &common::bounds(),
-        &common::storage(),
-    )
-    .expect("a non-empty interval")
+    IntegerInterval::construct(Integer::from(low), Integer::from(high), &common::bounds())
+        .expect("a non-empty interval")
 }
 
 fn rational() -> RationalDomain {
-    RationalDomain::construct(
-        interval(-2, 3),
-        interval(1, 3),
-        &common::bounds(),
-        &common::storage(),
-    )
-    .expect("a rational domain")
+    RationalDomain::construct(interval(-2, 3), interval(1, 3), &common::bounds())
+        .expect("a rational domain")
 }
 
 fn decimal() -> DecimalType {
@@ -51,7 +41,6 @@ fn decimal() -> DecimalType {
         2,
         RoundingMode::Exact,
         &common::bounds(),
-        &common::storage(),
     )
     .expect("a decimal type within bounds")
     .expect("a well-formed decimal type")

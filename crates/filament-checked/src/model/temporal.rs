@@ -497,7 +497,7 @@ impl TimedPropertyForm {
         formula: &CheckedFormula,
         activation: Activation,
         bounds: &Bounds,
-        storage: &StorageBudget,
+        _storage: &StorageBudget,
     ) -> Result<Self, Stop> {
         let nodes = formula.nodes();
         let invariant = match nodes.get(formula.root().index()) {
@@ -516,8 +516,7 @@ impl TimedPropertyForm {
             .filter(|node| matches!(node, FormulaNode::Unary { .. } | FormulaNode::Binary { .. }))
             .all(|node| timed_interval(node).is_some_and(TimedInterval::is_bounded));
         if activation == Activation::Origin && only_interval_operators {
-            let mut horizon =
-                Rational::from_parts(&Integer::zero(), &Integer::one(), bounds, storage)?;
+            let mut horizon = Rational::from_parts(&Integer::zero(), &Integer::one(), bounds)?;
             for upper in nodes
                 .iter()
                 .filter_map(timed_interval)
@@ -527,7 +526,6 @@ impl TimedPropertyForm {
                     RationalArithmetic::Add(&horizon, upper),
                     None,
                     bounds,
-                    storage,
                 ) {
                     Outcome::Completed(sum) => sum,
                     Outcome::Stopped(stop) => return Err(stop),

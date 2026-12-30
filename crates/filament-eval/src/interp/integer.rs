@@ -13,6 +13,7 @@ use filament_exact::{
     IntegerDomain, IntegerInterval, OrderedOperands, Outcome, Stop, Value, ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
+use ix_trace_rs::implements;
 
 use super::dispatch::{control_kinds, integer_kinds, later_family_kinds, record_kinds};
 use super::machine::{fault, map_outcome, Flow, Machine};
@@ -71,6 +72,7 @@ fn integer(value: &Value) -> Result<&Integer, InternalFault> {
 /// # Errors
 ///
 /// A broken invariant.
+#[implements("FR-015-AC-1")]
 pub(crate) fn step(
     machine: &mut Machine<'_, '_>,
     node: CheckedNode<'_>,
@@ -94,7 +96,6 @@ pub(crate) fn step(
                 operation,
                 bound(node.value_type()),
                 machine.exec.bounds(),
-                machine.exec.builder(),
             );
             Ok(machine.finish(node, map_outcome(outcome, Value::Integer)))
         }
@@ -105,7 +106,6 @@ pub(crate) fn step(
                 IntegerArithmetic::Negate(operand),
                 bound(node.value_type()),
                 machine.exec.bounds(),
-                machine.exec.builder(),
             );
             Ok(machine.finish(node, map_outcome(outcome, Value::Integer)))
         }
@@ -131,7 +131,6 @@ pub(crate) fn step(
                     divisor,
                     &domain,
                     machine.exec.bounds(),
-                    machine.exec.builder(),
                 ),
                 (IntegerDivisionOperator::Rem, Some(law)) => divide(
                     law.profile(),
@@ -140,7 +139,6 @@ pub(crate) fn step(
                     divisor,
                     &domain,
                     machine.exec.bounds(),
-                    machine.exec.builder(),
                 ),
                 (IntegerDivisionOperator::Div | IntegerDivisionOperator::Rem, None) => {
                     return Err(fault("division-without-admitted-law"));
@@ -156,7 +154,6 @@ pub(crate) fn step(
                         *operator,
                         OrderedOperands::Integers(left, right),
                         machine.exec.bounds(),
-                        machine.exec.builder(),
                     )
                 }
                 (OrderedKind::Rationals, Value::Rational(left), Value::Rational(right)) => {
@@ -164,7 +161,6 @@ pub(crate) fn step(
                         *operator,
                         OrderedOperands::Rationals(left, right),
                         machine.exec.bounds(),
-                        machine.exec.builder(),
                     )
                 }
                 (OrderedKind::Decimals, Value::Decimal(left), Value::Decimal(right)) => {
@@ -172,7 +168,6 @@ pub(crate) fn step(
                         *operator,
                         OrderedOperands::Decimals(left, right),
                         machine.exec.bounds(),
-                        machine.exec.builder(),
                     )
                 }
                 _ => return Err(fault("order-operands-do-not-match-kind")),

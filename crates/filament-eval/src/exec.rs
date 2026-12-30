@@ -210,12 +210,7 @@ impl<'e> Exec<'e> {
         right: &Integer,
         domain: Option<&IntegerInterval>,
     ) -> Outcome<Integer> {
-        evaluate_integer_arithmetic(
-            IntegerArithmetic::Add(left, right),
-            domain,
-            self.bounds,
-            &self.builder,
-        )
+        evaluate_integer_arithmetic(IntegerArithmetic::Add(left, right), domain, self.bounds)
     }
 
     /// The bounds of the work between dispatches: the limits of [`Self::bounds`]

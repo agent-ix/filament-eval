@@ -14,6 +14,7 @@ use filament_exact::{
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
+use ix_trace_rs::implements;
 
 use crate::body::{settle, Body, BodyFailure, ChildRequest, Resume, Transition};
 use crate::closure::{BindFailure, CheckedClosure, RequestRefusal};
@@ -533,6 +534,7 @@ fn located(
 }
 
 /// One for the frame plus `occ` of each value bound in it at entry (FR-011).
+#[implements("FR-011-AC-4")]
 fn frame_occurrences(exec: &Exec<'_>, values: &[Value]) -> Result<Integer, Stop> {
     values.iter().try_fold(Integer::one(), |sum, value| {
         let occurrences = value.occ(exec.entry_bounds(), exec.builder())?;
@@ -540,7 +542,6 @@ fn frame_occurrences(exec: &Exec<'_>, values: &[Value]) -> Result<Integer, Stop>
             IntegerArithmetic::Add(&sum, &occurrences),
             None,
             exec.entry_bounds(),
-            exec.builder(),
         );
         match total {
             Outcome::Completed(total) => Ok(total),

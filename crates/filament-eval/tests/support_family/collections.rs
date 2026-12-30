@@ -229,7 +229,7 @@ pub fn collection_result(evaluation: &Evaluation) -> Option<(CollectionKind, Vec
         .elements()
         .iter()
         .map(|element| match element {
-            Value::Integer(n) => n.checked_copy(&bounds(), &storage()).ok(),
+            Value::Integer(n) => n.checked_copy(&bounds()).ok(),
             _ => None,
         })
         .collect::<Option<Vec<_>>>()?;

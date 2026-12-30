@@ -61,7 +61,6 @@ fn decimal_type() -> DecimalType {
         2,
         RoundingMode::Exact,
         &bounds(),
-        &storage(),
     )
     .expect("within limits")
     .expect("valid decimal type")

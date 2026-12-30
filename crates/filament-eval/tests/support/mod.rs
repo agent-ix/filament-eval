@@ -223,10 +223,9 @@ pub fn workspace() -> StorageBudget {
 /// An owned copy of a value made of integers, which is all the toy language has.
 pub fn dup(value: &Value) -> Value {
     match value {
-        Value::Integer(n) => Value::Integer(
-            n.checked_copy(&bounds(), &workspace())
-                .expect("a toy integer copies"),
-        ),
+        Value::Integer(n) => {
+            Value::Integer(n.checked_copy(&bounds()).expect("a toy integer copies"))
+        }
         _ => panic!("the toy language holds only integers"),
     }
 }
@@ -956,7 +955,6 @@ impl ChargingBody {
             filament_exact::IntegerArithmetic::Add(&zero, &zero),
             None,
             exec.bounds(),
-            exec.builder(),
         ) else {
             return None;
         };

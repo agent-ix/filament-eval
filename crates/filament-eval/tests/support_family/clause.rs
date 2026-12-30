@@ -57,10 +57,7 @@ pub fn reference(name: &str) -> ObjectReference {
         UniverseId::construct(key(900), &bounds(), &storage()).expect("a fixture universe"),
         object_type(),
         ObjectId::construct(name.into(), &bounds(), &storage()).expect("a fixture object name"),
-        &bounds(),
-        &storage(),
     )
-    .expect("a fixture reference")
 }
 
 /// An owned reference to the same fixture object as `reference`.

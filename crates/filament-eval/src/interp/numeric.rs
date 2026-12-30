@@ -554,7 +554,7 @@ fn convert_scalar(
     if !or_stop!(
         machine,
         node,
-        target.admits(&converted, machine.exec.bounds(), machine.exec.builder())
+        target.admits(&converted, machine.exec.bounds())
     ) {
         return Err(fault("converted-value-not-admitted"));
     }

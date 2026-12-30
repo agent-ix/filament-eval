@@ -239,7 +239,7 @@ impl Machine<'_, '_> {
 
     /// An owned copy of `value`, or the kernel stop that denied it.
     pub(crate) fn duplicate(&self, value: &Value) -> Result<Value, KernelStop> {
-        value.checked_copy(self.exec.bounds(), self.exec.builder())
+        value.checked_copy(self.exec.bounds())
     }
 
     /// Bind local `slot` to `value`, returning what it held before.
@@ -368,8 +368,6 @@ pub(crate) fn run(
                     machine.exec.origins(),
                     machine.scope,
                     node,
-                    machine.exec.entry_bounds(),
-                    machine.exec.builder(),
                 );
                 machine.exec.set_call_site(site);
                 machine.state.call_node = Some(work.node);
@@ -398,8 +396,6 @@ fn end_frame(
         machine.exec.origins(),
         machine.scope,
         node,
-        machine.exec.entry_bounds(),
-        machine.exec.builder(),
     );
     let record = machine.exec.stop_record(kernel_stop(&outcome), at);
     Ok(Transition::Done(Evaluation {

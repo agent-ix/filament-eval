@@ -22,7 +22,7 @@ use filament_semantic_value::absence::AbsenceMode;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use ix_trace_rs::trace;
-use term::{bounds, completed_int, evaluate, expression, int, key, storage, Body, Package};
+use term::{completed_int, evaluate, expression, int, key, Body, Package};
 
 #[test]
 #[trace("FR-015-AC-11")]
@@ -111,7 +111,7 @@ fn unsupported_form(body: Body) -> String {
 fn population(body: &mut Body) -> filament_checked::node::NodeId {
     body.literal(
         Value::Population(
-            PopulationId::construct(key(7), &bounds(), &storage()).expect("a population id"),
+            PopulationId::construct(key(7)),
         ),
         ValueType::Population(Some(3)),
     )

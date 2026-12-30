@@ -78,10 +78,9 @@ fn result_type(
 fn copy_all<'v>(
     values: impl Iterator<Item = &'v Value>,
     bounds: &Bounds,
-    storage: &StorageBudget,
 ) -> Result<Vec<Value>, Stop> {
     values
-        .map(|value| value.checked_copy(bounds, storage))
+        .map(|value| value.checked_copy(bounds))
         .collect()
 }
 
@@ -127,7 +126,7 @@ pub fn drop_first_with_bounds(
         Err(ResultTypeFailure::Bound(bound)) => return Err(bound.into()),
         Err(ResultTypeFailure::Stopped(stop)) => return Ok(Outcome::Stopped(stop)),
     };
-    let survivors = match copy_all(source.elements().iter().skip(1), bounds, storage) {
+    let survivors = match copy_all(source.elements().iter().skip(1), bounds) {
         Ok(survivors) => survivors,
         Err(stop) => return Ok(Outcome::Stopped(stop)),
     };
@@ -235,7 +234,6 @@ pub fn remove_one_admitted(
             .filter(|(index, _)| Some(*index) != removed)
             .map(|(_, value)| value),
         bounds,
-        storage,
     ) {
         Ok(survivors) => survivors,
         Err(stop) => return Ok(RemovalOutcome::Kernel(Outcome::Stopped(stop))),

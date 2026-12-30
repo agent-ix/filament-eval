@@ -180,7 +180,7 @@ fn population_parameter_runs() {
     );
     let package = Package::new(vec![h]);
     let population =
-        || PopulationId::construct(key(50), &bounds(), &term::storage()).expect("a population id");
+        || PopulationId::construct(key(50));
 
     // Closure-only environment: nothing is recorded, so the population is refused.
     let result = call(
@@ -713,10 +713,7 @@ fn object_reference(identity: &str) -> filament_exact::ObjectReference {
         dangling_object_type(),
         filament_exact::ObjectId::construct(identity.into(), &bounds(), &term::storage())
             .expect("a non-empty identity"),
-        &bounds(),
-        &term::storage(),
     )
-    .expect("an object reference")
 }
 
 fn dangling_reference(_object: &filament_exact::EffectiveId) -> filament_exact::Value {

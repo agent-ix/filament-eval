@@ -248,7 +248,7 @@ fn a_cancelled_handle_is_the_observed_cause() {
 
 #[trace("FR-020-AC-9")]
 #[test]
-fn a_large_literal_is_counted_once() {
+fn a_large_literal_copy_uses_value_bounds_without_a_storage_lease() {
     const BYTES: usize = 10_000;
     let bounds = common::bounds();
     let text = Value::string(&"t".repeat(BYTES), &bounds, &common::storage()).expect("a string");
@@ -258,14 +258,27 @@ fn a_large_literal_is_counted_once() {
         at("f"),
     )]);
     let small = body(vec![literal(at("f"))]);
-    let large_bound = admitting_bound(|s| large.checked_copy(&bounds, s));
-    let small_bound = admitting_bound(|s| small.checked_copy(&bounds, s));
-    assert!(
-        large_bound >= BYTES as u64,
-        "the bound {large_bound} covers the {BYTES} literal bytes"
-    );
-    assert!(
-        large_bound <= small_bound + 2 * BYTES as u64 + 2048,
-        "the bound {large_bound} counts the literal once (the kernel's own copy peaks at about twice its bytes) over {small_bound}"
-    );
+    let storage = common::storage_of(4096);
+    let copy = large.checked_copy(&bounds, &storage).expect("body arena fits");
+    assert!(same(&copy, &large));
+    drop(copy);
+    assert_eq!(storage.live(), 0);
+
+    let mut limits = common::limits();
+    limits.value_occurrences = 0;
+    let narrow = filament_exact::Bounds::new(limits, filament_exact::Cancel::new());
+    assert!(matches!(
+        large.checked_copy(&narrow, &common::storage()),
+        Err(Stop::ValueLimit {
+            limit: filament_exact::LimitKind::ValueOccurrences,
+            bound: 0,
+            ..
+        })
+    ));
+
+    let small_storage = common::storage_of(4096);
+    let small_copy = small.checked_copy(&bounds, &small_storage).expect("small body fits");
+    assert!(same(&small_copy, &small));
+    drop(small_copy);
+    assert_eq!(small_storage.live(), 0);
 }

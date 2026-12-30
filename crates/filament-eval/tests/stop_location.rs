@@ -33,9 +33,10 @@ impl EveryNode {
         let bounds = bounds();
         let storage = term::storage();
         let keys: Vec<NodeKey> = (0..64).map(|index| key(1000 + index)).collect();
-        let origin = Role::construct("expression".into(), &bounds, &storage)
-            .and_then(|role| Origin::construct(role, 0, &bounds, &storage))
-            .expect("an origin builds");
+        let origin = Origin::construct(
+            Role::construct("expression".into(), &bounds, &storage).expect("a role builds"),
+            0,
+        );
         let pairs = keys
             .iter()
             .map(|node| (node.clone(), origin.clone()))

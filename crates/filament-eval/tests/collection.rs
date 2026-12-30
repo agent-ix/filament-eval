@@ -252,7 +252,7 @@ fn removal_uses_schema_conformance_instead_of_exact_leaf_membership() {
     let value = record();
     let element_type = ValueType::Composite(parent);
     assert_eq!(
-        element_type.admits(&value, &b, &ws),
+        element_type.admits(&value, &b),
         Ok(false),
         "exact membership is insufficient"
     );

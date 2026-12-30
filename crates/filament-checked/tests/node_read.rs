@@ -262,7 +262,7 @@ fn explicit_dereference_charge_flag_survives_projection() {
 /// Trace: FR-400-AC-11
 #[test]
 fn checked_literal_preserves_non_keyed_float_identity() {
-    let (bounds, storage) = (common::bounds(), common::storage());
+    let bounds = common::bounds();
     let one = CheckedLiteral(Value::Float(filament_exact::IeeeValue::binary64(
         0x7ff8_0000_0000_0001,
     )));
@@ -272,8 +272,8 @@ fn checked_literal_preserves_non_keyed_float_identity() {
     let other = CheckedLiteral(Value::Float(filament_exact::IeeeValue::binary64(
         0x7ff8_0000_0000_0002,
     )));
-    assert!(one.equals(&same, &bounds, &storage).expect("a comparison"));
-    assert!(!one.equals(&other, &bounds, &storage).expect("a comparison"));
+    assert!(one.equals(&same, &bounds).expect("a comparison"));
+    assert!(!one.equals(&other, &bounds).expect("a comparison"));
 }
 
 /// Trace: FR-400-AC-11

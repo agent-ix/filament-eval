@@ -18,7 +18,8 @@ use filament_canonical::{Node, NodeRef};
 use filament_checked::node::{CheckedNode, IndexedKind, StepIdentityMember};
 use filament_checked::NodeKind;
 use filament_exact::{
-    compare_keys, Bounds, FieldValue, OptionValue, Outcome, PathSegmentView, Undefined, Value,
+    compare_keys_bounded, Bounds, FieldValue, OptionValue, Outcome, PathSegmentView, Undefined,
+    Value,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::CompositeShape;
@@ -528,12 +529,7 @@ pub(crate) fn step(
                 (IndexedKind::Map, Value::Map(map), key) => {
                     let mut found = None;
                     for (candidate, value) in map.entries() {
-                        match compare_keys(
-                            candidate,
-                            key,
-                            machine.exec.bounds(),
-                            machine.exec.builder(),
-                        ) {
+                        match compare_keys_bounded(candidate, key, machine.exec.bounds()) {
                             Ok(Some(core::cmp::Ordering::Equal)) => {
                                 found = Some(value);
                                 break;

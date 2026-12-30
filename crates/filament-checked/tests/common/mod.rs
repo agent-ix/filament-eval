@@ -68,8 +68,7 @@ pub fn role(name: &str) -> filament_exact::Role {
 
 /// An origin with the given role spelling and ordinal.
 pub fn origin(role_name: &str, ordinal: u64) -> filament_exact::Origin {
-    filament_exact::Origin::construct(role(role_name), ordinal, &bounds(), &storage())
-        .expect("an origin")
+    filament_exact::Origin::construct(role(role_name), ordinal)
 }
 
 /// A lexical identifier.

@@ -234,7 +234,6 @@ impl CheckedLiteral {
         &self,
         other: &Self,
         bounds: &Bounds,
-        storage: &StorageBudget,
     ) -> Result<bool, Stop> {
         let mut pending = alloc::vec![(&self.0, &other.0)];
         while let Some((left, right)) = pending.pop() {
@@ -283,7 +282,7 @@ impl CheckedLiteral {
                     pending.extend(a.elements().iter().zip(b.elements()));
                 }
                 (a, b)
-                    if filament_exact::compare_keys(a, b, bounds, storage)?
+                    if filament_exact::compare_keys_bounded(a, b, bounds)?
                         == Some(Ordering::Equal) => {}
                 _ => return Ok(false),
             }

@@ -54,7 +54,7 @@ fn object_reference(bounds: &Bounds, storage: &StorageBudget) -> ObjectReference
     .unwrap();
     let effective = EffectiveId::construct(None, declaration, bounds, storage).unwrap();
     let object = ObjectId::construct("receiver-1".into(), bounds, storage).unwrap();
-    ObjectReference::construct(universe, effective, object, bounds, storage).unwrap()
+    ObjectReference::construct(universe, effective, object)
 }
 
 fn assert_catalog_projection(cause: &dyn CatalogCoded, bounds: &Bounds, storage: &StorageBudget) {

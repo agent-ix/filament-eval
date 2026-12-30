@@ -840,8 +840,7 @@ fn probabilistic_model_preserves_values_and_declaration_order_without_sites() {
         .value()
         .equals(
             &CheckedLiteral(Value::Integer(filament_exact::Integer::from(7_i64))),
-            &common::bounds(),
-            &common::storage()
+            &common::bounds()
         )
         .expect("a comparison"));
     assert_eq!(

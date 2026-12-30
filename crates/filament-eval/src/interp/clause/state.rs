@@ -186,7 +186,7 @@ impl ClauseTask {
                 .iter()
                 .map(|slot| {
                     slot.as_ref()
-                        .map(|value| value.checked_copy(exec.entry_bounds(), exec.builder()))
+                        .map(|value| value.checked_copy(exec.entry_bounds()))
                         .transpose()
                 })
                 .collect::<Result<Vec<_>, Stop>>()?,

@@ -40,8 +40,10 @@ states only what the interpreter, as a provider, is verified to do on its own.
 3. **No depth cap.** The bounds of an evaluation are the live-occurrence limit,
    the pending-storage limit (FR-020), cancellation and the caller's deadline. The interpreter has no depth
    constant, recursion fuel or yield count.
-4. **Bounds.** Every value operation is made through
-   `filament-exact` operations that take the execution's `Bounds` and storage. The interpreter keeps no
+4. **Bounds.** Every value operation uses `filament-exact` with the
+   execution's `Bounds`. Pass the execution's storage budget to Exact
+   operations that require a storage owner. Borrowed key comparison and
+   checked value copies use Exact's bounds-only APIs. The interpreter keeps no
    charge or step ledger of its own (FR-020).
 5. **Outside the value family.** A `Begin` over an expression holding a
    `Pre`, `NamedPopulation`, `PopulationObjects` or `History` node returns

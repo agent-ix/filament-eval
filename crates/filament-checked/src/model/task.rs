@@ -148,7 +148,7 @@ impl ClockOp {
         value: &Rational,
         bound: &Rational,
         bounds: &Bounds,
-        storage: &StorageBudget,
+        _storage: &StorageBudget,
     ) -> Result<bool, Stop> {
         let operands = OrderedOperands::Rationals(value, bound);
         let order = |operator| match order_numbers(operator, operands, bounds) {

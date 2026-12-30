@@ -82,12 +82,8 @@ pub fn int(n: i64) -> Value {
 }
 
 pub fn interval(low: i64, high: i64) -> IntegerInterval {
-    IntegerInterval::construct(
-        Integer::from(low),
-        Integer::from(high),
-        &bounds(),
-    )
-    .expect("a non-empty interval")
+    IntegerInterval::construct(Integer::from(low), Integer::from(high), &bounds())
+        .expect("a non-empty interval")
 }
 
 /// An owned copy of `interval`.
